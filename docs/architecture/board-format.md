@@ -1,0 +1,235 @@
+# Board JSON Format (Draft)
+
+This is the draft schema for a Mori board document — the clean, lossless **native vector format** we store (see `data-layer.md` for how import/export adapters build on top of it).
+
+This is a working draft for design review; the canonical machine-readable JSON Schema will be published at the `$schema` URL once finalized.
+
+## Envelope
+
+```json
+{
+  "$schema": "https://mori.example/schemas/board-v1.json",
+  "type": "mori.board",
+  "version": 1,
+  "id": "018f0000-0000-7000-8000-000000000000",
+  "title": "Untitled",
+  "created_at": "2026-12-08T09:00:00Z",
+  "updated_at": "2026-12-08T09:30:00Z",
+  "elements": [],
+  "groups": []
+}
+```
+
+| Field | Type | Required | Notes |
+|---|---|---|---|
+| `$schema` | string | yes | JSON Schema reference |
+| `type` | string | yes | Always `"mori.board"` |
+| `version` | integer | yes | Board format version (`1`) |
+| `id` | string | yes | Stable board id (UUID) |
+| `title` | string | no | Display title, defaults to `"Untitled"` |
+| `created_at` | string | yes | ISO 8601 UTC timestamp |
+| `updated_at` | string | yes | ISO 8601 UTC timestamp |
+| `elements` | array | yes | Ordered array of elements (z-order = array order) |
+| `groups` | array | no | Group definitions (see Grouping and z-order) |
+
+## Styles
+
+Reusable style objects keep elements compact and make export mapping simpler.
+
+```json
+{
+  "stroke": { "color": "#000000", "width": 2, "opacity": 1 },
+  "fill":   { "color": "transparent", "opacity": 1 }
+}
+```
+
+- `stroke`: stroke color (`#RRGGBB` or `#RRGGBBAA`), `width` (px), `opacity` (0–1). `null` means no stroke.
+- `fill`: fill color, `opacity` (0–1). A `color` of `"transparent"` or `fill: null` means no fill.
+
+## Element types
+
+All elements share a base shape:
+
+- `id` — unique stable id within the board (string).
+- `type` — one of the discriminators below.
+- `rotation` — degrees, clockwise (default `0`).
+- `stroke`, `fill` — style objects above.
+- `text` — optional embedded label (see Text below) or `null`.
+- `groupId` — optional group membership (see Grouping and z-order).
+
+```json
+{
+  "id": "a1b2c3",
+  "type": "rectangle",
+  "rotation": 0,
+  "stroke": { "color": "#000000", "width": 2, "opacity": 1 },
+  "fill":   { "color": "transparent" },
+  "groupId": null,
+  "text": null
+}
+```
+
+### `rectangle` and `ellipse`
+
+Bounding-box geometry: `x`, `y` (top-left), `width`, `height`.
+
+```json
+{ "type": "rectangle", "x": 100, "y": 120, "width": 240, "height": 120 }
+{ "type": "ellipse",   "x": 100, "y": 120, "width": 240, "height": 120 }
+```
+
+### `line` (connector)
+
+A single element type for **connectors** between two points. Rather than a separate `arrow` type, arrowheads are **optional styling on either endpoint**, so a connector may be plain, have one arrowhead, or have arrowheads at both ends.
+
+```json
+{
+  "type": "line",
+  "points": [{ "x": 0, "y": 0 }, { "x": 300, "y": 200 }],
+  "startArrowhead": "none",
+  "endArrowhead": "solid"
+}
+```
+
+- `points` — exactly two `{ x, y }` objects: the start and end of the connector.
+- `startArrowhead` / `endArrowhead` — optional, default `"none"`. See Arrowheads.
+
+#### Arrowheads
+
+Arrowhead styles are an **enumerable set** shared by both endpoints:
+
+| Style | Description |
+|---|---|
+| `"none"` | No arrowhead (default) |
+| `"solid"` | Filled triangular arrowhead |
+| `"open"` | Unfilled (V-shaped) arrowhead |
+| `"diamond"` | Filled diamond |
+| `"circle"` | Filled circle / dot |
+
+Optional `startArrowhead`/`endArrowhead` fields default to `"none"`, so a plain line is simply `"startArrowhead": "none", "endArrowhead": "none"` (equivalently, omitting both). Future styles extend this enum additively (a new string value, not a new element type).
+
+### `text`
+
+Text is a **first-class, first-phase element type**. The drawing above any shape may also carry an optional embedded `text` label (see **Text fields** below — embedded labels use the same fields, relative to the shape's own bounding box).
+
+```json
+{
+  "type": "text",
+  "x": 100,
+  "y": 120,
+  "width": 160,
+  "height": 32,
+  "baseline": 24,
+  "text": "Hello",
+  "fontFamily": "sans-serif",
+  "fontSize": 20,
+  "fontWeight": "normal",
+  "horizontalAlign": "left",
+  "verticalAlign": "top"
+}
+```
+
+Text fields:
+
+| Field | Type | Required | Notes |
+|---|---|---|---|
+| `x`, `y` | number | yes | Top-left corner of the bounding box |
+| `width`, `height` | number | no | Bounding-box size (measured when laid out) |
+| `baseline` | number | no | Offset (px) from the box top to the first baseline |
+| `text` | string | yes | Plain text content |
+| `fontFamily` | string | no | Default `"sans-serif"` |
+| `fontSize` | number | no | Pixel size, default `20` |
+| `fontWeight` | string | no | `"normal"` (default) or `"bold"` |
+| `horizontalAlign` | string | no | `"left"` (default), `"center"`, `"right"` |
+| `verticalAlign` | string | no | `"top"` (default), `"middle"`, `"bottom"` |
+
+**Anchoring model.** Text is positioned by a **bounding box** (`x`, `y`, `width`, `height`) as the source of truth — this keeps text shape-like (alignable, resizable, combinable with a background fill). The **`baseline`** field records the measured offset from the box top to the first glyph baseline, captured once when the text is laid out.
+
+- Editing and layout operate against the box; the stored `baseline` avoids re-measuring the font on every draw.
+- **Excalidraw export** passes box + `baseline` through directly (Excalidraw has the same fields).
+- **draw.io / SVG export** converts to a baseline anchor with `baselineY = y + baseline` (already measured, so no per-font heuristic is needed).
+
+> Rich text (boldruns, inline styling, auto-sizing containers) is explicitly out of scope for v1; plain single-style text keeps the client, protocol, and exporters simple.
+
+### `freehand` (deferred)
+
+Freehand strokes are **deferred to a later phase**. They are documented here only so the format reserves the discriminator and the schema does not break when they are added.
+
+```json
+{
+  "type": "freehand",
+  "points": [{ "x": 0, "y": 0 }, { "x": 2, "y": 1 }, { "x": 5, "y": 3 }],
+  "smooth": true
+}
+```
+
+- `points` — two or more `{ x, y }` entries.
+- `smooth` — boolean (default `true`) to apply quadratic/Catmull-Rom smoothing.
+
+Adding `freehand` later is a purely additive change to the `type` enum and the element set, so it does not require a format version bump.
+
+## Grouping and z-order
+
+### Z-order
+
+- The `elements` array is the **single source of z-order**: earlier elements render behind later ones, and "move up" / "move down" simply reorders elements within the array.
+- A client command to move an element up/down (or to front/back) is translated into an array reorder in the stored document.
+
+### Grouping
+
+- An optional top-level `groups` array on the board lists groups, matching the `groupId` field on each element.
+- Grouping is **non-hierarchical and non-destructive**: any number of elements reference a group, and an element belongs to at most one group (`groupId` is `null` for ungrouped elements).
+- Removing a group (ungroup) only clears the members' `groupId`; it never deletes elements.
+
+```json
+{
+  "groups": [
+    { "id": "g1", "label": null }
+  ],
+  "elements": [
+    { "id": "a1", "type": "rectangle", "groupId": "g1", "x": 0, "y": 0, "width": 100, "height": 50 },
+    { "id": "t1", "type": "text", "groupId": "g1", "x": 0, "y": 60, "text": "Group A" }
+  ]
+}
+```
+
+> Additional group properties (a label, custom z-position, nested groups) can be added to the `groups` entries later without disrupting the flat `groupId` model.
+
+Rendering note: z-order is still resolved from `elements` order; `groups` do not introduce a second stacking layer. A group is a selection/convenience concept, not a render primitive.
+
+## Full element example
+
+```json
+{
+  "id": "018f0000-0000-7000-8000-000000000001",
+  "type": "rectangle",
+  "x": 100,
+  "y": 120,
+  "width": 240,
+  "height": 120,
+  "rotation": 0,
+  "stroke": { "color": "#1e1e1e", "width": 2, "opacity": 1 },
+  "fill": { "color": "#fff3bf" },
+  "groupId": "g1",
+  "text": {
+    "text": "Q3 plan",
+    "fontFamily": "sans-serif",
+    "fontSize": 20,
+    "fontWeight": "normal",
+    "baseline": 24,
+    "horizontalAlign": "center",
+    "verticalAlign": "middle"
+  }
+}
+```
+
+## Export mapping notes
+
+- **Excalidraw** (`export`): rectangle/ellipse → `rectangle`/`ellipse` elements; connectors → Excalidraw `line`/`arrow` elements with `points` and arrowheads mapped from `startArrowhead`/`endArrowhead`; standalone and embedded text → Excalidraw `text` elements; groups → Excalidraw `groupIds`; rotation → `angle`; `stroke`/`fill` → `strokeColor`/`strokeWidth`/`opacity`/`backgroundColor`. Emit Excalidraw's required defaults (`roughness`, `seed`, `fillStyle`, `strokeStyle`, `version`, `versionNonce`, `isDeleted`, `boundElements`, `updated`, `link`, `locked`) with sensible values. (`freehand` is not part of v1 and has no exporter mapping yet.)
+- **draw.io** (stretch goal, export only): each element becomes an `mxCell` under a `<mxGraph>`; connectors map to `mxCell` edges with arrowhead styles mapped to `startArrow`/`endArrow` (draw.io supports arrow, open, diamond, circle, and more); shapes and text map to geometries; groups map to layered `mxCell`s or are flattened. Freehand is approximate or dropped.
+
+## Open questions
+
+- Freehand smoothing algorithm (resolved when `freehand` is introduced, not before).
+- Full machine-readable JSON Schema artifacts (`$schema` URL, generated types) — a follow-up once the element set is stable.
+- Nested groups (groups of groups) — explicitly out of scope for v1; the flat `groupId` model is the extensible base.

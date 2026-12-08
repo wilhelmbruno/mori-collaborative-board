@@ -1,0 +1,133 @@
+/**
+ * Board document model.
+ *
+ * Types that mirror the native board JSON format described in
+ * `docs/architecture/board-format.md`. Field names use camelCase to match the
+ * on-disk JSON.
+ */
+
+/** A stable, unique element/group id. */
+export type Id = string;
+
+/** A 2D point in board coordinates. */
+export interface Point {
+  x: number;
+  y: number;
+}
+
+/** Stroke style for an element's outline. */
+export interface Stroke {
+  /** Color as `#RRGGBB` or `#RRGGBBAA`. */
+  color: string;
+  /** Stroke width in pixels. */
+  width: number;
+  /** Opacity in `0..1`. */
+  opacity: number;
+}
+
+/** Fill style for an element's interior. */
+export interface Fill {
+  /** Fill color; `"transparent"` means no fill. */
+  color: string;
+  /** Opacity in `0..1`. */
+  opacity: number;
+}
+
+export type FontWeight = 'normal' | 'bold';
+export type HorizontalAlign = 'left' | 'center' | 'right';
+export type VerticalAlign = 'top' | 'middle' | 'bottom';
+
+/** Text content, either a standalone text element or an embedded label. */
+export interface TextStyle {
+  text: string;
+  fontFamily?: string;
+  fontSize?: number;
+  fontWeight?: FontWeight;
+  /** Offset (px) from the box top to the first baseline. */
+  baseline?: number;
+  horizontalAlign?: HorizontalAlign;
+  verticalAlign?: VerticalAlign;
+}
+
+/** Arrowhead style on a connector endpoint. */
+export type Arrowhead = 'none' | 'solid' | 'open' | 'diamond' | 'circle';
+
+/** A board document (the full serialized drawing). */
+export interface Board {
+  $schema: string;
+  type: 'mori.board';
+  version: number;
+  id: Id;
+  title: string;
+  createdAt: string;
+  updatedAt: string;
+  elements: Element[];
+  groups?: Group[];
+}
+
+/** A group definition. Flat and non-hierarchical. */
+export interface Group {
+  id: Id;
+  label?: string;
+}
+
+/** Fields common to every element. */
+export interface ElementBase {
+  id: Id;
+  rotation?: number;
+  stroke?: Stroke;
+  fill?: Fill;
+  text?: TextStyle;
+  groupId?: Id;
+}
+
+/** Geometry shared by bounding-box shapes. */
+export interface Bounds {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export interface Rectangle extends ElementBase, Bounds {
+  type: 'rectangle';
+}
+
+export interface Ellipse extends ElementBase, Bounds {
+  type: 'ellipse';
+}
+
+export interface Line extends ElementBase {
+  type: 'line';
+  /** Exactly two points: start and end. */
+  points: [Point, Point];
+  startArrowhead?: Arrowhead;
+  endArrowhead?: Arrowhead;
+}
+
+export interface Text extends Omit<ElementBase, 'text'> {
+  type: 'text';
+  /** Top-left corner of the bounding box. */
+  x: number;
+  y: number;
+  width?: number;
+  height?: number;
+  /** The text content itself. */
+  text: string;
+  fontFamily?: string;
+  fontSize?: number;
+  fontWeight?: FontWeight;
+  baseline?: number;
+  horizontalAlign?: HorizontalAlign;
+  verticalAlign?: VerticalAlign;
+}
+
+/** A freehand stroke. Deferred to a later phase. */
+export interface Freehand extends ElementBase {
+  type: 'freehand';
+  /** Two or more points. */
+  points: Point[];
+  smooth?: boolean;
+}
+
+export type Element = Rectangle | Ellipse | Line | Text | Freehand;

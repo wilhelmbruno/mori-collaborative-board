@@ -1,0 +1,25 @@
+# Architecture Decision Records (ADRs)
+
+Design decisions are logged here as lightweight ADRs, each in its own file. New ADRs should follow the format used in `adr-0001-*`.
+
+## Index
+
+| # | Title | Status |
+|---|---|---|
+| 0001 | [Client Technology — TypeScript SPA with Canvas 2D](adr-0001-client-technology.md) | Accepted |
+| 0002 | [Data Layer — PostgreSQL via a Storage Adapter](adr-0002-data-layer.md) | Accepted |
+| 0003 | [Wire Protocol — JSON over WebSocket](adr-0003-wire-protocol.md) | Accepted |
+| 0004 | [Build Kickoff — Vertical Slice First](adr-0004-build-kickoff.md) | Accepted |
+| 0005 | [Agent Integration via an MCP Adapter](adr-0005-agent-integration.md) | Proposed |
+| 0006 | [React + Tailwind + shadcn/ui for UI Chrome](adr-0006-ui-framework-react-shadcn.md) | Accepted |
+
+## Format
+
+Each ADR records, at minimum:
+
+- **Status** (Proposed / Accepted / Rejected / Superseded)
+- **Context** — the forces and constraints in play
+- **Decision** — what we chose
+- **Consequences** — the resulting tradeoffs
+
+Once accepted, update the Status field and, where relevant, the doc it belongs to.

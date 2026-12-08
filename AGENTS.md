@@ -1,0 +1,81 @@
+# AGENTS.md
+
+Guidance for AI coding agents (and human contributors) working in this repository.
+
+## What this project is
+
+**Mori** is a variant of the Miro collaborative drawing board:
+
+- A real-time whiteboard where drawings are **personal by default**.
+- The owner can invite others to **collaborate** on a board via an invitation link.
+- Authentication via **OIDC** (targeting Microsoft **Entra ID**, but any OIDC provider should work).
+
+## Technology stack (current decisions)
+
+- **Server:** Rust, [`axum`](https://github.com/tokio-rs/axum) + [`tokio`](https://github.com/tokio-rs/tokio), using a tight, fast, custom network protocol over WebSocket.
+- **Client:** TypeScript SPA modeled after Excalidraw. Canvas/board/socket are **vanilla, imperative TypeScript** (Canvas 2D, Vite); UI chrome (toolbar, dialogs, panels) is **React + Tailwind + shadcn/ui** — see `docs/architecture/client-technology.md` and ADR-0006.
+- **Deployment:** Kubernetes (targeting OpenShift); single container image containing both server and client code (initial phase).
+- **Data layer:** swappable storage adapter; SQLite for local dev, PostgreSQL in production — see `docs/architecture/data-layer.md`.
+- **Agent integration:** a separate MCP server adapter lets a user's AI agent contribute to boards — see `docs/architecture/agent-integration.md`.
+
+## Repository structure
+
+```
+mori/
+├── AGENTS.md                 # This file
+├── docs/
+│   ├── architecture/
+│   │   ├── overview.md           # High-level system architecture
+│   │   ├── client-technology.md  # Client-side technology recommendation + rationale
+│   │   ├── data-layer.md         # Storage / drawing persistence design
+│   │   ├── board-format.md       # Native board JSON format (draft schema)
+│   │   ├── agent-integration.md  # AI agent attachment via MCP adapter
+│   │   └── protocol.md           # Network/wire protocol design
+│   ├── deployment/
+│   │   ├── openshift.md          # Kubernetes/OpenShift deployment guidance
+│   │   └── image.md              # Single-container image strategy
+│   ├── auth/
+│   │   └── oidc.md               # OIDC/Entra ID authentication design
+│   └── decisions/                # Architecture Decision Records (ADRs)
+│       └── (adr files here)
+├── server/                   # Rust/axum/tokio backend (partially built)
+├── client/                   # TypeScript SPA (vanilla Canvas 2D + React/shadcn UI chrome)
+└── scripts/                  # Dev tooling (e2e smoke test)
+```
+
+## Working conventions
+
+- **Documentation first.** This project is still in the design phase. Prefer writing down design decisions (as ADRs or docs) before large amounts of code.
+- **Keep the wire protocol tight.** The protocol is a core product constraint: it must remain small, fast, and well-versioned. See `docs/architecture/protocol.md`.
+- **Single image.** For the initial phase, server + client are shipped in one container image. Do not introduce a multi-image deployment without updating `docs/deployment/image.md`.
+- **Scale targets.** Code must not hard-limit concurrency, but initial capacity target is ~20 simultaneous sessions. Sizing guidance lives in `docs/deployment/openshift.md`.
+- **Security focus.** Auth is a first-class concern; personal-vs-shared access controls must be enforced server-side, never client-side.
+
+## Development commands
+
+- **Run the server:** `cd server && cargo run` (listens on `:3000`, SQLite at `server/mori.db`). Env: `MORI_DATABASE_URL`, `MORI_BIND`, `MORI_STATIC_DIR`, `MORI_DEV_USER_ID`.
+- **Run the client (dev, hot reload):** `cd client && npm run dev` (proxies `/api` and `/ws` to `:3000`).
+- **Build the client:** `cd client && npm run build` (emits `client/dist`, served by the server).
+- **Server tests:** `cd server && cargo test`.
+- **Client typecheck/build:** `cd client && npm run typecheck`.
+- **End-to-end smoke test:** `node scripts/e2e.mjs` (build the server first; needs loopback sockets).
+- **Inspect the database:** `cd server && cargo run --bin mori-db` (summary of users/boards/collaborators) or `cargo run --bin mori-db -- <board-id>` (dump one board's JSON).
+
+## Definition of "done" for this phase
+
+1. All architecture docs exist and are internally consistent.
+2. The client technology decision is captured with rationale (accepted).
+3. Deployment, auth, data layer, and image strategy are documented with concrete guidance.
+
+## Where to find things
+
+- **High-level architecture:** `docs/architecture/overview.md`
+- **Client tech recommendation:** `docs/architecture/client-technology.md`
+- **Wire protocol details:** `docs/architecture/protocol.md`
+- **Data layer / persistence:** `docs/architecture/data-layer.md`
+- **Board JSON format:** `docs/architecture/board-format.md`
+- **Agent integration (MCP):** `docs/architecture/agent-integration.md`
+- **Deployment / OpenShift:** `docs/deployment/openshift.md`
+- **Container image strategy:** `docs/deployment/image.md`
+- **Authentication design:** `docs/auth/oidc.md`
+- **Design decisions log:** `docs/decisions/`

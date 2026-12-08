@@ -1,0 +1,115 @@
+//! HTTP application: REST bootstrap endpoints, WebSocket upgrade, and static
+//! file serving.
+
+use std::sync::Arc;
+
+use axum::extract::ws::WebSocketUpgrade;
+use axum::extract::{Path, Query, State};
+use axum::http::StatusCode;
+use axum::response::IntoResponse;
+use axum::routing::get;
+use axum::{Json, Router};
+use serde::Deserialize;
+use tower_http::services::{ServeDir, ServeFile};
+use tower_http::trace::TraceLayer;
+use uuid::Uuid;
+
+use crate::model::Board;
+use crate::rooms::Rooms;
+use crate::storage::{BoardSummary, Storage};
+use crate::ws;
+
+/// Shared application state.
+pub struct AppState {
+    pub storage: Arc<dyn Storage>,
+    pub rooms: Rooms,
+    /// The fixed identity used by the dev auth stub (OIDC replaces this later).
+    pub dev_user: Uuid,
+    #[allow(dead_code)]
+    pub dev_user_name: String,
+}
+
+/// Build the router.
+pub fn router(state: Arc<AppState>, static_dir: &str) -> Router {
+    let index = format!("{static_dir}/index.html");
+    let serve_dir = ServeDir::new(static_dir).not_found_service(ServeFile::new(index));
+
+    Router::new()
+        .route("/healthz", get(healthz))
+        .route("/api/boards", get(list_boards).post(create_board))
+        .route("/api/boards/:id", get(get_board))
+        .route("/ws", get(ws_handler))
+        .fallback_service(serve_dir)
+        .layer(TraceLayer::new_for_http())
+        .with_state(state)
+}
+
+async fn healthz() -> &'static str {
+    "ok"
+}
+
+#[derive(Deserialize)]
+struct WsQuery {
+    board: String,
+}
+
+#[derive(Deserialize)]
+struct CreateBoard {
+    #[serde(default)]
+    title: Option<String>,
+}
+
+type ApiError = (StatusCode, String);
+
+fn internal<E: std::fmt::Display>(err: E) -> ApiError {
+    (StatusCode::INTERNAL_SERVER_ERROR, err.to_string())
+}
+
+async fn list_boards(
+    State(state): State<Arc<AppState>>,
+) -> Result<Json<Vec<BoardSummary>>, ApiError> {
+    let boards = state
+        .storage
+        .list_boards(state.dev_user)
+        .await
+        .map_err(internal)?;
+    Ok(Json(boards))
+}
+
+async fn create_board(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<CreateBoard>,
+) -> Result<Json<Board>, ApiError> {
+    let title = body.title.unwrap_or_else(|| "Untitled".to_string());
+    let board = state
+        .storage
+        .create_board(state.dev_user, &title)
+        .await
+        .map_err(internal)?;
+    Ok(Json(board))
+}
+
+async fn get_board(
+    State(state): State<Arc<AppState>>,
+    Path(id): Path<String>,
+) -> Result<Json<Board>, ApiError> {
+    let board_id = Uuid::parse_str(&id)
+        .map_err(|_| (StatusCode::BAD_REQUEST, "invalid board id".to_string()))?;
+    match state.storage.get_board(board_id, state.dev_user).await {
+        Ok(Some(stored)) => Ok(Json(stored.board)),
+        Ok(None) => Err((StatusCode::NOT_FOUND, "board not found".to_string())),
+        Err(err) => Err(internal(err)),
+    }
+}
+
+async fn ws_handler(
+    State(state): State<Arc<AppState>>,
+    Query(query): Query<WsQuery>,
+    ws: WebSocketUpgrade,
+) -> impl IntoResponse {
+    let board_id = match Uuid::parse_str(&query.board) {
+        Ok(id) => id,
+        Err(_) => return (StatusCode::BAD_REQUEST, "invalid board id").into_response(),
+    };
+    ws.on_upgrade(move |socket| ws::handle_socket(socket, board_id, state))
+}

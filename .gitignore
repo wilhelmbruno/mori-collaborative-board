@@ -1,0 +1,17 @@
+# Rust
+/target
+**/target/
+
+# Local databases
+*.db
+*.db-journal
+*.db-wal
+
+# Node / frontend
+node_modules/
+.npm-cache/
+client/dist/
+client/.vite/
+
+# OS
+.DS_Store

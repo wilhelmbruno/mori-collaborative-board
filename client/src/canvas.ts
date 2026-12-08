@@ -1,0 +1,1186 @@
+/** Canvas 2D renderer + pointer interaction for the board. */
+
+import type { Arrowhead, Board, Element, Fill, Point, TextStyle } from './model/board';
+import type { Tool } from './tools';
+import { DRAWING_FONT } from './fonts';
+
+/**
+ * The board has its own background "paper", independent of the app/OS theme.
+ * Painting an explicit background keeps element strokes (which are stored with
+ * concrete colors) visible regardless of dark or light mode.
+ */
+const BOARD_BACKGROUND = '#ffffff';
+const PREVIEW_STROKE = '#9aa0a6';
+const SELECTION_COLOR = '#3b82f6';
+const HANDLE_SIZE = 8;
+const HANDLE_HIT = 7;
+const MIN_SIZE = 4;
+
+/** Offscreen context used for text measurement. */
+let measureCtx: CanvasRenderingContext2D | null = null;
+function getMeasureCtx(): CanvasRenderingContext2D | null {
+  if (!measureCtx) {
+    measureCtx = document.createElement('canvas').getContext('2d');
+  }
+  return measureCtx;
+}
+
+interface TextExtent {
+  width: number;
+  ascent: number;
+  descent: number;
+}
+
+/** Measure a single-line text run with the same font used for rendering. */
+function measureText(element: {
+  text: string;
+  fontSize?: number;
+  fontWeight?: TextStyle['fontWeight'];
+  fontFamily?: string;
+}): TextExtent {
+  const size = element.fontSize ?? 20;
+  const ctx = getMeasureCtx();
+  if (!ctx) {
+    return { width: element.text.length * size * 0.6, ascent: size * 0.8, descent: size * 0.2 };
+  }
+  ctx.font = fontSpec(element.fontWeight, element.fontSize, element.fontFamily);
+  const m = ctx.measureText(element.text);
+  return {
+    width: m.width,
+    ascent: m.fontBoundingBoxAscent ?? m.actualBoundingBoxAscent ?? size * 0.8,
+    descent: m.fontBoundingBoxDescent ?? m.actualBoundingBoxDescent ?? size * 0.2,
+  };
+}
+
+export interface DragRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+/** An intent to create an element, produced by finishing a tool gesture. */
+export type CreateIntent =
+  | { kind: 'box'; shape: 'rectangle' | 'ellipse'; rect: DragRect }
+  | { kind: 'line'; from: Point; to: Point; arrow: boolean }
+  | { kind: 'text'; at: Point };
+
+export interface CanvasHandlers {
+  onCreate: (intent: CreateIntent) => void;
+  onDelete: (ids: string[]) => void;
+  /** Elements that were moved/resized and should be persisted. */
+  onUpdate: (elements: Element[]) => void;
+  /** Set or clear the group of the given elements. */
+  onGroup: (ids: string[], groupId: string | null) => void;
+  /** Move the given elements to the front or back of z-order. */
+  onReorder: (ids: string[], position: 'front' | 'back') => void;
+  /** Right-click (or long-press) requested a context menu for the selection. */
+  onContextMenu: (request: { x: number; y: number; ids: string[] }) => void;
+  /** Double-clicked a text element; the host should edit its text. */
+  onEditText: (element: Element) => void;
+}
+
+type Mode = 'idle' | 'draw' | 'move' | 'marquee' | 'resize';
+type Handle = 'nw' | 'n' | 'ne' | 'e' | 'se' | 's' | 'sw' | 'w';
+
+interface HandleSpec {
+  id: string;
+  position: Point;
+  cursor: string;
+}
+
+const HANDLE_CURSORS: Record<Handle, string> = {
+  nw: 'nwse-resize',
+  se: 'nwse-resize',
+  ne: 'nesw-resize',
+  sw: 'nesw-resize',
+  n: 'ns-resize',
+  s: 'ns-resize',
+  e: 'ew-resize',
+  w: 'ew-resize',
+};
+
+function normalize(a: Point, b: Point): DragRect {
+  return {
+    x: Math.min(a.x, b.x),
+    y: Math.min(a.y, b.y),
+    width: Math.abs(a.x - b.x),
+    height: Math.abs(a.y - b.y),
+  };
+}
+
+function distance(a: Point, b: Point): number {
+  return Math.hypot(a.x - b.x, a.y - b.y);
+}
+
+function distanceToSegment(p: Point, a: Point, b: Point): number {
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  const lenSq = dx * dx + dy * dy;
+  if (lenSq === 0) return distance(p, a);
+  let t = ((p.x - a.x) * dx + (p.y - a.y) * dy) / lenSq;
+  t = Math.max(0, Math.min(1, t));
+  return distance(p, { x: a.x + t * dx, y: a.y + t * dy });
+}
+
+function bbox(points: Point[]): DragRect {
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const p of points) {
+    minX = Math.min(minX, p.x);
+    minY = Math.min(minY, p.y);
+    maxX = Math.max(maxX, p.x);
+    maxY = Math.max(maxY, p.y);
+  }
+  if (!Number.isFinite(minX)) return { x: 0, y: 0, width: 0, height: 0 };
+  return { x: minX, y: minY, width: maxX - minX, height: maxY - minY };
+}
+
+/** Bounding box of any element. */
+function elementBounds(element: Element): DragRect {
+  switch (element.type) {
+    case 'rectangle':
+    case 'ellipse':
+      return {
+        x: Math.min(element.x, element.x + element.width),
+        y: Math.min(element.y, element.y + element.height),
+        width: Math.abs(element.width),
+        height: Math.abs(element.height),
+      };
+    case 'line':
+      return bbox(element.points);
+    case 'text': {
+      const extent = measureText(element);
+      return {
+        x: element.x,
+        y: element.y,
+        width: element.width ?? extent.width,
+        height: element.height ?? extent.ascent + extent.descent,
+      };
+    }
+    case 'freehand':
+      return bbox(element.points);
+  }
+}
+
+/** Union bounding box of several elements. */
+function unionBounds(elements: Element[]): DragRect | null {
+  if (elements.length === 0) return null;
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const element of elements) {
+    const b = elementBounds(element);
+    minX = Math.min(minX, b.x);
+    minY = Math.min(minY, b.y);
+    maxX = Math.max(maxX, b.x + b.width);
+    maxY = Math.max(maxY, b.y + b.height);
+  }
+  return { x: minX, y: minY, width: maxX - minX, height: maxY - minY };
+}
+
+function intersects(rect: DragRect, element: Element): boolean {
+  const b = elementBounds(element);
+  return (
+    b.x < rect.x + rect.width &&
+    b.x + b.width > rect.x &&
+    b.y < rect.y + rect.height &&
+    b.y + b.height > rect.y
+  );
+}
+
+/** Translate an element by (dx, dy), returning a new element. */
+function translateElement(element: Element, dx: number, dy: number): Element {
+  switch (element.type) {
+    case 'rectangle':
+    case 'ellipse':
+      return { ...element, x: element.x + dx, y: element.y + dy };
+    case 'line': {
+      const [a, b] = element.points;
+      const points: [Point, Point] = [
+        { x: a.x + dx, y: a.y + dy },
+        { x: b.x + dx, y: b.y + dy },
+      ];
+      return { ...element, points };
+    }
+    case 'text':
+      return { ...element, x: element.x + dx, y: element.y + dy };
+    case 'freehand':
+      return { ...element, points: element.points.map((p) => ({ x: p.x + dx, y: p.y + dy })) };
+  }
+}
+
+/**
+ * Scale an element from bounding box `from` into `to`. Used by both single and
+ * multi-selection resize (non-uniform scale handled per axis).
+ */
+function scaleElement(element: Element, from: DragRect, to: DragRect): Element {
+  const sx = from.width === 0 ? 1 : to.width / from.width;
+  const sy = from.height === 0 ? 1 : to.height / from.height;
+  const mx = (x: number) => to.x + (x - from.x) * sx;
+  const my = (y: number) => to.y + (y - from.y) * sy;
+
+  switch (element.type) {
+    case 'rectangle':
+    case 'ellipse':
+      return {
+        ...element,
+        x: mx(element.x),
+        y: my(element.y),
+        width: element.width * sx,
+        height: element.height * sy,
+      };
+    case 'line': {
+      const [a, b] = element.points;
+      const points: [Point, Point] = [
+        { x: mx(a.x), y: my(a.y) },
+        { x: mx(b.x), y: my(b.y) },
+      ];
+      return { ...element, points };
+    }
+    case 'text': {
+      const size = element.fontSize ?? 20;
+      const extent = measureText(element);
+      const baseWidth = element.width ?? extent.width;
+      const baseHeight = element.height ?? extent.ascent + extent.descent;
+      return {
+        ...element,
+        x: mx(element.x),
+        y: my(element.y),
+        fontSize: size * sy,
+        width: baseWidth * sx,
+        height: baseHeight * sy,
+      };
+    }
+    case 'freehand':
+      return { ...element, points: element.points.map((p) => ({ x: mx(p.x), y: my(p.y) })) };
+  }
+}
+
+/** Return a copy of `element` with the given stroke color. */
+function withStroke(element: Element, color: string): Element {
+  const stroke = {
+    color,
+    width: element.stroke?.width ?? 2,
+    opacity: element.stroke?.opacity ?? 1,
+  };
+  switch (element.type) {
+    case 'rectangle':
+      return { ...element, stroke };
+    case 'ellipse':
+      return { ...element, stroke };
+    case 'line':
+      return { ...element, stroke };
+    case 'text':
+      return { ...element, stroke };
+    case 'freehand':
+      return { ...element, stroke };
+  }
+}
+
+/** Return a copy of `element` with the given fill color, or null if it can't fill. */
+function withFill(element: Element, color: string): Element | null {
+  const fill = { color, opacity: element.fill?.opacity ?? 1 };
+  switch (element.type) {
+    case 'rectangle':
+      return { ...element, fill };
+    case 'ellipse':
+      return { ...element, fill };
+    default:
+      return null;
+  }
+}
+
+/** Handle positions (edge midpoints and corners) for a bounding box. */
+function handlePositions(b: DragRect): [Handle, Point][] {
+  const cx = b.x + b.width / 2;
+  const cy = b.y + b.height / 2;
+  const r = b.x + b.width;
+  const bot = b.y + b.height;
+  return [
+    ['nw', { x: b.x, y: b.y }],
+    ['n', { x: cx, y: b.y }],
+    ['ne', { x: r, y: b.y }],
+    ['e', { x: r, y: cy }],
+    ['se', { x: r, y: bot }],
+    ['s', { x: cx, y: bot }],
+    ['sw', { x: b.x, y: bot }],
+    ['w', { x: b.x, y: cy }],
+  ];
+}
+
+/** Compute a new bounding box when dragging `handle` of `origin` by (dx, dy). */
+function resizeBounds(origin: DragRect, handle: Handle, dx: number, dy: number): DragRect {
+  let x = origin.x;
+  let y = origin.y;
+  let width = origin.width;
+  let height = origin.height;
+
+  if (handle.includes('w')) {
+    x += dx;
+    width -= dx;
+  }
+  if (handle.includes('e')) width += dx;
+  if (handle.includes('n')) {
+    y += dy;
+    height -= dy;
+  }
+  if (handle.includes('s')) height += dy;
+
+  if (width < 0) {
+    x += width;
+    width = -width;
+  }
+  if (height < 0) {
+    y += height;
+    height = -height;
+  }
+
+  return {
+    x,
+    y,
+    width: Math.max(MIN_SIZE, width),
+    height: Math.max(MIN_SIZE, height),
+  };
+}
+
+/** Draw an arrowhead at `to`, pointing away from `from`. */
+function drawArrowhead(
+  ctx: CanvasRenderingContext2D,
+  from: Point,
+  to: Point,
+  style: Arrowhead,
+  color: string,
+  size: number,
+): void {
+  if (style === 'none') return;
+  const angle = Math.atan2(to.y - from.y, to.x - from.x);
+  const a1 = angle + Math.PI * 0.85;
+  const a2 = angle - Math.PI * 0.85;
+  const p1 = { x: to.x + Math.cos(a1) * size, y: to.y + Math.sin(a1) * size };
+  const p2 = { x: to.x + Math.cos(a2) * size, y: to.y + Math.sin(a2) * size };
+
+  ctx.save();
+  ctx.strokeStyle = color;
+  ctx.fillStyle = color;
+  ctx.lineWidth = 1.5;
+  if (style === 'open') {
+    ctx.beginPath();
+    ctx.moveTo(p1.x, p1.y);
+    ctx.lineTo(to.x, to.y);
+    ctx.lineTo(p2.x, p2.y);
+    ctx.stroke();
+  } else if (style === 'circle') {
+    ctx.beginPath();
+    ctx.arc(to.x, to.y, size * 0.5, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (style === 'diamond') {
+    const back = { x: to.x + Math.cos(angle) * size, y: to.y + Math.sin(angle) * size };
+    const perp = angle + Math.PI / 2;
+    ctx.beginPath();
+    ctx.moveTo(to.x, to.y);
+    ctx.lineTo(back.x + Math.cos(perp) * size * 0.5, back.y + Math.sin(perp) * size * 0.5);
+    ctx.lineTo(back.x, back.y);
+    ctx.lineTo(back.x - Math.cos(perp) * size * 0.5, back.y - Math.sin(perp) * size * 0.5);
+    ctx.closePath();
+    ctx.fill();
+  } else {
+    // solid
+    ctx.beginPath();
+    ctx.moveTo(to.x, to.y);
+    ctx.lineTo(p1.x, p1.y);
+    ctx.lineTo(p2.x, p2.y);
+    ctx.closePath();
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
+function emptyBoard(): Board {
+  return {
+    $schema: 'https://mori.example/schemas/board-v1.json',
+    type: 'mori.board',
+    version: 1,
+    id: '',
+    title: '',
+    createdAt: '',
+    updatedAt: '',
+    elements: [],
+  };
+}
+
+const CURSORS: Record<Tool, string> = {
+  select: 'default',
+  rectangle: 'crosshair',
+  ellipse: 'crosshair',
+  line: 'crosshair',
+  arrow: 'crosshair',
+  text: 'text',
+  eraser: 'not-allowed',
+};
+
+export class BoardCanvas {
+  private canvas: HTMLCanvasElement;
+  private ctx: CanvasRenderingContext2D;
+  private board: Board = emptyBoard();
+  private tool: Tool = 'rectangle';
+  private mode: Mode = 'idle';
+  private start: Point | null = null;
+  private current: Point | null = null;
+  private additive = false;
+  private selected = new Set<string>();
+  private dragOrigin = new Map<string, Element>();
+  private clipboard: Element[] = [];
+  private pasteCount = 0;
+
+  private resizeKind: 'box' | 'line' | null = null;
+  private resizeHandle: Handle | null = null;
+  private resizeOrigin: DragRect | null = null;
+  private resizeLineId: string | null = null;
+  private resizeLineIndex: 0 | 1 | null = null;
+
+  constructor(private readonly handlers: CanvasHandlers) {
+    this.canvas = document.createElement('canvas');
+    this.canvas.style.cssText = 'display:block;width:100vw;height:100vh';
+    document.body.appendChild(this.canvas);
+
+    const ctx = this.canvas.getContext('2d');
+    if (!ctx) throw new Error('Canvas 2D context unavailable');
+    this.ctx = ctx;
+
+    this.setTool('rectangle');
+    this.resize();
+    window.addEventListener('resize', () => this.resize());
+    this.canvas.addEventListener('mousedown', this.onDown);
+    window.addEventListener('mousemove', this.onMove);
+    window.addEventListener('mouseup', this.onUp);
+    window.addEventListener('keydown', this.onKey);
+    this.canvas.addEventListener('contextmenu', this.onContextMenu);
+    this.canvas.addEventListener('dblclick', this.onDoubleClick);
+  }
+
+  setTool(tool: Tool): void {
+    this.tool = tool;
+    this.canvas.style.cursor = CURSORS[tool];
+    if (tool !== 'select') {
+      this.mode = 'idle';
+      this.start = null;
+      this.current = null;
+    }
+    this.render();
+  }
+
+  setBoard(board: Board): void {
+    this.board = board;
+    const ids = new Set(board.elements.map((e) => e.id));
+    for (const id of this.selected) if (!ids.has(id)) this.selected.delete(id);
+    this.render();
+  }
+
+  /** The current board snapshot (for export). */
+  getBoard(): Board {
+    return this.board;
+  }
+
+  upsert(element: Element): void {
+    const idx = this.board.elements.findIndex((e) => e.id === element.id);
+    if (idx >= 0) this.board.elements[idx] = element;
+    else this.board.elements.push(element);
+    this.render();
+  }
+
+  remove(id: string): void {
+    this.board.elements = this.board.elements.filter((e) => e.id !== id);
+    this.selected.delete(id);
+    this.render();
+  }
+
+  /** Set (or clear) the group id of the given elements. */
+  setGroup(ids: string[], groupId: string | null): void {
+    const idSet = new Set(ids);
+    for (const element of this.board.elements) {
+      if (idSet.has(element.id)) element.groupId = groupId ?? undefined;
+    }
+    if (!this.board.groups) this.board.groups = [];
+    if (groupId) {
+      if (!this.board.groups.some((g) => g.id === groupId)) {
+        this.board.groups.push({ id: groupId });
+      }
+    } else {
+      const used = new Set(
+        this.board.elements.map((e) => e.groupId).filter((g): g is string => !!g),
+      );
+      this.board.groups = this.board.groups.filter((g) => used.has(g.id));
+    }
+    this.render();
+  }
+
+  /** Move the given elements to the front (end) or back (start) of z-order. */
+  reorder(ids: string[], position: 'front' | 'back'): void {
+    const idSet = new Set(ids);
+    const chosen: Element[] = [];
+    const rest: Element[] = [];
+    for (const element of this.board.elements) {
+      if (idSet.has(element.id)) chosen.push(element);
+      else rest.push(element);
+    }
+    this.board.elements = position === 'front' ? [...rest, ...chosen] : [...chosen, ...rest];
+    this.render();
+  }
+
+  /** Force a redraw (e.g. after a webfont finishes loading). */
+  refresh(): void {
+    this.render();
+  }
+
+  /** Apply a stroke or fill color to the given elements; returns the changed ones. */
+  applyColor(ids: string[], target: 'stroke' | 'fill', color: string): Element[] {
+    const idSet = new Set(ids);
+    const changed: Element[] = [];
+    for (let i = 0; i < this.board.elements.length; i++) {
+      const element = this.board.elements[i];
+      if (!element || !idSet.has(element.id)) continue;
+      const next = target === 'stroke' ? withStroke(element, color) : withFill(element, color);
+      if (!next) continue;
+      this.board.elements[i] = next;
+      changed.push(next);
+    }
+    this.render();
+    return changed;
+  }
+
+  private resize(): void {
+    this.canvas.width = window.innerWidth;
+    this.canvas.height = window.innerHeight;
+    this.render();
+  }
+
+  private toPoint(event: MouseEvent): Point {
+    const rect = this.canvas.getBoundingClientRect();
+    return { x: event.clientX - rect.left, y: event.clientY - rect.top };
+  }
+
+  private onKey = (event: KeyboardEvent): void => {
+    const target = event.target as HTMLElement | null;
+    if (
+      target &&
+      (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)
+    ) {
+      return;
+    }
+    // Clipboard shortcuts (and avoid treating modified keys as tool shortcuts).
+    if (event.metaKey || event.ctrlKey || event.altKey) {
+      const key = event.key.toLowerCase();
+      if ((event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey) {
+        if (key === 'c' && this.selected.size > 0) {
+          event.preventDefault();
+          this.copySelection();
+        } else if (key === 'x' && this.selected.size > 0) {
+          event.preventDefault();
+          this.cutSelection();
+        } else if (key === 'v' && this.clipboard.length > 0) {
+          event.preventDefault();
+          this.paste();
+        }
+      }
+      return;
+    }
+    if (this.tool !== 'select') return;
+    if (event.key === 'Delete' || event.key === 'Backspace') {
+      if (this.selected.size > 0) {
+        event.preventDefault();
+        this.handlers.onDelete([...this.selected]);
+      }
+    } else if (event.key === 'Escape') {
+      if (this.selected.size > 0) {
+        this.selected.clear();
+        this.render();
+      }
+    } else if (event.key === 'g' || event.key === 'G') {
+      if (this.selected.size > 0) {
+        event.preventDefault();
+        this.toggleGroup();
+      }
+    } else if (event.key === '+' || event.key === '=') {
+      if (this.selected.size > 0) {
+        event.preventDefault();
+        const ids = [...this.selected];
+        this.reorder(ids, 'front');
+        this.handlers.onReorder(ids, 'front');
+      }
+    } else if (event.key === '-' || event.key === '_') {
+      if (this.selected.size > 0) {
+        event.preventDefault();
+        const ids = [...this.selected];
+        this.reorder(ids, 'back');
+        this.handlers.onReorder(ids, 'back');
+      }
+    }
+  };
+
+  private toggleGroup(): void {
+    const elements = this.selectedElements();
+    if (elements.length === 0) return;
+    const ids = elements.map((e) => e.id);
+    const groupId = elements[0]?.groupId;
+    const allSameGroup = !!groupId && elements.every((e) => e.groupId === groupId);
+    const next = allSameGroup ? null : crypto.randomUUID();
+    this.setGroup(ids, next);
+    this.handlers.onGroup(ids, next);
+  }
+
+  private copySelection(): void {
+    const elements = this.selectedElements();
+    if (elements.length === 0) return;
+    this.clipboard = elements.map((e) => JSON.parse(JSON.stringify(e)) as Element);
+    this.pasteCount = 0;
+  }
+
+  /** Copy the selection and delete it. */
+  private cutSelection(): void {
+    if (this.selected.size === 0) return;
+    this.copySelection();
+    this.handlers.onDelete([...this.selected]);
+  }
+
+  /** Paste copied elements with fresh ids, remapped groups, and a small offset. */
+  private paste(): void {
+    if (this.clipboard.length === 0) return;
+    this.pasteCount += 1;
+    const offset = 12 * this.pasteCount;
+    const groupMap = new Map<string, string>();
+    const pasted: Element[] = [];
+
+    for (const source of this.clipboard) {
+      const clone = JSON.parse(JSON.stringify(source)) as Element;
+      clone.id = crypto.randomUUID();
+      if (clone.groupId) {
+        let newGroup = groupMap.get(clone.groupId);
+        if (!newGroup) {
+          newGroup = crypto.randomUUID();
+          groupMap.set(clone.groupId, newGroup);
+        }
+        clone.groupId = newGroup;
+      }
+      pasted.push(translateElement(clone, offset, offset));
+    }
+
+    if (!this.board.groups) this.board.groups = [];
+    for (const groupId of groupMap.values()) {
+      if (!this.board.groups.some((g) => g.id === groupId)) {
+        this.board.groups.push({ id: groupId });
+      }
+    }
+
+    this.board.elements.push(...pasted);
+    this.selected = new Set(pasted.map((e) => e.id));
+    this.render();
+    this.handlers.onUpdate(pasted);
+  }
+
+  private onDoubleClick = (event: MouseEvent): void => {
+    if (this.tool !== 'select') return;
+    const hit = this.hitTest(this.toPoint(event));
+    if (hit && hit.type === 'text') {
+      event.preventDefault();
+      this.handlers.onEditText(hit);
+    }
+  };
+
+  private onContextMenu = (event: MouseEvent): void => {
+    event.preventDefault();
+    const point = this.toPoint(event);
+    const hit = this.hitTest(point);
+    if (hit && !this.selected.has(hit.id)) {
+      this.selected = new Set(this.groupOf(hit));
+    }
+    if (this.selected.size === 0) return;
+    this.render();
+    this.handlers.onContextMenu({
+      x: event.clientX,
+      y: event.clientY,
+      ids: [...this.selected],
+    });
+  };
+
+  private onDown = (event: MouseEvent): void => {
+    if (event.button !== 0) return; // left button only; right-click opens the menu
+    const point = this.toPoint(event);
+    switch (this.tool) {
+      case 'select':
+        this.onSelectDown(event, point);
+        return;
+      case 'text':
+        this.handlers.onCreate({ kind: 'text', at: point });
+        return;
+      case 'eraser': {
+        const hit = this.hitTest(point);
+        if (hit) this.handlers.onDelete([hit.id]);
+        return;
+      }
+      default:
+        this.mode = 'draw';
+        this.start = point;
+        this.current = point;
+    }
+  };
+
+  private onSelectDown(event: MouseEvent, point: Point): void {
+    // Resize handles take priority over selecting/moving.
+    const handle = this.hitHandle(point);
+    if (handle) {
+      const elements = this.selectedElements();
+      const only = elements.length === 1 ? elements[0] : undefined;
+      if (only && only.type === 'line') {
+        this.mode = 'resize';
+        this.resizeKind = 'line';
+        this.resizeLineId = only.id;
+        this.resizeLineIndex = handle.id === 'start' ? 0 : 1;
+        this.start = point;
+        this.current = point;
+        return;
+      }
+      const bounds = unionBounds(elements);
+      if (bounds) {
+        this.mode = 'resize';
+        this.resizeKind = 'box';
+        this.resizeHandle = handle.id as Handle;
+        this.resizeOrigin = bounds;
+        this.dragOrigin.clear();
+        for (const element of elements) this.dragOrigin.set(element.id, element);
+        this.start = point;
+        this.current = point;
+        return;
+      }
+    }
+
+    const hit = this.hitTest(point);
+    if (!hit) {
+      if (!event.shiftKey) this.selected.clear();
+      this.additive = event.shiftKey;
+      this.mode = 'marquee';
+      this.start = point;
+      this.current = point;
+      this.render();
+      return;
+    }
+
+    const groupIds = this.groupOf(hit);
+    if (event.shiftKey) {
+      if (this.selected.has(hit.id)) {
+        for (const id of groupIds) this.selected.delete(id);
+      } else {
+        for (const id of groupIds) this.selected.add(id);
+      }
+    } else if (!this.selected.has(hit.id)) {
+      this.selected = new Set(groupIds);
+    }
+
+    if (this.selected.has(hit.id)) {
+      this.mode = 'move';
+      this.start = point;
+      this.current = point;
+      this.dragOrigin.clear();
+      for (const element of this.board.elements) {
+        if (this.selected.has(element.id)) this.dragOrigin.set(element.id, element);
+      }
+    }
+    this.render();
+  }
+
+  private onMove = (event: MouseEvent): void => {
+    const point = this.toPoint(event);
+    if (this.mode === 'idle') {
+      if (this.tool === 'select') this.updateCursor(point);
+      return;
+    }
+    this.current = point;
+    if (this.mode === 'move') this.applyMove(point);
+    else if (this.mode === 'resize') this.applyResize(point);
+    this.render();
+  };
+
+  private onUp = (): void => {
+    if (this.mode === 'draw') this.finishDraw();
+    else if (this.mode === 'move') this.finishMove();
+    else if (this.mode === 'marquee') this.finishMarquee();
+    else if (this.mode === 'resize') this.finishResize();
+
+    this.mode = 'idle';
+    this.start = null;
+    this.current = null;
+    this.dragOrigin.clear();
+    this.resizeKind = null;
+    this.resizeHandle = null;
+    this.resizeOrigin = null;
+    this.resizeLineId = null;
+    this.resizeLineIndex = null;
+    this.render();
+  };
+
+  private finishDraw(): void {
+    if (!this.start || !this.current) return;
+    const from = this.start;
+    const to = this.current;
+    if (this.tool === 'rectangle' || this.tool === 'ellipse') {
+      const rect = normalize(from, to);
+      if (rect.width >= 2 && rect.height >= 2) {
+        this.handlers.onCreate({ kind: 'box', shape: this.tool, rect });
+      }
+    } else if (this.tool === 'line' || this.tool === 'arrow') {
+      if (distance(from, to) >= 2) {
+        this.handlers.onCreate({ kind: 'line', from, to, arrow: this.tool === 'arrow' });
+      }
+    }
+  }
+
+  private applyMove(point: Point): void {
+    if (!this.start) return;
+    const dx = point.x - this.start.x;
+    const dy = point.y - this.start.y;
+    for (const [id, origin] of this.dragOrigin) {
+      const idx = this.board.elements.findIndex((e) => e.id === id);
+      if (idx >= 0) this.board.elements[idx] = translateElement(origin, dx, dy);
+    }
+  }
+
+  private finishMove(): void {
+    if (!this.start || !this.current) return;
+    const dx = this.current.x - this.start.x;
+    const dy = this.current.y - this.start.y;
+    if (dx === 0 && dy === 0) return;
+    const moved: Element[] = [];
+    for (const id of this.dragOrigin.keys()) {
+      const element = this.board.elements.find((e) => e.id === id);
+      if (element) moved.push(element);
+    }
+    if (moved.length > 0) this.handlers.onUpdate(moved);
+  }
+
+  private finishMarquee(): void {
+    if (!this.start || !this.current) return;
+    const rect = normalize(this.start, this.current);
+    if (rect.width < 2 && rect.height < 2) return;
+    const picked = new Set<string>();
+    for (const element of this.board.elements) {
+      if (intersects(rect, element)) for (const id of this.groupOf(element)) picked.add(id);
+    }
+    this.selected = this.additive ? new Set([...this.selected, ...picked]) : picked;
+  }
+
+  private applyResize(point: Point): void {
+    if (this.resizeKind === 'line') {
+      if (!this.resizeLineId || this.resizeLineIndex === null) return;
+      const idx = this.board.elements.findIndex((e) => e.id === this.resizeLineId);
+      const element = idx >= 0 ? this.board.elements[idx] : undefined;
+      if (!element || element.type !== 'line') return;
+      const points: [Point, Point] = [{ ...element.points[0] }, { ...element.points[1] }];
+      points[this.resizeLineIndex] = { x: point.x, y: point.y };
+      this.board.elements[idx] = { ...element, points };
+      return;
+    }
+
+    if (this.resizeKind === 'box') {
+      if (!this.resizeHandle || !this.resizeOrigin || !this.start) return;
+      const dx = point.x - this.start.x;
+      const dy = point.y - this.start.y;
+      const target = resizeBounds(this.resizeOrigin, this.resizeHandle, dx, dy);
+      for (const [id, origin] of this.dragOrigin) {
+        const idx = this.board.elements.findIndex((e) => e.id === id);
+        if (idx >= 0) this.board.elements[idx] = scaleElement(origin, this.resizeOrigin, target);
+      }
+    }
+  }
+
+  private finishResize(): void {
+    if (!this.start || !this.current) return;
+    if (this.start.x === this.current.x && this.start.y === this.current.y) return;
+
+    if (this.resizeKind === 'line') {
+      if (!this.resizeLineId) return;
+      const element = this.board.elements.find((e) => e.id === this.resizeLineId);
+      if (element) this.handlers.onUpdate([element]);
+      return;
+    }
+
+    if (this.resizeKind === 'box') {
+      const updated: Element[] = [];
+      for (const id of this.dragOrigin.keys()) {
+        const element = this.board.elements.find((e) => e.id === id);
+        if (element) updated.push(element);
+      }
+      if (updated.length > 0) this.handlers.onUpdate(updated);
+    }
+  }
+
+  private selectedElements(): Element[] {
+    return this.board.elements.filter((e) => this.selected.has(e.id));
+  }
+
+  /** Handles for the current selection: line endpoints, or box corners/edges. */
+  private currentHandles(): HandleSpec[] {
+    const elements = this.selectedElements();
+    if (elements.length === 1) {
+      const only = elements[0];
+      if (only && only.type === 'line') {
+        const [a, b] = only.points;
+        return [
+          { id: 'start', position: a, cursor: 'crosshair' },
+          { id: 'end', position: b, cursor: 'crosshair' },
+        ];
+      }
+    }
+    if (elements.length >= 1) {
+      const bounds = unionBounds(elements);
+      if (!bounds) return [];
+      return handlePositions(bounds).map(([handle, position]) => ({
+        id: handle,
+        position,
+        cursor: HANDLE_CURSORS[handle],
+      }));
+    }
+    return [];
+  }
+
+  private hitHandle(point: Point): HandleSpec | null {
+    for (const spec of this.currentHandles()) {
+      if (distance(point, spec.position) <= HANDLE_HIT) return spec;
+    }
+    return null;
+  }
+
+  private updateCursor(point: Point): void {
+    const handle = this.hitHandle(point);
+    this.canvas.style.cursor = handle ? handle.cursor : CURSORS[this.tool];
+  }
+
+  private groupOf(element: Element): string[] {
+    const groupId = element.groupId;
+    if (!groupId) return [element.id];
+    return this.board.elements.filter((e) => e.groupId === groupId).map((e) => e.id);
+  }
+
+  private hitTest(point: Point): Element | null {
+    for (let i = this.board.elements.length - 1; i >= 0; i--) {
+      const element = this.board.elements[i];
+      if (element && hitElement(element, point)) return element;
+    }
+    return null;
+  }
+
+  private render(): void {
+    const { ctx } = this;
+    ctx.fillStyle = BOARD_BACKGROUND;
+    ctx.fillRect(0, 0, this.canvas.width, this.canvas.height);
+    for (const element of this.board.elements) this.draw(element);
+    if (this.tool === 'select') {
+      this.drawSelection();
+      this.drawHandles();
+    }
+    this.drawPreview();
+  }
+
+  private drawSelection(): void {
+    const elements = this.selectedElements();
+    if (elements.length === 0) return;
+    // A lone line/arrow shows endpoint handles only; a bounding box is noise.
+    if (elements.length === 1 && elements[0]?.type === 'line') return;
+    const { ctx } = this;
+    ctx.save();
+    ctx.strokeStyle = SELECTION_COLOR;
+    ctx.lineWidth = 1.5;
+    ctx.setLineDash([]);
+    for (const element of elements) {
+      const b = elementBounds(element);
+      ctx.strokeRect(b.x - 2, b.y - 2, b.width + 4, b.height + 4);
+    }
+    ctx.restore();
+  }
+
+  private drawHandles(): void {
+    const specs = this.currentHandles();
+    if (specs.length === 0) return;
+    const { ctx } = this;
+    ctx.save();
+    ctx.fillStyle = '#ffffff';
+    ctx.strokeStyle = SELECTION_COLOR;
+    ctx.lineWidth = 1.5;
+    for (const spec of specs) {
+      const x = spec.position.x - HANDLE_SIZE / 2;
+      const y = spec.position.y - HANDLE_SIZE / 2;
+      ctx.fillRect(x, y, HANDLE_SIZE, HANDLE_SIZE);
+      ctx.strokeRect(x, y, HANDLE_SIZE, HANDLE_SIZE);
+    }
+    ctx.restore();
+  }
+
+  private drawPreview(): void {
+    if (!this.start || !this.current) return;
+    const { ctx } = this;
+    const from = this.start;
+    const to = this.current;
+
+    if (this.mode === 'marquee') {
+      const r = normalize(from, to);
+      ctx.save();
+      ctx.strokeStyle = SELECTION_COLOR;
+      ctx.fillStyle = 'rgba(59, 130, 246, 0.08)';
+      ctx.setLineDash([4, 4]);
+      ctx.lineWidth = 1;
+      ctx.fillRect(r.x, r.y, r.width, r.height);
+      ctx.strokeRect(r.x, r.y, r.width, r.height);
+      ctx.restore();
+      return;
+    }
+
+    if (this.mode !== 'draw') return;
+
+    ctx.save();
+    ctx.strokeStyle = PREVIEW_STROKE;
+    ctx.setLineDash([4, 4]);
+    ctx.lineWidth = 1;
+    if (this.tool === 'rectangle') {
+      const r = normalize(from, to);
+      ctx.strokeRect(r.x, r.y, r.width, r.height);
+    } else if (this.tool === 'ellipse') {
+      const r = normalize(from, to);
+      ctx.beginPath();
+      ctx.ellipse(r.x + r.width / 2, r.y + r.height / 2, r.width / 2, r.height / 2, 0, 0, Math.PI * 2);
+      ctx.stroke();
+    } else if (this.tool === 'line' || this.tool === 'arrow') {
+      ctx.beginPath();
+      ctx.moveTo(from.x, from.y);
+      ctx.lineTo(to.x, to.y);
+      ctx.stroke();
+      if (this.tool === 'arrow') {
+        ctx.setLineDash([]);
+        drawArrowhead(ctx, from, to, 'solid', PREVIEW_STROKE, 10);
+      }
+    }
+    ctx.restore();
+  }
+
+  private draw(element: Element): void {
+    const ctx = this.ctx;
+    ctx.save();
+    switch (element.type) {
+      case 'rectangle': {
+        this.fillBox(element);
+        ctx.lineWidth = element.stroke?.width ?? 2;
+        ctx.strokeStyle = element.stroke?.color ?? '#1e1e1e';
+        ctx.strokeRect(element.x, element.y, element.width, element.height);
+        if (element.text) this.drawLabel(element.text, element.x, element.y, element.width, element.height);
+        break;
+      }
+      case 'ellipse': {
+        const rx = Math.abs(element.width / 2);
+        const ry = Math.abs(element.height / 2);
+        ctx.beginPath();
+        ctx.ellipse(element.x + element.width / 2, element.y + element.height / 2, rx, ry, 0, 0, Math.PI * 2);
+        const color = fillColor(element.fill);
+        if (color) {
+          ctx.fillStyle = color;
+          ctx.fill();
+        }
+        ctx.lineWidth = element.stroke?.width ?? 2;
+        ctx.strokeStyle = element.stroke?.color ?? '#1e1e1e';
+        ctx.stroke();
+        if (element.text) this.drawLabel(element.text, element.x, element.y, element.width, element.height);
+        break;
+      }
+      case 'line': {
+        const [a, b] = element.points;
+        const color = element.stroke?.color ?? '#1e1e1e';
+        const width = element.stroke?.width ?? 2;
+        ctx.beginPath();
+        ctx.moveTo(a.x, a.y);
+        ctx.lineTo(b.x, b.y);
+        ctx.lineWidth = width;
+        ctx.strokeStyle = color;
+        ctx.stroke();
+        const size = 8 + width * 2;
+        drawArrowhead(ctx, b, a, element.startArrowhead ?? 'none', color, size);
+        drawArrowhead(ctx, a, b, element.endArrowhead ?? 'none', color, size);
+        break;
+      }
+      case 'text': {
+        ctx.fillStyle = element.stroke?.color ?? '#1e1e1e';
+        ctx.font = fontSpec(element.fontWeight, element.fontSize, element.fontFamily);
+        ctx.textBaseline = 'alphabetic';
+        ctx.fillText(element.text, element.x, element.y + (element.baseline ?? element.fontSize ?? 20));
+        break;
+      }
+      case 'freehand':
+        break; // deferred in v1
+    }
+    ctx.restore();
+  }
+
+  private fillBox(element: { x: number; y: number; width: number; height: number; fill?: Fill }): void {
+    const color = fillColor(element.fill);
+    if (color) {
+      this.ctx.fillStyle = color;
+      this.ctx.fillRect(element.x, element.y, element.width, element.height);
+    }
+  }
+
+  private drawLabel(style: TextStyle, x: number, y: number, width: number, height: number): void {
+    const ctx = this.ctx;
+    const size = style.fontSize ?? 20;
+    ctx.fillStyle = '#1e1e1e';
+    ctx.font = fontSpec(style.fontWeight, style.fontSize, style.fontFamily);
+    ctx.textAlign = style.horizontalAlign ?? 'center';
+    ctx.textBaseline = 'middle';
+    const cx =
+      style.horizontalAlign === 'left'
+        ? x + 4
+        : style.horizontalAlign === 'right'
+          ? x + width - 4
+          : x + width / 2;
+    const cy =
+      style.verticalAlign === 'top'
+        ? y + size / 2
+        : style.verticalAlign === 'bottom'
+          ? y + height - size / 2
+          : y + height / 2;
+    ctx.fillText(style.text, cx, cy);
+  }
+}
+
+function hitElement(element: Element, p: Point): boolean {
+  switch (element.type) {
+    case 'rectangle':
+    case 'ellipse': {
+      const b = elementBounds(element);
+      return p.x >= b.x && p.x <= b.x + b.width && p.y >= b.y && p.y <= b.y + b.height;
+    }
+    case 'line': {
+      const [a, b] = element.points;
+      return distanceToSegment(p, a, b) <= 6;
+    }
+    case 'text': {
+      const b = elementBounds(element);
+      return p.x >= b.x && p.x <= b.x + b.width && p.y >= b.y && p.y <= b.y + b.height;
+    }
+    case 'freehand':
+      return false;
+  }
+}
+
+function fillColor(fill: Fill | undefined): string | null {
+  if (!fill || fill.color === 'transparent') return null;
+  return fill.color;
+}
+
+function fontSpec(
+  weight: TextStyle['fontWeight'],
+  size: number | undefined,
+  family: string | undefined,
+): string {
+  const w = weight === 'bold' ? 'bold ' : '';
+  const face = !family || family === 'sans-serif' ? DRAWING_FONT : family;
+  return `${w}${size ?? 20}px "${face}"`;
+}

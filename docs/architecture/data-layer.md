@@ -1,0 +1,182 @@
+# Data Layer
+
+This document describes how Mori stores drawings and how the "personal-by-default, unlimited boards" model maps onto durable storage.
+
+## Requirements
+
+- **Isolation: each user sees only their own drawings.** Access to a board is gated by the authenticated identity (`sub`/`oid`), enforced server-side on every read and write.
+- **Unbounded per user.** A user may create arbitrarily many boards; the schema must not impose a per-user board cap.
+- **Start simple, build up.** The storage design should be cheap to run locally and on OpenShift, and easy to evolve into a more scalable backend later without rewriting the domain layer.
+- **Server authority.** The server is the only writer to durable storage; clients never touch the database directly.
+
+## Principle: a swappable storage adapter
+
+The server depends on a narrow **storage adapter trait**, not on a specific database. This keeps the domain code stable while the backing store can change (local dev → single Postgres instance → managed/shared Postgres, or object storage for snapshots).
+
+```mermaid
+flowchart LR
+    Domain["Board / auth domain"] --> Adapter["StorageAdapter trait"]
+    Adapter --> SQL[(SQL database)]
+    Adapter --> Obj["Object storage (future)"]
+```
+
+The trait exposes coarse operations such as:
+
+- `list_boards(user_id)` — boards a user owns or collaborates on
+- `get_board(board_id) -> Option<Board>` with an access check against the caller
+- `create_board(owner_id, title)` 
+- `append_edit(board_id, edit)` / or `save_snapshot(board_id, state)`
+- `get_collaborators` / `put_collaborator` / `remove_collaborator`
+
+## Recommended starting backend: PostgreSQL
+
+Use **PostgreSQL** as the production durable store, and **SQLite** for local development.
+
+**Rationale**
+
+- Free, ubiquitous, well-supported on OpenShift via operators or managed DBaaS.
+- Strong relational guarantees (transactions, foreign keys, row-level constraints) that match the access-control and membership model.
+- JSONB columns give us schema flexibility for board/document shapes without migrations for every object type.
+- A single Postgres instance comfortably handles far more than the ~20-session initial target, so we don't outgrow it short-term.
+
+**Dev vs. prod**
+
+- **Local development: SQLite.** No external database service to run; a single file keeps the developer setup — and the container image — tight and self-contained for the initial phase.
+- **Production: PostgreSQL.** Full relational guarantees and managed availability on OpenShift.
+- Both sit behind the same **storage adapter trait**, so switching between them is configuration-only. SQL is nearly portable, with light handling for dialect differences (e.g. `UUID`/`TIMESTAMPTZ` vs. SQLite's `TEXT`), isolated inside the SQL-backed adapter implementation.
+
+### Schema (initial)
+
+```sql
+-- Users are created lazily on first login.
+CREATE TABLE users (
+    id            UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    issuer        TEXT NOT NULL,      -- OIDC issuer (e.g. Entra tenant)
+    subject       TEXT NOT NULL,      -- stable provider subject (sub / oid)
+    display_name  TEXT,
+    created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+    UNIQUE (issuer, subject)
+);
+
+-- A board is personal by default; owner is the authorization anchor.
+CREATE TABLE boards (
+    id            UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    owner_id      UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    title         TEXT NOT NULL DEFAULT 'Untitled',
+    -- The authoritative drawing is stored here (see "Representing a drawing").
+    snapshot      JSONB NOT NULL DEFAULT '{}'::jsonb,
+    version       BIGINT NOT NULL DEFAULT 0,  -- monotonically increasing edit counter
+    updated_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+    created_at    TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX boards_owner_idx ON boards (owner_id);
+
+-- Collaborators granted access via invitation links.
+CREATE TABLE board_collaborators (
+    board_id      UUID NOT NULL REFERENCES boards(id) ON DELETE CASCADE,
+    user_id       UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    role          TEXT NOT NULL DEFAULT 'collaborator', -- 'collaborator' | 'owner' (future roles)
+    added_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (board_id, user_id)
+);
+```
+
+> `users.issuer` + `users.subject` is the stable external identity that survives email/name changes (see `../auth/oidc.md`).
+
+## JSON data format
+
+Each board document is a JSON object with a stable, versioned envelope and a clean, native vector payload. We **store** a tidy, lossless vector format of our own; interop is handled by **export adapters** (Excalidraw, and draw.io if the mapping is tractable) rather than by adopting another tool's schema as our storage format.
+
+### Design stance
+
+- **Native format = clean and vector-first.** We own a minimal, lossless shape schema (no hand-drawn `roughness`/`seed` styling noise, no Excalidraw-specific fields) as the single source of truth.
+- **Export = adapters.** A pure function turns our native elements into Excalidraw `.excalidraw` JSON and — as a stretch goal — draw.io `.drawio` (mxGraph) XML. Imports, where they exist, are the inverse.
+- **Keep the two concerns separate.** Storage stays clean and versionable; exporters can drift and be enhanced without touching the durable format.
+
+### Envelope
+
+```json
+{
+  "$schema": "https://mori.example/schemas/board-v1.json",
+  "type": "mori.board",
+  "version": 1,
+  "id": "...",
+  "title": "Untitled",
+  "created_at": "2026-12-08T09:00:00Z",
+  "updated_at": "2026-12-08T09:30:00Z",
+  "elements": []
+}
+```
+
+- `$schema` points at a published JSON Schema for validation and documentation.
+- `version` is the board format version, independent of the wire-protocol version.
+- `elements` is the native vector drawing payload (see `board-format.md` for the full schema).
+
+### Native elements (illustrative)
+
+A minimal, vector-clean element set that maps cleanly onto our tool set and both export targets:
+
+```json
+{
+  "elements": [
+    {
+      "id": "a1b2c3",
+      "type": "rectangle",
+      "x": 100,
+      "y": 120,
+      "width": 240,
+      "height": 120,
+      "rotation": 0,
+      "stroke": { "color": "#000000", "width": 2, "opacity": 1 },
+      "fill": { "color": "transparent" },
+      "text": null
+    }
+  ]
+}
+```
+
+### Export targets
+
+| Target | Format | Feasibility |
+|---|---|---|
+| Excalidraw | `.excalidraw` JSON | High — our element types are a subset of Excalidraw's; map our native fields to Excalidraw's (`stroke`→`strokeColor`/`strokeWidth`, `fill`→`backgroundColor`, etc.) and emit required defaults (`roughness`, `seed`, `fillStyle`, …) with sensible values. |
+| draw.io | `.drawio` XML (mxGraph) | Moderate — a bridge, not a drop-in. Rectangles/ellipses/connectors/text map naturally to `mxCell` shapes/edges; freehand strokes and rich styling are lossy or need approximation. Scope this as a later, optional exporter. |
+
+> Excalidraw import (reading `.excalidraw` into Mori) is comparatively easy and may be added alongside export; draw.io import is lower value initially and can be deferred.
+
+### Rules and extensibility
+
+- Store only clean, versioned vector data; do not leak exporter-specific fields into the native format.
+- Add Mori-specific fields **only** when they are truly native concepts (e.g. a future per-element access flag); otherwise keep them out of storage.
+- New element properties flow from the wire protocol → scene graph → JSON in one direction, keeping the three representations consistent (see `protocol.md` and `client-technology.md`).
+- Keep a JSON Schema (published at the `$schema` URL) as the single validation reference — see `board-format.md` for the full schema draft.
+
+## Representing a drawing
+
+Two nested choices, both valid early on:
+
+1. **Snapshot model (start here).** Store the whole board as a single JSONB document (`boards.snapshot`), keyed by an incrementing `version`. Edits read-modify-write the snapshot under a transaction; `version` acts as an optimistic-concurrency check. Simplest to implement and reason about; fine at small board sizes.
+2. **Append-only edit log (later).** Store each `EDIT` as a row in an `board_edits` table (board id, seq, payload). Boards are reconstructed by replaying the log, with periodic snapshots as checkpoints. Enables richer history/undo across collaborators and more efficient partial persistence when boards grow.
+
+**Recommendation:** implement the **snapshot model** first, but through the storage adapter so we can move to an append-only log (or object storage for large snapshots) without touching the domain layer.
+
+## Access enforcement
+
+- Every storage `get` includes the calling user id and returns "not found" or "forbidden" appropriately (avoid leaking existence of boards a user cannot see).
+- `list_boards` returns `WHERE owner_id = :user OR board_id IN (SELECT board_id FROM board_collaborators WHERE user_id = :user)` — never a bare table scan of all boards.
+- Authorization checks happen in the domain layer; SQL is secondary defense (indexes + `WHERE` clauses), not the only gate.
+
+## Migration / evolution path
+
+| Stage | Backing store | Notes |
+|---|---|---|
+| 0 (now) | SQLite (local dev) | Single file, runs inside the container image |
+| 1 (initial deploy) | Single Postgres instance (operator or managed) | Meets ~20 sessions comfortably |
+| 2 (growth) | Postgres + object storage for large snapshots, or an append-only edit log | Preserve the adapter boundary |
+| 3 (horizontal) | Shared Postgres + sticky-less fanout (see `../deployment/openshift.md`) | Documented as a separate ADR before adoption |
+
+## Open questions
+
+- When (if ever) to introduce the append-only edit log.
+- Backup/restore and retention policy for board snapshots.
+- Publishing the JSON Schema and keeping it in sync as we add element features.

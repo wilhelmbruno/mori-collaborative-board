@@ -1,0 +1,336 @@
+//! WebSocket connection handling and the per-board edit loop.
+
+use std::sync::Arc;
+
+use axum::extract::ws::{Message, WebSocket};
+use chrono::Utc;
+use std::collections::HashSet;
+use uuid::Uuid;
+
+use crate::app::AppState;
+use crate::model::{Board, Element, Group};
+use crate::protocol::{self, msg, Apply, Edit, Frame, ReorderPosition, Welcome};
+
+/// Apply an edit to a board in place. Upsert replaces by element id; delete
+/// removes by id. Idempotent, so re-applying an echoed edit is safe.
+pub fn apply_edit(board: &mut Board, edit: &Edit) {
+    match edit {
+        Edit::UpsertElement { element } => {
+            let id = element.id();
+            if let Some(existing) = board.elements.iter_mut().find(|e| e.id() == id) {
+                *existing = element.clone();
+            } else {
+                board.elements.push(element.clone());
+            }
+            // Keep the groups list in sync if the element carries a group.
+            if let Some(gid) = element.group_id() {
+                if !board.groups.iter().any(|g| &g.id == gid) {
+                    board.groups.push(Group {
+                        id: gid.clone(),
+                        label: None,
+                    });
+                }
+            }
+        }
+        Edit::DeleteElement { id } => {
+            board.elements.retain(|e| e.id() != id);
+            prune_groups(board);
+        }
+        Edit::Reorder { ids, position } => {
+            let selected: HashSet<&str> = ids.iter().map(String::as_str).collect();
+            let mut chosen: Vec<Element> = Vec::new();
+            let mut rest: Vec<Element> = Vec::new();
+            for element in board.elements.drain(..) {
+                if selected.contains(element.id()) {
+                    chosen.push(element);
+                } else {
+                    rest.push(element);
+                }
+            }
+            board.elements = match position {
+                ReorderPosition::Front => {
+                    rest.extend(chosen);
+                    rest
+                }
+                ReorderPosition::Back => {
+                    chosen.extend(rest);
+                    chosen
+                }
+            };
+        }
+        Edit::SetGroup { ids, group_id } => {
+            let selected: HashSet<&str> = ids.iter().map(String::as_str).collect();
+            for element in board.elements.iter_mut() {
+                if selected.contains(element.id()) {
+                    element.set_group_id(group_id.clone());
+                }
+            }
+            match group_id {
+                Some(gid) => {
+                    if !board.groups.iter().any(|g| &g.id == gid) {
+                        board.groups.push(Group {
+                            id: gid.clone(),
+                            label: None,
+                        });
+                    }
+                }
+                None => {
+                    prune_groups(board);
+                }
+            }
+        }
+    }
+}
+
+/// Remove group definitions that no longer have any member elements.
+fn prune_groups(board: &mut Board) {
+    let used: HashSet<String> = board
+        .elements
+        .iter()
+        .filter_map(|e| e.group_id().cloned())
+        .collect();
+    board.groups.retain(|g| used.contains(&g.id));
+}
+
+/// Drive a single WebSocket connection bound to one board.
+pub async fn handle_socket(socket: WebSocket, board_id: Uuid, state: Arc<AppState>) {
+    let user_id = state.dev_user;
+
+    let stored = match state.storage.get_board(board_id, user_id).await {
+        Ok(Some(stored)) => stored,
+        Ok(None) => {
+            tracing::warn!(%board_id, "board not found or access denied");
+            return;
+        }
+        Err(err) => {
+            tracing::error!(%board_id, error = %err, "failed to load board");
+            return;
+        }
+    };
+
+    let room = state.rooms.get_or_create(stored).await;
+    let mut rx = room.tx.subscribe();
+    let (mut sink, mut stream) = socket.split();
+
+    // Send WELCOME with the current snapshot.
+    let welcome = {
+        let s = room.state.lock().await;
+        Welcome {
+            server_version: protocol::PROTOCOL_VERSION,
+            board: s.board.clone(),
+        }
+    };
+
+    use futures_util::{SinkExt, StreamExt};
+
+    if let Err(err) = sink
+        .send(Message::Binary(
+            Frame::json(msg::WELCOME, &welcome).encode(),
+        ))
+        .await
+    {
+        tracing::debug!(error = %err, "failed to send welcome");
+        return;
+    }
+
+    loop {
+        tokio::select! {
+            incoming = stream.next() => {
+                match incoming {
+                    Some(Ok(Message::Binary(bytes))) => {
+                        match Frame::decode(&bytes) {
+                            Ok(frame) => {
+                                if let Err(err) =
+                                    handle_frame(&frame, &room, &state, &mut sink).await
+                                {
+                                    tracing::warn!(error = %err, "frame handling failed");
+                                }
+                            }
+                            Err(err) => tracing::warn!(error = %err, "malformed frame"),
+                        }
+                    }
+                    Some(Ok(Message::Ping(payload))) => {
+                        let _ = sink.send(Message::Pong(payload)).await;
+                    }
+                    Some(Ok(Message::Close(_))) | None => break,
+                    Some(Err(err)) => {
+                        tracing::debug!(error = %err, "socket error");
+                        break;
+                    }
+                    _ => {}
+                }
+            }
+            broadcast = rx.recv() => {
+                match broadcast {
+                    Ok(bytes) => {
+                        if sink.send(Message::Binary(bytes)).await.is_err() {
+                            break;
+                        }
+                    }
+                    Err(broadcast::error::RecvError::Lagged(_)) => continue,
+                    Err(broadcast::error::RecvError::Closed) => break,
+                }
+            }
+        }
+    }
+}
+
+use tokio::sync::broadcast;
+
+async fn handle_frame(
+    frame: &Frame,
+    room: &Arc<crate::rooms::BoardRoom>,
+    state: &Arc<AppState>,
+    sink: &mut futures_util::stream::SplitSink<WebSocket, Message>,
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    use futures_util::SinkExt;
+
+    match frame.msg_type {
+        msg::HELLO => Ok(()), // Session is already established on upgrade.
+        msg::PING => {
+            sink.send(Message::Binary(Frame::empty(msg::PONG).encode()))
+                .await?;
+            Ok(())
+        }
+        msg::EDIT => {
+            let edit: Edit = frame.parse_payload()?;
+            let encoded = {
+                let mut s = room.state.lock().await;
+                apply_edit(&mut s.board, &edit);
+                s.revision += 1;
+                s.board.updated_at = Utc::now();
+                state.storage.save_board(&s.board, s.revision).await?;
+                let apply = Apply {
+                    seq: s.revision as u64,
+                    edit: edit.clone(),
+                };
+                Frame::json(msg::APPLY, &apply).encode()
+            };
+            let _ = room.tx.send(encoded);
+            Ok(())
+        }
+        other => {
+            tracing::debug!(msg_type = other, "ignoring unhandled message type");
+            Ok(())
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::{Bounds, ElementBase, Rectangle};
+    use crate::protocol::ReorderPosition;
+
+    fn rect(id: &str, group: Option<&str>) -> Element {
+        Element::Rectangle(Rectangle {
+            base: ElementBase {
+                id: id.to_string(),
+                rotation: 0.0,
+                stroke: None,
+                fill: None,
+                group_id: group.map(str::to_string),
+            },
+            bounds: Bounds {
+                x: 0.0,
+                y: 0.0,
+                width: 10.0,
+                height: 10.0,
+            },
+            text: None,
+        })
+    }
+
+    fn empty_board() -> Board {
+        Board {
+            schema: "board-v1".to_string(),
+            kind: "mori.board".to_string(),
+            version: 1,
+            id: Uuid::nil(),
+            title: "t".to_string(),
+            created_at: Utc::now(),
+            updated_at: Utc::now(),
+            elements: Vec::new(),
+            groups: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn upsert_with_group_creates_group_definition() {
+        let mut board = empty_board();
+        apply_edit(
+            &mut board,
+            &Edit::UpsertElement {
+                element: rect("a", Some("g1")),
+            },
+        );
+        assert_eq!(board.elements.len(), 1);
+        assert!(board.groups.iter().any(|g| g.id == "g1"));
+    }
+
+    #[test]
+    fn delete_prunes_empty_groups() {
+        let mut board = empty_board();
+        apply_edit(
+            &mut board,
+            &Edit::UpsertElement {
+                element: rect("a", Some("g1")),
+            },
+        );
+        apply_edit(
+            &mut board,
+            &Edit::DeleteElement {
+                id: "a".to_string(),
+            },
+        );
+        assert!(board.elements.is_empty());
+        assert!(board.groups.is_empty());
+    }
+
+    #[test]
+    fn reorder_moves_selected_to_front() {
+        let mut board = empty_board();
+        for id in ["a", "b", "c"] {
+            apply_edit(
+                &mut board,
+                &Edit::UpsertElement {
+                    element: rect(id, None),
+                },
+            );
+        }
+        apply_edit(
+            &mut board,
+            &Edit::Reorder {
+                ids: vec!["a".to_string()],
+                position: ReorderPosition::Front,
+            },
+        );
+        let order: Vec<&str> = board.elements.iter().map(|e| e.id()).collect();
+        assert_eq!(order, vec!["b", "c", "a"]);
+    }
+
+    #[test]
+    fn set_group_assigns_and_merges() {
+        let mut board = empty_board();
+        for id in ["a", "b"] {
+            apply_edit(
+                &mut board,
+                &Edit::UpsertElement {
+                    element: rect(id, None),
+                },
+            );
+        }
+        apply_edit(
+            &mut board,
+            &Edit::SetGroup {
+                ids: vec!["a".to_string(), "b".to_string()],
+                group_id: Some("g9".to_string()),
+            },
+        );
+        assert!(board
+            .elements
+            .iter()
+            .all(|e| e.group_id().map(String::as_str) == Some("g9")));
+        assert!(board.groups.iter().any(|g| g.id == "g9"));
+    }
+}

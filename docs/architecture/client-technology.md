@@ -1,0 +1,80 @@
+# Client Technology Recommendation
+
+Status: **Accepted** (see `../decisions/` for the corresponding ADR).
+
+## Recommendation
+
+Use a **TypeScript single-page application** with:
+
+- **Canvas rendering:** HTML `<canvas>` with the **Canvas 2D API**, kept as **vanilla, imperative TypeScript** for the initial phase (WebGL/WebGPU can be introduced later if rendering needs GPU acceleration). The drawing surface and real-time path stay outside React.
+- **Tooling:** [**Vite**](https://vitejs.dev/) for dev server, bundling, and production build.
+- **UI chrome:** **React + Tailwind CSS + [shadcn/ui](https://ui.shadcn.com/)** for toolbars, dialogs, panels, and settings (see ADR-0006). React is confined to low-frequency chrome; it never re-renders during drawing.
+- **Rendering the board model:** a typed in-memory scene graph that mirrors the wire protocol's objects 1:1, keeping client state predictable and cheap to reconcile.
+- **Real-time transport:** native `WebSocket`, speaking the custom wire protocol directly (no heavy framework layer).
+
+> **Hybrid boundary.** The canvas, board store, and WebSocket client are vanilla TS. React owns only DOM chrome. The two meet via a thin bridge (the `ToolController` for tool state, and a promise-based dialog bridge for modals). See ADR-0006.
+
+## Why not something heavier?
+
+| Alternative | Why it was passed over |
+|---|---|
+| React for the **canvas / hot path** | We use React for chrome, but deliberately *not* for the per-frame canvas work or the edit loop: per-frame reconciliation would add overhead and complexity for a scene graph we fully control. |
+| A full whiteboard framework (tldraw, Excalidraw, etc.) | Imports a large surface area and a competing object/document model. We want a tight, bespoke protocol and board model, not a framework's own. |
+| WebGL/WebGPU-first renderer | Fast, but adds complexity (shaders, batching) with little benefit at the small element counts we target. Canvas 2D is simpler and plenty fast for now. |
+| Server-driven rendering | Highest reuse of server language, but poor interactive latency and more code to ship over the wire. |
+
+## UX direction
+
+The board is intentionally simple, in the spirit of [Excalidraw](https://excalidraw.com/): a blank infinite canvas with a compact tool palette and **shortcut keys to switch drawing tools**.
+
+Initial tool set (each with a single-key shortcut):
+
+| Tool | Shortcut (proposed) |
+|---|---|
+| Select / move / resize | `v` |
+| Rectangle | `r` |
+| Ellipse | `o` |
+| Line | `l` |
+| Arrow | `a` |
+| Text | `t` |
+| Eraser | `e` |
+
+> Select supports move, resize (box handles, or endpoint handles for a lone line), multi-selection scaling, and Delete/Backspace to remove. **Double-click a text element** to edit its text. With a selection: press `g` to toggle grouping, `+` to bring to front, `-` to send to back, **Cmd/Ctrl+C** copy, **Cmd/Ctrl+X** cut, **Cmd/Ctrl+V** paste (offset, with fresh ids and remapped groups), and **right-click** to open a color palette (outline and fill). Connectors support optional **arrowheads** on either end (see `board-format.md`); the Arrow tool creates a line with a solid end arrowhead. **Freehand/brush is deferred** to a later phase.
+
+## Key requirements driving this choice
+
+1. **Small, fast, versioned wire protocol** (see `protocol.md`). A thin client that maps messages directly onto a scene graph keeps this tight and avoids a translation layer.
+2. **Single container image.** A static, build-once client bundle is trivial to serve from the Rust backend's asset handler — no separate frontend server.
+3. **OIDC browser flow.** OAuth/OIDC authorization-code-with-PKCE is a natural fit for a browser SPA with a confidential server backend to exchange the code.
+4. **Personal-by-default collaboration.** The client only needs a lightweight access model (render what the server tells it you may see); authorization itself lives server-side.
+
+## Outline of the client architecture
+
+```mermaid
+flowchart TB
+    WS["WebSocket client"] --> Codec["Protocol codec (encode/decode)"]
+    Codec --> Store["Board store / scene graph"]
+    Store --> Render["Canvas renderer"]
+    Input["Pointer / tools input"] --> Store
+    Store --> Optimistic["Optimistic local edits"]
+    Optimistic --> WS
+```
+
+- **Codec:** a small, generated or hand-written layer that (de)serializes wire messages; versioned per `protocol.md`.
+- **Board store:** an observable scene graph. Local edits mutate it optimistically; server echoes reconcile it.
+- **Renderer:** a `requestAnimationFrame` loop that draws dirty objects; dirty-rect or full redraw is acceptable at target scale.
+- **UI chrome (React):** a top-left **hamburger menu** (Export, Invite link) and a horizontal, **icon-based tool bar** with tooltips that show the hotkey — rendered by React + shadcn/ui (DropdownMenu, Tooltip, Dialog), fed by the imperative `ToolController` and the dialog bridge. Kept off the per-frame path. Export downloads the native board JSON; the invite link is a placeholder until collaboration/auth lands.
+- **Fonts:** drawing text (and shape labels) uses **Patrick Hand**, self-hosted via `@fontsource/patrick-hand` so the single container image stays self-contained (no runtime CDN dependency). The canvas redraws once the webfont is loaded.
+
+## Build & bundle targets
+
+- Output a static, hashed-asset bundle under a known directory (e.g. `client/dist`) that the server embeds or serves.
+- Enable code-splitting only where it clearly helps; keep the critical path lean.
+- Source maps in dev; stripped in the production image.
+- React/Radix/Tailwind add to the bundle (~73 kB gzip at time of writing); acceptable for chrome — the canvas hot path stays vanilla.
+
+## Open questions
+
+- Whether to adopt a CRDT for offline support later (deferred by design; server authority for now).
+- Whether to code-split heavier UI chrome as it grows.
+- Inline (in-canvas) text editing to replace the modal text-entry dialog.
