@@ -14,6 +14,7 @@ use tower_http::services::{ServeDir, ServeFile};
 use tower_http::trace::TraceLayer;
 use uuid::Uuid;
 
+use crate::auth::{AuthConfig, CurrentUser};
 use crate::model::Board;
 use crate::rooms::Rooms;
 use crate::storage::{BoardSummary, Storage};
@@ -23,10 +24,7 @@ use crate::ws;
 pub struct AppState {
     pub storage: Arc<dyn Storage>,
     pub rooms: Rooms,
-    /// The fixed identity used by the dev auth stub (OIDC replaces this later).
-    pub dev_user: Uuid,
-    #[allow(dead_code)]
-    pub dev_user_name: String,
+    pub auth: AuthConfig,
 }
 
 /// Build the router.
@@ -67,10 +65,11 @@ fn internal<E: std::fmt::Display>(err: E) -> ApiError {
 
 async fn list_boards(
     State(state): State<Arc<AppState>>,
+    CurrentUser(principal): CurrentUser,
 ) -> Result<Json<Vec<BoardSummary>>, ApiError> {
     let boards = state
         .storage
-        .list_boards(state.dev_user)
+        .list_boards(principal.user_id)
         .await
         .map_err(internal)?;
     Ok(Json(boards))
@@ -78,12 +77,13 @@ async fn list_boards(
 
 async fn create_board(
     State(state): State<Arc<AppState>>,
+    CurrentUser(principal): CurrentUser,
     Json(body): Json<CreateBoard>,
 ) -> Result<Json<Board>, ApiError> {
     let title = body.title.unwrap_or_else(|| "Untitled".to_string());
     let board = state
         .storage
-        .create_board(state.dev_user, &title)
+        .create_board(principal.user_id, &title)
         .await
         .map_err(internal)?;
     Ok(Json(board))
@@ -91,11 +91,12 @@ async fn create_board(
 
 async fn get_board(
     State(state): State<Arc<AppState>>,
+    CurrentUser(principal): CurrentUser,
     Path(id): Path<String>,
 ) -> Result<Json<Board>, ApiError> {
     let board_id = Uuid::parse_str(&id)
         .map_err(|_| (StatusCode::BAD_REQUEST, "invalid board id".to_string()))?;
-    match state.storage.get_board(board_id, state.dev_user).await {
+    match state.storage.get_board(board_id, principal.user_id).await {
         Ok(Some(stored)) => Ok(Json(stored.board)),
         Ok(None) => Err((StatusCode::NOT_FOUND, "board not found".to_string())),
         Err(err) => Err(internal(err)),
@@ -104,6 +105,7 @@ async fn get_board(
 
 async fn ws_handler(
     State(state): State<Arc<AppState>>,
+    CurrentUser(principal): CurrentUser,
     Query(query): Query<WsQuery>,
     ws: WebSocketUpgrade,
 ) -> impl IntoResponse {
@@ -111,5 +113,5 @@ async fn ws_handler(
         Ok(id) => id,
         Err(_) => return (StatusCode::BAD_REQUEST, "invalid board id").into_response(),
     };
-    ws.on_upgrade(move |socket| ws::handle_socket(socket, board_id, state))
+    ws.on_upgrade(move |socket| ws::handle_socket(socket, board_id, principal.user_id, state))
 }

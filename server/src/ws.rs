@@ -93,9 +93,7 @@ fn prune_groups(board: &mut Board) {
 }
 
 /// Drive a single WebSocket connection bound to one board.
-pub async fn handle_socket(socket: WebSocket, board_id: Uuid, state: Arc<AppState>) {
-    let user_id = state.dev_user;
-
+pub async fn handle_socket(socket: WebSocket, board_id: Uuid, user_id: Uuid, state: Arc<AppState>) {
     let stored = match state.storage.get_board(board_id, user_id).await {
         Ok(Some(stored)) => stored,
         Ok(None) => {

@@ -1,6 +1,7 @@
 //! Mori server: axum + tokio. See `docs/architecture/overview.md`.
 
 pub mod app;
+pub mod auth;
 pub mod model;
 pub mod protocol;
 pub mod rooms;
