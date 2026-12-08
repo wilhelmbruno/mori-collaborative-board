@@ -12,6 +12,9 @@ node_modules/
 .npm-cache/
 client/dist/
 client/.vite/
+client/test-results/
+client/playwright-report/
+client/.playwright/
 
 # OS
 .DS_Store

@@ -63,7 +63,7 @@ export interface DragRect {
 export type CreateIntent =
   | { kind: 'box'; shape: 'rectangle' | 'ellipse'; rect: DragRect }
   | { kind: 'line'; from: Point; to: Point; arrow: boolean }
-  | { kind: 'text'; at: Point };
+  | { kind: 'text'; at: Point; text: string };
 
 export interface CanvasHandlers {
   onCreate: (intent: CreateIntent) => void;
@@ -76,8 +76,6 @@ export interface CanvasHandlers {
   onReorder: (ids: string[], position: 'front' | 'back') => void;
   /** Right-click (or long-press) requested a context menu for the selection. */
   onContextMenu: (request: { x: number; y: number; ids: string[] }) => void;
-  /** Double-clicked a text element; the host should edit its text. */
-  onEditText: (element: Element) => void;
 }
 
 type Mode = 'idle' | 'draw' | 'move' | 'marquee' | 'resize';
@@ -435,6 +433,9 @@ export class BoardCanvas {
   private dragOrigin = new Map<string, Element>();
   private clipboard: Element[] = [];
   private pasteCount = 0;
+  private inlineEditor: HTMLTextAreaElement | null = null;
+  /** The element whose text/label is currently hidden while editing inline. */
+  private editing: { id: string; label: boolean } | null = null;
 
   private resizeKind: 'box' | 'line' | null = null;
   private resizeHandle: Handle | null = null;
@@ -682,16 +683,21 @@ export class BoardCanvas {
   }
 
   private onDoubleClick = (event: MouseEvent): void => {
-    if (this.tool !== 'select') return;
+    if (this.inlineEditor || this.tool !== 'select') return;
     const hit = this.hitTest(this.toPoint(event));
-    if (hit && hit.type === 'text') {
+    if (!hit) return;
+    if (hit.type === 'text') {
       event.preventDefault();
-      this.handlers.onEditText(hit);
+      this.editTextElement(hit);
+    } else if (hit.type === 'rectangle' || hit.type === 'ellipse' || hit.type === 'line') {
+      event.preventDefault();
+      this.editLabel(hit);
     }
   };
 
   private onContextMenu = (event: MouseEvent): void => {
     event.preventDefault();
+    if (this.inlineEditor) return;
     const point = this.toPoint(event);
     const hit = this.hitTest(point);
     if (hit && !this.selected.has(hit.id)) {
@@ -706,7 +712,181 @@ export class BoardCanvas {
     });
   };
 
+  /** Create a new text element via an inline editor at `at`. */
+  private beginNewText(at: Point): void {
+    this.startInlineEdit({
+      initial: '',
+      fontSize: 20,
+      fontFamily: DRAWING_FONT,
+      color: '#1e1e1e',
+      align: 'left',
+      left: at.x - 2,
+      top: at.y - 2,
+      onCommit: (value) => {
+        if (value === '') return;
+        this.handlers.onCreate({ kind: 'text', at, text: value });
+      },
+    });
+  }
+
+  /** Edit a standalone text element inline; clearing the text deletes it. */
+  private editTextElement(element: Element): void {
+    if (element.type !== 'text') return;
+    const size = element.fontSize ?? 20;
+    const family =
+      element.fontFamily && element.fontFamily !== 'sans-serif' ? element.fontFamily : DRAWING_FONT;
+    this.startInlineEdit({
+      initial: element.text,
+      fontSize: size,
+      fontFamily: family,
+      color: element.stroke?.color ?? '#1e1e1e',
+      align: 'left',
+      left: element.x - 2,
+      top: element.y - 2,
+      hide: { id: element.id, label: false },
+      onCommit: (value) => {
+        if (value === '') {
+          this.handlers.onDelete([element.id]);
+          return;
+        }
+        const updated: Element = { ...element, text: value, width: undefined, height: undefined };
+        this.upsert(updated);
+        this.handlers.onUpdate([updated]);
+      },
+    });
+  }
+
+  /** Edit a shape/connector label inline; clearing removes the label. */
+  private editLabel(element: Element): void {
+    if (
+      element.type !== 'rectangle' &&
+      element.type !== 'ellipse' &&
+      element.type !== 'line'
+    ) {
+      return;
+    }
+    const size = element.text?.fontSize ?? 20;
+    const center: Point =
+      element.type === 'line'
+        ? {
+            x: (element.points[0].x + element.points[1].x) / 2,
+            y: (element.points[0].y + element.points[1].y) / 2,
+          }
+        : { x: element.x + element.width / 2, y: element.y + element.height / 2 };
+
+    this.startInlineEdit({
+      initial: element.text?.text ?? '',
+      fontSize: size,
+      fontFamily: DRAWING_FONT,
+      color: '#1e1e1e',
+      align: 'center',
+      center,
+      hide: { id: element.id, label: true },
+      onCommit: (value) => {
+        const updated: Element = {
+          ...element,
+          text:
+            value === ''
+              ? undefined
+              : {
+                  text: value,
+                  fontFamily: DRAWING_FONT,
+                  fontSize: size,
+                  horizontalAlign: 'center',
+                  verticalAlign: 'middle',
+                },
+        };
+        this.upsert(updated);
+        this.handlers.onUpdate([updated]);
+      },
+    });
+  }
+
+  /** Overlay a textarea for inline editing, committed on Enter/blur, cancelled on Esc. */
+  private startInlineEdit(opts: {
+    initial: string;
+    fontSize: number;
+    fontFamily: string;
+    color: string;
+    align: 'left' | 'center';
+    left?: number;
+    top?: number;
+    center?: Point;
+    hide?: { id: string; label: boolean };
+    onCommit: (value: string) => void;
+  }): void {
+    if (this.inlineEditor) this.inlineEditor.blur();
+
+    // Hide the original text/label from the canvas while editing.
+    this.editing = opts.hide ?? null;
+    if (this.editing) this.render();
+
+    const { fontSize, fontFamily, initial } = opts;
+    const minWidth = 60;
+    const width = Math.max(
+      minWidth,
+      measureText({ text: initial || ' ', fontSize, fontFamily }).width + 16,
+    );
+    const height = Math.round(fontSize * 1.5) + 6;
+
+    let left = opts.left ?? 0;
+    let top = opts.top ?? 0;
+    if (opts.center) {
+      left = opts.center.x - width / 2;
+      top = opts.center.y - height / 2;
+    }
+
+    const editor = document.createElement('textarea');
+    editor.value = initial;
+    editor.wrap = 'off';
+    editor.style.cssText =
+      `position:fixed;left:${left}px;top:${top}px;width:${width}px;height:${height}px;` +
+      `font:${fontSize}px "${fontFamily}";color:${opts.color};text-align:${opts.align};` +
+      'background:#ffffff;border:1px solid #3b82f6;border-radius:2px;padding:2px 4px;margin:0;' +
+      'outline:none;resize:none;overflow:hidden;line-height:1.2;z-index:1000;box-sizing:border-box;white-space:pre;';
+    document.body.appendChild(editor);
+    this.inlineEditor = editor;
+
+    const resize = () => {
+      const w = Math.max(
+        minWidth,
+        measureText({ text: editor.value || ' ', fontSize, fontFamily }).width + 16,
+      );
+      editor.style.width = `${w}px`;
+    };
+    editor.addEventListener('input', resize);
+
+    let done = false;
+    const finish = (commit: boolean) => {
+      if (done) return;
+      done = true;
+      const value = commit ? editor.value.trim() : null;
+      editor.removeEventListener('input', resize);
+      editor.remove();
+      if (this.inlineEditor === editor) this.inlineEditor = null;
+      this.editing = null;
+      if (value !== null) opts.onCommit(value);
+      this.render();
+    };
+
+    editor.addEventListener('keydown', (event) => {
+      event.stopPropagation();
+      if (event.key === 'Enter') {
+        event.preventDefault();
+        finish(true);
+      } else if (event.key === 'Escape') {
+        event.preventDefault();
+        finish(false);
+      }
+    });
+    editor.addEventListener('blur', () => finish(true));
+
+    editor.focus();
+    if (initial) editor.select();
+  }
+
   private onDown = (event: MouseEvent): void => {
+    if (this.inlineEditor) return; // let the editor blur/commit first
     if (event.button !== 0) return; // left button only; right-click opens the menu
     const point = this.toPoint(event);
     switch (this.tool) {
@@ -714,7 +894,7 @@ export class BoardCanvas {
         this.onSelectDown(event, point);
         return;
       case 'text':
-        this.handlers.onCreate({ kind: 'text', at: point });
+        this.beginNewText(point);
         return;
       case 'eraser': {
         const hit = this.hitTest(point);
@@ -976,7 +1156,7 @@ export class BoardCanvas {
     ctx.fillStyle = BOARD_BACKGROUND;
     ctx.fillRect(0, 0, this.canvas.width, this.canvas.height);
     for (const element of this.board.elements) this.draw(element);
-    if (this.tool === 'select') {
+    if (this.tool === 'select' && !this.editing) {
       this.drawSelection();
       this.drawHandles();
     }
@@ -1072,7 +1252,9 @@ export class BoardCanvas {
         ctx.lineWidth = element.stroke?.width ?? 2;
         ctx.strokeStyle = element.stroke?.color ?? '#1e1e1e';
         ctx.strokeRect(element.x, element.y, element.width, element.height);
-        if (element.text) this.drawLabel(element.text, element.x, element.y, element.width, element.height);
+        if (element.text && !this.isHidingLabel(element.id)) {
+          this.drawLabel(element.text, element.x, element.y, element.width, element.height);
+        }
         break;
       }
       case 'ellipse': {
@@ -1088,7 +1270,9 @@ export class BoardCanvas {
         ctx.lineWidth = element.stroke?.width ?? 2;
         ctx.strokeStyle = element.stroke?.color ?? '#1e1e1e';
         ctx.stroke();
-        if (element.text) this.drawLabel(element.text, element.x, element.y, element.width, element.height);
+        if (element.text && !this.isHidingLabel(element.id)) {
+          this.drawLabel(element.text, element.x, element.y, element.width, element.height);
+        }
         break;
       }
       case 'line': {
@@ -1104,9 +1288,13 @@ export class BoardCanvas {
         const size = 8 + width * 2;
         drawArrowhead(ctx, b, a, element.startArrowhead ?? 'none', color, size);
         drawArrowhead(ctx, a, b, element.endArrowhead ?? 'none', color, size);
+        if (element.text && !this.isHidingLabel(element.id)) {
+          this.drawConnectorLabel(element.text, { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
+        }
         break;
       }
       case 'text': {
+        if (this.isHidingText(element.id)) break;
         ctx.fillStyle = element.stroke?.color ?? '#1e1e1e';
         ctx.font = fontSpec(element.fontWeight, element.fontSize, element.fontFamily);
         ctx.textBaseline = 'alphabetic';
@@ -1125,6 +1313,34 @@ export class BoardCanvas {
       this.ctx.fillStyle = color;
       this.ctx.fillRect(element.x, element.y, element.width, element.height);
     }
+  }
+
+  private drawConnectorLabel(style: TextStyle, mid: Point): void {
+    const ctx = this.ctx;
+    const extent = measureText(style);
+    const width = extent.width;
+    const height = extent.ascent + extent.descent;
+    const cx = mid.x;
+    const cy = mid.y;
+    const pad = 3;
+    ctx.save();
+    // Paper background so the connector line doesn't run through the text.
+    ctx.fillStyle = BOARD_BACKGROUND;
+    ctx.fillRect(cx - width / 2 - pad, cy - height / 2 - pad, width + pad * 2, height + pad * 2);
+    ctx.font = fontSpec(style.fontWeight, style.fontSize, style.fontFamily);
+    ctx.fillStyle = '#1e1e1e';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(style.text, cx, cy);
+    ctx.restore();
+  }
+
+  private isHidingText(id: string): boolean {
+    return !!this.editing && !this.editing.label && this.editing.id === id;
+  }
+
+  private isHidingLabel(id: string): boolean {
+    return !!this.editing && this.editing.label && this.editing.id === id;
   }
 
   private drawLabel(style: TextStyle, x: number, y: number, width: number, height: number): void {

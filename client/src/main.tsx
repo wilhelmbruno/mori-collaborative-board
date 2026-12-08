@@ -5,11 +5,12 @@ import { createRoot } from 'react-dom/client';
 
 import type { Board, Element } from './model/board';
 import { firstOrCreateBoard } from './api';
+import { withIdentity } from './devIdentity';
 import { BoardCanvas, type CreateIntent } from './canvas';
 import { DRAWING_FONT } from './fonts';
 import { ToolController } from './tools';
 import { UiRoot } from './ui/UiRoot';
-import { promptForText, openColorMenu } from './ui/bridge';
+import { openColorMenu } from './ui/bridge';
 import {
   Msg,
   encodeFrame,
@@ -40,8 +41,8 @@ function exportBoard(board: Board): void {
   URL.revokeObjectURL(url);
 }
 
-/** Turn a finished tool gesture into an element (or null if cancelled). */
-async function buildElement(intent: CreateIntent): Promise<Element | null> {
+/** Turn a finished tool gesture into an element (or null if nothing). */
+function buildElement(intent: CreateIntent): Element | null {
   const id = crypto.randomUUID();
   switch (intent.kind) {
     case 'box': {
@@ -68,14 +69,12 @@ async function buildElement(intent: CreateIntent): Promise<Element | null> {
       };
     }
     case 'text': {
-      const text = await promptForText();
-      if (!text) return null;
       return {
         id,
         type: 'text',
         x: intent.at.x,
         y: intent.at.y,
-        text,
+        text: intent.text,
         fontFamily: DRAWING_FONT,
         fontSize: 20,
         horizontalAlign: 'left',
@@ -97,11 +96,10 @@ async function main(): Promise<void> {
 
   const canvas = new BoardCanvas({
     onCreate: (intent) => {
-      void buildElement(intent).then((element) => {
-        if (!element) return;
-        canvas.upsert(element); // optimistic local application
-        send({ op: 'upsert_element', element });
-      });
+      const element = buildElement(intent);
+      if (!element) return;
+      canvas.upsert(element); // optimistic local application
+      send({ op: 'upsert_element', element });
     },
     onDelete: (ids) => {
       for (const id of ids) {
@@ -126,15 +124,6 @@ async function main(): Promise<void> {
         for (const element of changed) send({ op: 'upsert_element', element });
       });
     },
-    onEditText: (element) => {
-      if (element.type !== 'text') return;
-      void promptForText(element.text).then((value) => {
-        if (value === null) return;
-        const updated: Element = { ...element, text: value, width: undefined, height: undefined };
-        canvas.upsert(updated);
-        send({ op: 'upsert_element', element: updated });
-      });
-    },
   });
 
   // React owns the UI chrome (toolbar, dialogs); the canvas stays imperative.
@@ -156,7 +145,7 @@ async function main(): Promise<void> {
   );
 
   const scheme = location.protocol === 'https:' ? 'wss' : 'ws';
-  socket = new WebSocket(`${scheme}://${location.host}/ws?board=${board.id}`);
+  socket = new WebSocket(withIdentity(`${scheme}://${location.host}/ws?board=${board.id}`));
   socket.binaryType = 'arraybuffer';
 
   socket.onopen = () => {

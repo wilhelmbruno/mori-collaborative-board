@@ -218,8 +218,25 @@ async function main() {
       'text was brought to the front',
     );
 
+    // Dev auth test-identity override: distinct users are isolated.
+    const aliceBoard = await (
+      await fetch(`${BASE}/api/boards`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'X-Mori-Test-User': 'alice' },
+        body: JSON.stringify({ title: 'alice' }),
+      })
+    ).json();
+    const asBob = await fetch(`${BASE}/api/boards/${aliceBoard.id}`, {
+      headers: { 'X-Mori-Test-User': 'bob' },
+    });
+    assert(asBob.status === 404, 'bob cannot see alice\'s board');
+    const asAlice = await fetch(`${BASE}/api/boards/${aliceBoard.id}`, {
+      headers: { 'X-Mori-Test-User': 'alice' },
+    });
+    assert(asAlice.ok, 'alice can see her own board');
+
     console.log(
-      'E2E PASS: create -> connect -> EDIT -> MOVE -> text -> arrow -> DELETE -> GROUP -> REORDER -> persisted',
+      'E2E PASS: ... -> GROUP -> REORDER -> persisted; dev-identity isolation',
     );
   } finally {
     server.kill('SIGTERM');
