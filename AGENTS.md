@@ -33,7 +33,8 @@ mori/
 │   │   └── protocol.md           # Network/wire protocol design
 │   ├── deployment/
 │   │   ├── openshift.md          # Kubernetes/OpenShift deployment guidance
-│   │   └── image.md              # Single-container image strategy
+│   │   ├── image.md              # Single-container image strategy
+│   │   └── ci-cd.md              # CI/CD pipeline + testing strategy (living doc)
 │   ├── auth/
 │   │   └── oidc.md               # OIDC/Entra ID authentication design
 │   └── decisions/                # Architecture Decision Records (ADRs)
@@ -53,12 +54,13 @@ mori/
 
 ## Development commands
 
-- **Run the server:** `cd server && cargo run` (listens on `:3000`, SQLite at `server/mori.db`). Env: `MORI_DATABASE_URL`, `MORI_BIND`, `MORI_STATIC_DIR`, `MORI_DEV_USER_ID`.
+- **Run the server:** `cd server && cargo run` (listens on `:3000`, SQLite at `server/mori.db`). Env: `MORI_AUTH_MODE` (`dev`/`oidc`), `MORI_ENV` (`production` guards dev auth), `MORI_DATABASE_URL`, `MORI_BIND`, `MORI_STATIC_DIR`, `MORI_DEV_USER_ID`, `MORI_DEV_USER_NAME`.
 - **Run the client (dev, hot reload):** `cd client && npm run dev` (proxies `/api` and `/ws` to `:3000`).
 - **Build the client:** `cd client && npm run build` (emits `client/dist`, served by the server).
 - **Server tests:** `cd server && cargo test`.
 - **Client typecheck/build:** `cd client && npm run typecheck`.
 - **End-to-end smoke test:** `node scripts/e2e.mjs` (build the server first; needs loopback sockets).
+- **Playwright UI tests:** `cd client && npx playwright install chromium` (once), then `npm run e2e`. The server runs in dev auth against a temp DB via `scripts/serve-test.mjs`; identities are simulated with `?as=<name>` (dev mode only).
 - **Inspect the database:** `cd server && cargo run --bin mori-db` (summary of users/boards/collaborators) or `cargo run --bin mori-db -- <board-id>` (dump one board's JSON).
 
 ## Definition of "done" for this phase
@@ -77,5 +79,6 @@ mori/
 - **Agent integration (MCP):** `docs/architecture/agent-integration.md`
 - **Deployment / OpenShift:** `docs/deployment/openshift.md`
 - **Container image strategy:** `docs/deployment/image.md`
+- **CI/CD & testing:** `docs/deployment/ci-cd.md`
 - **Authentication design:** `docs/auth/oidc.md`
 - **Design decisions log:** `docs/decisions/`

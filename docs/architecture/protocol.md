@@ -81,6 +81,19 @@ Frames are binary for compactness and unambiguous parsing. The outer frame is:
 - Clients apply `APPLY` frames in sequence-number order.
 - An `EDIT` that fails policy (e.g. unauthorized, malformed) is answered with a `NACK` carrying the sequence context, so the client can revert its optimistic change.
 
+## Presence (cursors)
+
+Live cursors/presence are **ephemeral and fan-out-only**, deliberately separate from the authoritative edit path:
+
+- A client sends `PRESENCE` frames containing its cursor position in **board coordinates**, plus identity/display info and optionally its selected element ids. Sending is **throttled** (e.g. coalesce to ~10–30 Hz, send a final position on stop) since it is high-frequency and lossy-tolerant.
+- The server relays each `PRESENCE` frame to the **other** connected members of the same board only (never persisted, never assigned a sequence number, never echoed back to the sender). Authorization is the same board-membership check used for edits.
+- Suggested payload fields: `userId`, `connectionId` (multiple tabs per user), `name`, `color`, `cursor: {x, y}`, optional `selection: [elementId]`, and a `kind` (`cursor` / `join` / `leave`); a timestamp or the connection id suffices to prune stale peers.
+- Clients render remote cursors in an overlay (colored pointer + name) and **fade out** peers that stop updating within a timeout or that disconnect. Presence is never part of the persisted board document.
+- With pan/zoom, board coordinates are transformed client-side for rendering; the wire format always carries board-space coordinates.
+- Single-instance fanout reuses the per-board broadcast channel. Multi-instance presence would require a shared fanout (e.g. Redis pub/sub) — a future scaling step, consistent with the edit-path scaling notes in `../deployment/openshift.md`.
+
+> Presence depends on identity (who the peer is) and collaboration (who may see the board), so it is implemented alongside OIDC and invite-based collaboration.
+
 ## Compactness notes
 
 - Point-heavy objects (freehand strokes) use a **compact numeric-pair encoding** (flat `[x0,y0,x1,y1,...]`) rather than verbose `{x,y}` JSON objects. (Freehand is deferred — see `board-format.md` — but the compact encoding is reserved for when it arrives.)

@@ -9,6 +9,7 @@ This document describes the high-level architecture of **Mori**, a variant of th
 - A real-time, web-based whiteboard where users draw shapes (rectangle, ellipse, connector), add text, and place other objects.
 - Drawings are **personal by default**: only the owner sees and edits a board until they explicitly invite others.
 - Owners can share a board with a small set of collaborators via an invitation link.
+- Collaborators on a shared board see each other's **live cursors/presence** (Miro-style).
 - Operate on a modest deployment footprint (a single container image on Kubernetes/OpenShift).
 - Initial capacity target of ~20 simultaneous sessions, with no hard limit baked into the code.
 
@@ -65,7 +66,7 @@ A user can attach their own **AI agent** to help draw. This is done via a separa
 
 Two kinds of state with different requirements:
 
-- **Ephemeral / hot state** — active sessions, connected peers, in-flight edits — lives in memory.
+- **Ephemeral / hot state** — active sessions, connected peers, **cursors/presence**, in-flight edits — lives in memory and is never persisted.
 - **Durable state** — board contents, memberships/invitations — is written through a swappable **storage adapter**: SQLite for local dev, PostgreSQL in production. Boards use a clean native vector JSON format (with Excalidraw/draw.io as export targets). See `data-layer.md`, `board-format.md`, and `../deployment/openshift.md`.
 
 ## Core flows
@@ -100,12 +101,21 @@ Two kinds of state with different requirements:
 2. The agent calls MCP tools (e.g. "add rectangle", "add text"); the adapter translates each into an ordinary `EDIT` over WebSocket, authenticated as the user.
 3. The edit flows through the same authoritative path as a human's — persisted and fanned out via `APPLY` — so humans on the board see the agent's changes live.
 
+### Live presence (cursors)
+
+1. While connected to a shared board, a client throttles and sends its cursor position (and optionally its current selection) as **ephemeral `PRESENCE`** messages.
+2. The server fans these out to the **other** connected members of that board only — **no persistence, no sequence number, no access to the edit path**.
+3. Peers render remote cursors (colored pointer + display name) in an overlay; stale cursors fade out after a timeout or on disconnect.
+
+> Depends on identity (OIDC) and collaboration/membership, so it is built alongside those features. See `protocol.md` and `../decisions/` (ADR on presence).
+
 ## Key design principles
 
 - **Server-side authority.** The server is the single point of truth for ordering and access control. A malicious client must not be able to see or mutate a board it is not authorized for.
 - **Tight wire protocol.** Messages are small, versioned, and binary-friendly where it matters. Bandwidth and latency are product constraints.
 - **Single deployable image.** Simplify the initial phase by bundling client and server in one container (`../deployment/image.md`).
 - **No artificial concurrency limits.** Code should scale by available resources; the ~20-session target is a sizing assumption, not an enforced ceiling.
+- **Presence is ephemeral.** Cursors/selection are fan-out-only, lossy-tolerant, and never persisted to storage or the board document.
 
 ## Open questions / next steps
 

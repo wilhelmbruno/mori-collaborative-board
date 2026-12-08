@@ -32,6 +32,21 @@ These are **starting values**, not limits — the code does not cap concurrency.
 
 > These are deliberately conservative. Measure WebSocket fanout cost and per-session memory, then right-size. See "Horizontal scaling" below.
 
+### Expected capacity (estimate, unmeasured)
+
+Engineering estimates for a **single server pod** — not benchmark results; validate with a load test before relying on them.
+
+| Scenario | Comfortable range |
+|---|---|
+| Idle / lightly-active WebSocket sessions | ~1,000–3,000 connections |
+| Active sessions, **Postgres**, small–medium boards | ~100–300 |
+| Active sessions, **SQLite** (dev), small boards | ~20–50 |
+| Heavy simultaneous editing of a few **large** boards | substantially fewer (per-board single writer) |
+
+**Why the spread:** holding WebSocket connections and fanning out small JSON frames is cheap for tokio/axum. The dominant cost is **persistence**: each `EDIT` currently serializes the *whole* board and writes it while holding the per-board lock (`server/src/ws.rs`). That makes write cost O(board size) per edit, serialized per board; SQLite additionally serializes all writes globally (dev only), whereas Postgres parallelizes across boards.
+
+**To raise the ceiling:** debounce/batch persistence or an append-only edit log with periodic checkpoints (`data-layer.md`); move the DB write off the room lock; run Postgres in production; then scale horizontally (sticky sessions or shared per-board state). Presence (future) adds throttled fan-out but is cheap.
+
 ## TLS and WebSockets
 
 - Terminate TLS at the Route/Ingress; the upstream connection to the pod can stay cleartext (HTTP).

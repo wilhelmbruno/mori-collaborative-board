@@ -1,0 +1,176 @@
+# CI/CD and Testing
+
+Status: **living document** — start here, extend as the pipeline grows.
+
+This describes how changes are validated automatically and shipped as the single Mori image. It covers the pipeline stages, the testing strategy (including why tests don't need an external identity provider), the exact commands, and an example workflow you can adapt.
+
+## Goals
+
+- Every change is validated automatically: compile, unit/integration, protocol, end-to-end, and UI tests.
+- Tests are **deterministic and IdP-free** (see `../auth/oidc.md` → Testing & CI, ADR-0008).
+- Fast feedback via dependency/build caching; keep failure artifacts.
+- Produce one deployable image (server + client) for OpenShift (see `image.md`, `openshift.md`).
+
+## Pipeline stages (recommended order)
+
+1. **Format & lint**
+   - Rust: `cargo fmt --check`; `cargo clippy --all-targets -- -D warnings` (optional gate).
+   - Client: `npm run typecheck`.
+2. **Build**
+   - Server: `cargo build` (tests need the binary too — `cargo build --bins`).
+   - Client: `npm ci && npm run build` → `client/dist`.
+3. **Unit / integration tests**
+   - `cd server && cargo test` (model round-trips, protocol framing/serde, storage adapter on in-memory SQLite, `apply_edit` group/reorder, auth query parsing).
+4. **End-to-end smoke test**
+   - `node scripts/e2e.mjs` — spawns the server on loopback with a temp SQLite DB and drives REST + WebSocket (create → connect → EDIT → MOVE → text → arrow → delete → group → reorder → persist, plus dev-identity isolation).
+5. **UI / usability tests (Playwright)**
+   - `cd client && npx playwright install chromium` (once per runner; cache it)
+   - `cd client && npm run e2e` — Playwright `webServer` runs `scripts/serve-test.mjs` (dev auth, temp DB).
+6. **Security / audit (add when ready)**
+   - `cargo audit`, `npm audit` (currently advisories are dev-only; wire as a non-blocking or scheduled job first).
+7. **Container image build**
+   - Build the single image (server binary + `client/dist`) per `image.md`; tag by commit SHA.
+8. **Deploy / promote (later)**
+   - Push to the registry, deploy to a staging environment, then promote to production (OpenShift).
+
+> **Build order matters:** steps 4–5 require the **server binary** and the **client bundle** to exist first (`cargo build --bins` and `npm run build`). Playwright does not build for you — its `webServer` just runs the prebuilt server against `client/dist`.
+
+## Testing strategy
+
+| Layer | What it covers | Where | Needs IdP? |
+|---|---|---|---|
+| Unit / integration (Rust) | Domain/model, protocol framing + serde, storage adapter, `apply_edit` (group/reorder), auth param parsing | `server/src/**` `#[cfg(test)]` | No |
+| Identity boundary | `Principal` resolved by `CurrentUser` extractor; domain/storage depend only on user id | `server/src/auth.rs` | No |
+| E2E smoke | Full wire flow + persistence + identity isolation | `scripts/e2e.mjs` | No (dev auth) |
+| UI (Playwright) | Page loads, toolbar/menu render, multi-context identities | `client/e2e/*.spec.ts` + `scripts/serve-test.mjs` | No (dev auth) |
+| Auth flow (planned) | Real OIDC redirect/callback/session + token validation | separate suite vs a **local mock OIDC provider** | Local mock |
+| Load / capacity (planned) | Single-pod capacity, p95 edit latency | dedicated harness | No |
+| Accessibility (planned) | `axe` checks on UI pages | Playwright | No |
+
+### Identity in tests (why this stays easy)
+
+- Server runs `MORI_AUTH_MODE=dev`; the default dev user is fixed.
+- A test can select a user via `?as=<name>` (the client forwards it to **both** API calls and the WebSocket URL) or the `X-Mori-Test-User` header. This lets a single test drive **multiple simulated users** on one board (needed for collaboration/presence).
+- Test users map to deterministic ids and are created lazily.
+- Production runs `oidc`; dev auth refuses to start with `MORI_ENV=production`. `?as=` / the test header are ignored in `oidc` mode.
+
+## Command reference
+
+| Command | Purpose |
+|---|---|
+| `cd server && cargo fmt --check` | Rust formatting gate |
+| `cd server && cargo clippy --all-targets -- -D warnings` | Rust lints (optional) |
+| `cd server && cargo test` | Server unit/integration tests |
+| `cd server && cargo build --bins` | Build server + `mori-db` binaries (needed by e2e/Playwright) |
+| `cd client && npm ci` | Install client deps (lockfile-exact) |
+| `cd client && npm run typecheck` | TS type-check |
+| `cd client && npm run build` | Build `client/dist` |
+| `node scripts/e2e.mjs` | End-to-end smoke test |
+| `cd client && npx playwright install chromium` | Install the browser (cache this) |
+| `cd client && npm run e2e` | Playwright UI tests |
+
+## Caching and artifacts
+
+- **Cache:** Cargo `~/.cargo` + `server/target`; `npm ci` with npm cache; Playwright browser cache (`~/.cache/ms-playwright` or platform equivalent).
+- **Artifacts on failure:** `client/test-results/`, `client/playwright-report/`, Playwright traces (configured `trace: 'on-first-retry'`).
+- Upload logs for the spawned server on failure (it runs via `scripts/serve-test.mjs` / `scripts/e2e.mjs`).
+
+## Gates
+
+- **On every PR:** fmt, typecheck, `cargo test`, client build, `scripts/e2e.mjs`, Playwright.
+- **On main / release:** additionally build & push the image; deploy to staging.
+
+## Example workflow (GitHub Actions)
+
+Adapt to GitLab CI or OpenShift Pipelines as needed; the stages above are the contract.
+
+```yaml
+name: ci
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: server
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: client/package-lock.json
+
+      - name: Server format & lints
+        run: cargo fmt --check
+        working-directory: server
+
+      - name: Server tests
+        run: cargo test
+        working-directory: server
+
+      - name: Client deps + typecheck + build
+        run: |
+          npm ci
+          npm run typecheck
+          npm run build
+        working-directory: client
+
+      - name: Build server binary (for e2e)
+        run: cargo build --bins
+        working-directory: server
+
+      - name: End-to-end smoke test
+        run: node scripts/e2e.mjs
+
+      - name: Install Playwright browser
+        run: npx playwright install --with-deps chromium
+        working-directory: client
+
+      - name: Playwright UI tests
+        run: npm run e2e
+        working-directory: client
+
+      - name: Upload Playwright artifacts
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright
+          path: |
+            client/test-results
+            client/playwright-report
+
+  image:
+    needs: test
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      # Build the single image per docs/deployment/image.md and push it here.
+```
+
+## OpenShift / Tekton note
+
+- Use OpenShift Pipelines (Tekton) / Pipelines as Code if CI lives in-cluster; mirror the same stages as tasks and cache Cargo/Tailwind/Playwright downloads on a PVC.
+- Keep secrets (registry push, OIDC client secret for runtime, session secret) in Sealed/OpenShift Secrets — never in the image or pipeline logs.
+- Image signing / SBOM / provenance are planned additions.
+
+## Extending this document
+
+Add sections here as the pipeline grows, e.g.:
+
+- Coverage reporting and thresholds.
+- `cargo audit` / `npm audit` gating policy.
+- Mock-OIDC auth-flow test suite.
+- Load/performance harness and capacity targets (see `openshift.md`).
+- Accessibility (axe) checks.
+- SBOM + image signing (cosign) + provenance.
+- Staging/production promotion and rollback.
+- MCP adapter tests.

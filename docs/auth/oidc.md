@@ -8,6 +8,21 @@ This document describes how Mori authenticates users via OpenID Connect, targeti
 - The integration relies on **standard OIDC**, so any compliant provider (Entra ID, Auth0, Keycloak, …) works with configuration-only changes.
 - Authorization (personal vs. shared board access) is still **enforced by Mori itself**, using the identity the provider asserts.
 
+## Auth modes
+
+The server selects an authentication strategy at startup (`MORI_AUTH_MODE`). Every mode resolves to the same internal `Principal { user_id, display_name }`:
+
+| Mode | Use | Identity source |
+|---|---|---|
+| `oidc` | Production | Browser OIDC session cookie; bearer API tokens for non-browser clients |
+| `dev` | Local dev, e2e, Playwright, CI | A fixed/synthetic dev user; optional per-request override via `X-Mori-Test-User` header or `?as=` query (**dev only**) |
+
+- All modes feed **one identity boundary**: resolve → `(issuer, subject)` → internal user id → authorize. Domain and storage code depend only on the internal user id, never on OIDC types.
+- **`dev` is disabled in production.** The server refuses to start with `MORI_AUTH_MODE=dev` when `MORI_ENV=production` (and logs a loud warning otherwise). For the strictest guarantee, dev auth can be compiled out behind a Cargo feature in release builds.
+- Bearer API tokens are accepted in either mode and resolve to the same internal user.
+
+This is what keeps testing easy: tests never need a real identity provider.
+
 ## Flow
 
 Mori uses the **authorization code flow with PKCE**, with the Rust server as a confidential client:
@@ -60,6 +75,8 @@ OIDC session cookies only work in a browser. Non-browser clients — notably the
 | `MORI_OIDC_CLIENT_ID` | Client ID from the IdP app registration |
 | `MORI_OIDC_CLIENT_SECRET` | Client secret (confidential flow) |
 | `MORI_PUBLIC_URL` | Public base URL; drives the callback/redirect URL |
+| `MORI_AUTH_MODE` | `oidc` (production) or `dev` (dev/test/CI). See Auth modes. |
+| `MORI_ENV` | `production` guards against accidentally enabling dev auth |
 
 **Entra ID specifics**
 
@@ -96,6 +113,19 @@ The client is only ever told a user's own role on boards they can access; it mus
 - Only the owner (or a future "manage" role) can mint invitations.
 - Accepting an invitation requires the recipient to be authenticated (OIDC), at which point the server grants the collaboration.
 - Invitations are single-purpose and revocable; document revocation when the collaboration UI is designed.
+
+## Testing & CI
+
+Authentication must not make automated testing (unit, integration, e2e, Playwright, CI) hard. The design keeps tests identity-provider-free and deterministic:
+
+- **Unit / integration:** server code depends on `Principal`, not OIDC. Tests construct principals directly and call domain/storage functions — no HTTP auth in the loop.
+- **Dev auth for e2e / Playwright:** boot the server with `MORI_AUTH_MODE=dev` against a **fresh temp SQLite database**. The default dev user is fixed; tests can select a user per request via the `X-Mori-Test-User` header (or `?as=` query), so **multiple simulated users** can collaborate on one board — required for collaboration and presence tests. Test users are created lazily with issuer `dev`.
+- **Playwright:** use the Playwright `webServer` config to launch the server (dev auth, temp DB) and the client. Give each browser **context** a distinct identity via `extraHTTPHeaders: { 'X-Mori-Test-User': 'alice' }`; open multiple contexts for multi-user scenarios. Reset the DB per run and prefer stable `data-testid` selectors.
+- **CI/CD:** no network access to Entra. Pipelines run `cargo test`, client build/typecheck, `scripts/e2e.mjs`, and Playwright — all against the dev-auth server. Keep Playwright traces/screenshots as failure artifacts.
+- **Auth-flow tests (separate suite):** the real OIDC redirect/callback/session-cookie flow and token validation are covered by a smaller suite running against a **local mock OIDC provider** (static JWKS + authorize/token endpoints), so the critical auth logic is tested without an external IdP.
+- **Guardrails:** `X-Mori-Test-User` / `?as=` are honored **only** in `dev` mode; `oidc` mode ignores them. The production image runs `oidc`.
+
+> See `../../deployment/ci-cd.md` for the full pipeline, command reference, and an example workflow.
 
 ## Open questions
 

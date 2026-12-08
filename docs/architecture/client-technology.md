@@ -39,7 +39,7 @@ Initial tool set (each with a single-key shortcut):
 | Text | `t` |
 | Eraser | `e` |
 
-> Select supports move, resize (box handles, or endpoint handles for a lone line), multi-selection scaling, and Delete/Backspace to remove. **Double-click a text element** to edit its text. With a selection: press `g` to toggle grouping, `+` to bring to front, `-` to send to back, **Cmd/Ctrl+C** copy, **Cmd/Ctrl+X** cut, **Cmd/Ctrl+V** paste (offset, with fresh ids and remapped groups), and **right-click** to open a color palette (outline and fill). Connectors support optional **arrowheads** on either end (see `board-format.md`); the Arrow tool creates a line with a solid end arrowhead. **Freehand/brush is deferred** to a later phase.
+> Select supports move, resize (box handles, or endpoint handles for a lone line), multi-selection scaling, and Delete/Backspace to remove. **Text and labels are edited inline** on the canvas (Enter/blur commits, Esc cancels): the Text tool creates text in place, **double-click** edits a text element or adds/edits a shape/connector label. **Clearing all letters removes a shape/connector label** and deletes a standalone text element. With a selection: press `g` to toggle grouping, `+` to bring to front, `-` to send to back, **Cmd/Ctrl+C** copy, **Cmd/Ctrl+X** cut, **Cmd/Ctrl+V** paste (offset, with fresh ids and remapped groups), and **right-click** to open a color palette (outline and fill). Connectors support optional **arrowheads** on either end (see `board-format.md`); the Arrow tool creates a line with a solid end arrowhead. **Freehand/brush is deferred** to a later phase.
 
 ## Key requirements driving this choice
 
