@@ -1,0 +1,185 @@
+# Mori
+
+**Mori** is a real-time collaborative whiteboard — a lean, self-hostable Miro variant built around a fast canvas and a tight wire protocol.
+
+Boards are **personal by default**: only the owner sees a drawing until they explicitly share it with an invitation link. Collaboration is live (edits, presence, and cursors), and owners can attach an **AI agent** to a board through an MCP adapter.
+
+> **Status:** early-stage but functional. The core editing, collaboration, auth, storage, deployment, and MCP paths are implemented and covered by tests. Expect the design to keep evolving; see the docs for the current decisions.
+
+## Highlights
+
+- **Canvas-first editor** — select, move, resize, multi-select, group, z-order, copy/cut/paste, eraser, and inline text/labels.
+- **Tools with hotkeys** — `v` Select, `h` Hand (pan), `r` Rectangle, `o` Ellipse, `l` Line, `a` Arrow, `t` Text, `e` Eraser.
+- **Infinite board without zoom** — the Hand tool pans; coordinates are unbounded and content can live outside the initial viewport.
+- **Wrapped, auto-fitting labels** — text inside shapes wraps and shrinks to fit; labels stay readable on the light fill palette.
+- **Live collaboration** — server-authoritative edits over WebSocket, presence roster, and remote cursors.
+- **Invitation links** — signed, expiring links grant collaborator access; the owner can reset them.
+- **OIDC authentication** — target Entra ID, works with any compliant provider. No passwords stored.
+- **Agent integration (MCP)** — a stdio adapter lets an AI agent read and edit boards as the user, through the same authoritative edit path.
+- **Swappable storage** — SQLite for local development, PostgreSQL in production/Compose.
+- **Single container image** — static musl server + client bundle on `distroless/static`, targeting Kubernetes/OpenShift.
+
+## Architecture
+
+```mermaid
+flowchart TB
+    Browser["Browser client<br/>TypeScript SPA"] -->|"HTTPS + WebSocket"| Server["Mori server<br/>Rust · axum · tokio"]
+    Agent["AI agent / MCP host"] -->|"MCP over stdio"| Adapter["mori-mcp adapter<br/>Node · TypeScript"]
+    Adapter -->|"REST + WebSocket"| Server
+    Server -->|"storage adapter"| DB[("SQLite (dev)<br/>PostgreSQL (prod)")]
+    IdP["OIDC provider<br/>e.g. Entra ID"] -.->|"login"| Browser
+```
+
+- The **client** is vanilla TypeScript Canvas 2D for the board and React + Tailwind + shadcn/ui for the chrome (toolbar, menus, dialogs).
+- The **server** serves the client, owns the WebSocket protocol, enforces access control, keeps active boards in memory, and persists through the storage adapter.
+- **Redis pub/sub** for fanning out events across multiple server replicas is documented as the scale-out path; the current deployment runs a single server replica.
+
+## Quick start (Docker Compose)
+
+Requires Docker with Compose.
+
+```sh
+docker compose up --build
+```
+
+Open <http://localhost:3000>. This starts:
+
+- `mori` — the single image (server + client), on port `3000`;
+- `postgres` — PostgreSQL 16 with a persistent volume.
+
+Compose defaults to **dev auth** (no identity provider). Use `?as=<name>` to simulate multiple identities while testing collaboration.
+
+```sh
+docker compose down       # stop
+docker compose down -v    # stop and wipe the database
+```
+
+To use OIDC instead, see [`docs/deployment/docker-compose.md`](docs/deployment/docker-compose.md) and [`docs/auth/oidc.md`](docs/auth/oidc.md). You will need an OIDC client (e.g. an Entra ID app registration) and a stable `MORI_SESSION_SECRET`.
+
+## Local development
+
+**Server** (SQLite at `server/mori.db`, listens on `:3000`):
+
+```sh
+cd server
+cargo run
+```
+
+**Client** (Vite dev server with hot reload, proxying `/api`, `/auth`, `/ws` to `:3000`):
+
+```sh
+cd client
+npm install
+npm run dev
+```
+
+Build the client bundle that the server serves:
+
+```sh
+cd client
+npm run build      # emits client/dist
+```
+
+## Configuration
+
+Key environment variables (see the docs for the full set):
+
+| Variable | Purpose |
+|---|---|
+| `MORI_AUTH_MODE` | `dev` (fixed test users) or `oidc`. Dev auth refuses to start with `MORI_ENV=production`. |
+| `MORI_ENV` | Set to `production` to guard against dev auth. |
+| `MORI_DATABASE_URL` | `sqlite://…` or `postgres://…`. |
+| `MORI_BIND` | Listen address, e.g. `0.0.0.0:3000`. |
+| `MORI_STATIC_DIR` | Directory with the built client (`client/dist`). |
+| `MORI_PUBLIC_URL` | External base URL used for OIDC redirects, invite links, and downloads. |
+| `MORI_SESSION_SECRET` | Signs sessions and invitation links. Set a stable random value in production. |
+| `MORI_OIDC_ISSUER_URL` / `MORI_OIDC_CLIENT_ID` / `MORI_OIDC_CLIENT_SECRET` | OIDC provider settings. |
+| `MORI_OIDC_WELL_KNOWN_URL` / `MORI_OIDC_SCOPES` | Optional discovery URL and scopes. |
+| `MORI_DEV_USER_ID` / `MORI_DEV_USER_NAME` | Fixed identity for dev auth. |
+| `RUST_LOG` | Tracing filter, e.g. `info,mori_server=debug`. |
+
+Copy [`.env-example`](.env-example) to `.env` for the Compose deployment and fill in the values you need.
+
+## Agent integration (MCP)
+
+Mori exposes a separate **MCP adapter** in [`mcp/`](mcp/) that lets an agent discover and call board operations. It authenticates with a user-scoped API token and maps each tool call onto the same server edit path humans use.
+
+```sh
+cd mcp
+npm ci
+npm run build     # emits mcp/dist/index.js
+```
+
+Create a token in the app (**menu → Agent token**), then configure your agent host with:
+
+| Variable | Meaning |
+|---|---|
+| `MORI_URL` | Server base URL, e.g. `http://localhost:3000` |
+| `MORI_API_TOKEN` | `mori_pat_…` token (required) |
+| `MORI_BOARD_ID` | Default board id (optional) |
+| `MORI_MCP_DEBUG` | `1` for transport diagnostics |
+
+See [`mcp/README.md`](mcp/README.md) for Zed/Claude Desktop configuration and the tool list, and [`docs/architecture/agent-integration.md`](docs/architecture/agent-integration.md) for the design.
+
+## Testing
+
+```sh
+cd server && cargo test                 # Rust unit/integration tests
+cd client && npm run typecheck          # TypeScript type-check
+cd client && npm run build              # production bundle
+cd client && npx playwright install chromium   # once
+cd client && npm run e2e                # Playwright UI tests
+
+node scripts/e2e.mjs                    # protocol/persistence smoke test
+node scripts/mcp-e2e.mjs                # MCP adapter end-to-end
+```
+
+The Playwright harness runs the real server in dev auth against a throwaway SQLite database (`scripts/serve-test.mjs`), so OIDC is not needed for UI tests.
+
+## Project layout
+
+```
+mori/
+├── client/     TypeScript SPA (Canvas 2D board + React/shadcn UI chrome)
+├── server/     Rust/axum/tokio server, protocol, auth, storage adapters
+├── mcp/        MCP (stdio) adapter for AI agents
+├── docs/       Architecture, auth, deployment, and ADRs
+├── scripts/    End-to-end and MCP smoke tests
+├── Dockerfile          Single image: static musl server + client
+└── docker-compose.yml  Local deployment with PostgreSQL
+```
+
+## Documentation
+
+Start with [`docs/architecture/overview.md`](docs/architecture/overview.md), then:
+
+- [Client technology](docs/architecture/client-technology.md)
+- [Wire protocol](docs/architecture/protocol.md)
+- [Data layer](docs/architecture/data-layer.md)
+- [Board JSON format](docs/architecture/board-format.md)
+- [Agent integration](docs/architecture/agent-integration.md)
+- [Authentication (OIDC)](docs/auth/oidc.md)
+- [Deployment on OpenShift](docs/deployment/openshift.md)
+- [Single-container image](docs/deployment/image.md)
+- [CI/CD and testing](docs/deployment/ci-cd.md)
+- [Architecture decision records](docs/decisions/)
+
+## Deployment
+
+Mori targets Kubernetes/OpenShift with one container image containing both server and client, a PostgreSQL database, and TLS at the ingress/route. The image runs as non-root on a read-only filesystem and serves:
+
+- `/healthz` — liveness
+- `/readyz` — storage readiness
+
+See [`docs/deployment/openshift.md`](docs/deployment/openshift.md) and [`docs/deployment/image.md`](docs/deployment/image.md).
+
+## Security notes
+
+- Authorization is enforced server-side; the client is never trusted for access decisions.
+- In production use `MORI_AUTH_MODE=oidc`, a real `MORI_SESSION_SECRET`, TLS, and a real PostgreSQL deployment.
+- API tokens act as the user. Prefer **board-scoped, expiring** tokens for agents and revoke them when done.
+- Dev auth is for local testing only and is rejected when `MORI_ENV=production`.
+
+## Contributing
+
+The project is documentation-first: design decisions live in `docs/` (including ADRs) and should be updated alongside changes. See [`AGENTS.md`](AGENTS.md) for repository conventions and the development command reference. Issues and pull requests are welcome.
