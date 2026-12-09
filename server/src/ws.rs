@@ -244,6 +244,7 @@ async fn handle_frame(
 
     match frame.msg_type {
         msg::HELLO => Ok(()), // Session is already established on upgrade.
+        msg::PONG => Ok(()),  // Heartbeat acknowledgement; liveness already refreshed.
         msg::PING => {
             sink.send(Message::Binary(Frame::empty(msg::PONG).encode()))
                 .await?;
