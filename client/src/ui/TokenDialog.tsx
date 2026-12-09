@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Bot, Check, Copy, Trash2 } from 'lucide-react';
+import { Bot, Check, Copy, Package, Trash2 } from 'lucide-react';
 
 import {
   createToken,
@@ -39,7 +39,9 @@ export function TokenDialog({ open, onOpenChange, boardId }: TokenDialogProps) {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [packageCopied, setPackageCopied] = useState(false);
   const wasOpen = useRef(false);
+  const packageUrl = new URL('/downloads/mori-mcp.tgz', window.location.origin).toString();
 
   const refresh = async () => {
     try {
@@ -100,6 +102,15 @@ export function TokenDialog({ open, onOpenChange, boardId }: TokenDialogProps) {
       setCopied(true);
     } catch {
       setError('Could not copy automatically — select the token and copy it manually.');
+    }
+  };
+
+  const copyPackage = async () => {
+    try {
+      await navigator.clipboard.writeText(packageUrl);
+      setPackageCopied(true);
+    } catch {
+      setError('Could not copy automatically — select the package URL and copy it manually.');
     }
   };
 
@@ -207,6 +218,29 @@ export function TokenDialog({ open, onOpenChange, boardId }: TokenDialogProps) {
               ))}
             </ul>
           )}
+        </div>
+
+        <div className="space-y-3 rounded-md border p-3">
+          <div className="flex items-center gap-2">
+            <Package className="h-4 w-4" />
+            <p className="text-sm font-medium">MCP package</p>
+          </div>
+          <p className="text-xs text-muted-foreground">
+            Download the adapter tarball, or copy this URL into your agent configuration.
+          </p>
+          <div className="flex gap-2">
+            <Input
+              readOnly
+              value={packageUrl}
+              aria-label="MCP package URL"
+              data-testid="mcp-tarball-url"
+              onFocus={(event) => event.currentTarget.select()}
+            />
+            <Button type="button" variant="secondary" onClick={copyPackage} className="shrink-0">
+              {packageCopied ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}
+              {packageCopied ? 'Copied' : 'Copy'}
+            </Button>
+          </div>
         </div>
 
         <div className="flex justify-end">

@@ -35,7 +35,7 @@ services:
       MORI_OIDC_CLIENT_ID: ${MORI_OIDC_CLIENT_ID:-}
       MORI_OIDC_CLIENT_SECRET: ${MORI_OIDC_CLIENT_SECRET:-}
       MORI_OIDC_SCOPES: ${MORI_OIDC_SCOPES:-openid profile email}
-      RUST_LOG: ${RUST_LOG:-info,mori_server=debug}
+      RUST_LOG: ${RUST_LOG:-info,mori_server=debug,sqlx=warn}
     depends_on:
       postgres:
         condition: service_healthy

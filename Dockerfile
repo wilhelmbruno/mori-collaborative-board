@@ -8,6 +8,18 @@ RUN --mount=type=cache,target=/root/.npm npm ci --no-audit --no-fund
 COPY client/ ./
 RUN npm run build
 
+# --- MCP tarball -------------------------------------------------------------
+# The adapter itself runs on the agent host; the image serves its package as a
+# downloadable artifact at /downloads/mori-mcp.tgz.
+FROM node:22-bookworm-slim AS mcp-package
+WORKDIR /src/mcp
+COPY mcp/package.json mcp/package-lock.json ./
+RUN --mount=type=cache,target=/root/.npm npm ci --no-audit --no-fund
+COPY mcp/ ./
+RUN mkdir -p /out \
+    && npm pack --pack-destination /out \
+    && cp /out/mori-mcp-*.tgz /out/mori-mcp.tgz
+
 # --- static server binary ----------------------------------------------------
 # A static musl build is required for the distroless/static runtime.
 FROM rust:1.100-alpine AS server-build
@@ -39,11 +51,12 @@ FROM gcr.io/distroless/static-debian12:nonroot
 
 WORKDIR /app
 COPY --from=client-build /src/client/dist /app/static
+COPY --from=mcp-package /out/ /app/static/downloads/
 COPY --from=server-build /out/mori-server /app/mori
 
 ENV MORI_BIND=0.0.0.0:3000 \
     MORI_STATIC_DIR=/app/static \
-    RUST_LOG=info,mori_server=debug
+    RUST_LOG=info,mori_server=debug,sqlx=warn
 
 EXPOSE 3000
 USER nonroot:nonroot

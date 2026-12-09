@@ -63,6 +63,10 @@ test('owner can create an agent token from the menu', async ({ page }) => {
   const created = page.getByTestId('created-token');
   await expect(created).toBeVisible();
   await expect(created).toHaveValue(/^mori_pat_/);
+
+  const packageUrl = page.getByTestId('mcp-tarball-url');
+  await expect(packageUrl).toBeVisible();
+  await expect(packageUrl).toHaveValue(/\/downloads\/mori-mcp\.tgz$/);
 });
 
 test('an invited user joins the board and appears in presence', async ({ browser }) => {

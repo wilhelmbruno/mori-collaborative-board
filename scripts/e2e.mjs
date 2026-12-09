@@ -79,6 +79,37 @@ async function main() {
     const api404 = await fetch(`${BASE}/api/not-a-route`);
     assert(api404.status === 404, 'unknown API routes return 404');
 
+    // Readiness, security headers, and static cache policy.
+    const ready = await fetch(`${BASE}/readyz`);
+    assert(ready.status === 200, 'readiness endpoint is healthy');
+
+    const root = await fetch(`${BASE}/`);
+    assert(root.status === 200, 'index is served');
+    assert(
+      root.headers.get('x-content-type-options') === 'nosniff',
+      'security headers are set',
+    );
+    assert(
+      root.headers.get('content-security-policy')?.includes("default-src 'self'"),
+      'content-security-policy is set',
+    );
+    assert(root.headers.get('cache-control') === 'no-cache', 'index is not cached');
+    const html = await root.text();
+    const assetPath = html.match(/\/assets\/[^"']+\.js/)?.[0];
+    if (assetPath) {
+      const asset = await fetch(`${BASE}${assetPath}`);
+      assert(asset.ok, 'hashed asset is served');
+      assert(
+        (asset.headers.get('cache-control') || '').includes('immutable'),
+        'hashed assets are immutable',
+      );
+    }
+    const apiHeaders = await fetch(`${BASE}/api/boards`);
+    assert(
+      apiHeaders.headers.get('cache-control') === 'no-store',
+      'API responses are not cached',
+    );
+
     // Create a board via REST.
     const created = await (
       await fetch(`${BASE}/api/boards`, {

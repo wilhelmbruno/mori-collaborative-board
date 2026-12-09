@@ -26,6 +26,10 @@ npm run build
 
 This emits `mcp/dist/index.js`. Alternatively, install the published package (public npm, a private registry, or a tarball — see **`PUBLISHING.md`**) and use `npx`/the `mori-mcp` binary.
 
+When Mori runs from its Docker image, the adapter tarball is served by the app at
+`<MORI_URL>/downloads/mori-mcp.tgz`; the **Agent token** dialog has a copy button
+for that URL. No public npm publish is needed.
+
 ## 3. Configure the agent host
 
 Environment:

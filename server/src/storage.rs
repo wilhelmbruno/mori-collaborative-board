@@ -144,6 +144,9 @@ pub trait Storage: Send + Sync {
 
     /// Update a token's last-used timestamp.
     async fn touch_api_token(&self, token_id: Uuid) -> Result<(), StorageError>;
+
+    /// Readiness probe: confirm the backing store is reachable.
+    async fn health(&self) -> Result<(), StorageError>;
 }
 
 /// SQLite-backed storage.
@@ -535,6 +538,11 @@ impl Storage for SqliteStorage {
             .bind(token_id.to_string())
             .execute(&self.pool)
             .await?;
+        Ok(())
+    }
+
+    async fn health(&self) -> Result<(), StorageError> {
+        sqlx::query("SELECT 1").execute(&self.pool).await?;
         Ok(())
     }
 }

@@ -80,7 +80,11 @@ internal service (e.g. `https://npm.mori.svc/`) instead of a public one.
 
 ## Option C — no registry: serve the tarball from your deployment
 
-Build the tarball in CI:
+The Mori container image already does this: it builds the package and serves it at
+`<MORI_URL>/downloads/mori-mcp.tgz` (plus a versioned copy). The **Agent token**
+dialog in the app has a copy button for that URL.
+
+Build the tarball yourself in CI:
 
 ```sh
 cd mcp
@@ -93,7 +97,7 @@ artifact store, object storage, or a static download served by the Mori route.
 Then install it once on the agent host:
 
 ```sh
-npm install -g https://mori.example.com/downloads/mori-mcp-0.1.0.tgz
+npm install -g https://mori.example.com/downloads/mori-mcp.tgz
 # `mori-mcp` is now on PATH
 ```
 
@@ -121,11 +125,12 @@ Notes:
 - A tarball URL requires the agent host to reach that URL. For laptops outside
   the cluster, expose it through an ingress/route; for in-cluster agents, use the
   internal service URL.
+- The image serves a **stable** `/downloads/mori-mcp.tgz` URL (cached with
+  `no-cache`, so updates are picked up) and a versioned copy.
 - Installing globally gives a stable command and avoids `npx` downloads at
   runtime — useful in locked-down or offline environments.
-- If you prefer, the same tarball can be copied into the server image's static
-  assets during the image build, purely as a download artifact. The adapter is
-  still executed by the agent host, not by the server.
+- If you prefer, the same tarball can be copied into other static assets or an
+  artifact store; the server image is just one convenient host.
 
 ## Option D — remote MCP (no package at all)
 

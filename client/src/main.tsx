@@ -16,6 +16,7 @@ import { BoardCanvas, type CreateIntent } from './canvas';
 import { DRAWING_FONT } from './fonts';
 import { ToolController } from './tools';
 import { PresenceController } from './presence';
+import { ConnectionController } from './connection';
 import { RemoteCursors } from './remoteCursors';
 import { UiRoot } from './ui/UiRoot';
 import { openColorMenu } from './ui/bridge';
@@ -181,13 +182,31 @@ async function main(): Promise<void> {
   const board = await loadBoard();
 
   let socket: WebSocket | null = null;
+  let reconnectAttempt = 0;
+  let reconnectTimer: number | null = null;
+  let selfConnectionId: string | null = null;
+  const outbox: Edit[] = [];
+  const MAX_OUTBOX = 1000;
+
   const send = (edit: Edit): void => {
     if (socket && socket.readyState === WebSocket.OPEN) {
       socket.send(encodeFrame(Msg.EDIT, edit));
+      return;
     }
+    // Keep edits made while disconnected; they are replayed after WELCOME.
+    outbox.push(edit);
+    if (outbox.length > MAX_OUTBOX) outbox.shift();
   };
 
-  let selfConnectionId: string | null = null;
+  const flushOutbox = (): void => {
+    const ws = socket;
+    if (!ws || ws.readyState !== WebSocket.OPEN) return;
+    while (outbox.length > 0) {
+      const edit = outbox.shift();
+      if (!edit) break;
+      ws.send(encodeFrame(Msg.EDIT, edit));
+    }
+  };
   let lastCursorSent = 0;
   let cursorTimer: number | null = null;
   let pendingCursor: Point | null = null;
@@ -253,12 +272,30 @@ async function main(): Promise<void> {
     },
   });
 
+  const applyEdit = (edit: Edit): void => {
+    switch (edit.op) {
+      case 'upsert_element':
+        canvas.upsert(edit.element);
+        break;
+      case 'delete_element':
+        canvas.remove(edit.id);
+        break;
+      case 'reorder':
+        canvas.reorder(edit.ids, edit.position);
+        break;
+      case 'set_group':
+        canvas.setGroup(edit.ids, edit.groupId);
+        break;
+    }
+  };
+
   // React owns the UI chrome (toolbar, dialogs); the canvas stays imperative.
   const tools = new ToolController();
   tools.subscribe((tool) => canvas.setTool(tool));
 
   const presence = new PresenceController();
   const cursors = new RemoteCursors();
+  const connection = new ConnectionController();
 
   // Redraw once the drawing webfont is available so text isn't rendered in a
   // fallback face on first paint.
@@ -273,6 +310,7 @@ async function main(): Promise<void> {
       <UiRoot
         controller={tools}
         presence={presence}
+        connection={connection}
         boardId={board.id}
         me={me}
         onExport={() => exportBoard(canvas.getBoard())}
@@ -280,69 +318,92 @@ async function main(): Promise<void> {
     </StrictMode>,
   );
 
-  const scheme = location.protocol === 'https:' ? 'wss' : 'ws';
-  socket = new WebSocket(withIdentity(`${scheme}://${location.host}/ws?board=${board.id}`));
-  socket.binaryType = 'arraybuffer';
-
-  socket.onopen = () => {
-    socket!.send(encodeFrame(Msg.HELLO, { clientVersion: 1 }));
+  const scheduleReconnect = (): void => {
+    if (reconnectTimer !== null) return;
+    connection.set('reconnecting');
+    const base = Math.min(30_000, 1000 * 2 ** reconnectAttempt);
+    reconnectAttempt += 1;
+    const delay = base + Math.floor(Math.random() * 500);
+    reconnectTimer = window.setTimeout(() => {
+      reconnectTimer = null;
+      connectSocket();
+    }, delay);
   };
 
-  socket.onmessage = (event) => {
-    if (!(event.data instanceof ArrayBuffer)) return;
-    const frame = decodeFrame(event.data);
-    switch (frame.msgType) {
-      case Msg.WELCOME: {
-        const welcome = parsePayload<Welcome>(frame);
-        selfConnectionId = welcome.connectionId;
-        canvas.setBoard(welcome.board);
-        break;
-      }
-      case Msg.APPLY: {
-        const apply = parsePayload<Apply>(frame);
-        switch (apply.edit.op) {
-          case 'upsert_element':
-            canvas.upsert(apply.edit.element);
-            break;
-          case 'delete_element':
-            canvas.remove(apply.edit.id);
-            break;
-          case 'reorder':
-            canvas.reorder(apply.edit.ids, apply.edit.position);
-            break;
-          case 'set_group':
-            canvas.setGroup(apply.edit.ids, apply.edit.groupId);
-            break;
-        }
-        break;
-      }
-      case Msg.PING: {
-        socket!.send(encodeFrame(Msg.PONG, {}));
-        break;
-      }
-      case Msg.PRESENCE: {
-        const roster = parsePayload<Presence>(frame);
-        presence.set(roster.participants);
-        cursors.retain(
-          new Set(roster.participants.map((participant) => participant.connectionId)),
-        );
-        break;
-      }
-      case Msg.CURSOR: {
-        const cursor = parsePayload<CursorPresence>(frame);
-        // The room broadcast reaches every subscriber, including the sender.
-        if (cursor.connectionId !== selfConnectionId) cursors.set(cursor);
-        break;
-      }
+  const connectSocket = (): void => {
+    if (
+      socket &&
+      (socket.readyState === WebSocket.OPEN || socket.readyState === WebSocket.CONNECTING)
+    ) {
+      return;
     }
+
+    connection.set(reconnectAttempt === 0 ? 'connecting' : 'reconnecting');
+    const scheme = location.protocol === 'https:' ? 'wss' : 'ws';
+    const ws = new WebSocket(withIdentity(`${scheme}://${location.host}/ws?board=${board.id}`));
+    socket = ws;
+    ws.binaryType = 'arraybuffer';
+
+    ws.onopen = () => {
+      ws.send(encodeFrame(Msg.HELLO, { clientVersion: 1 }));
+    };
+
+    ws.onmessage = (event) => {
+      if (!(event.data instanceof ArrayBuffer)) return;
+      const frame = decodeFrame(event.data);
+      switch (frame.msgType) {
+        case Msg.WELCOME: {
+          const welcome = parsePayload<Welcome>(frame);
+          selfConnectionId = welcome.connectionId;
+          canvas.setBoard(welcome.board);
+          // Keep queued offline edits visible while they replay to the server.
+          for (const edit of outbox) applyEdit(edit);
+          reconnectAttempt = 0;
+          connection.set('connected');
+          flushOutbox();
+          break;
+        }
+        case Msg.APPLY: {
+          const apply = parsePayload<Apply>(frame);
+          applyEdit(apply.edit);
+          break;
+        }
+        case Msg.PING: {
+          ws.send(encodeFrame(Msg.PONG, {}));
+          break;
+        }
+        case Msg.PRESENCE: {
+          const roster = parsePayload<Presence>(frame);
+          presence.set(roster.participants);
+          cursors.retain(
+            new Set(roster.participants.map((participant) => participant.connectionId)),
+          );
+          break;
+        }
+        case Msg.CURSOR: {
+          const cursor = parsePayload<CursorPresence>(frame);
+          // The room broadcast reaches every subscriber, including the sender.
+          if (cursor.connectionId !== selfConnectionId) cursors.set(cursor);
+          break;
+        }
+      }
+    };
+
+    ws.onclose = () => {
+      if (socket === ws) socket = null;
+      connection.set('reconnecting');
+      // A 401 means the session is gone and the API layer is redirecting to login.
+      void getMe().then(
+        () => scheduleReconnect(),
+        (err) => {
+          if (err instanceof UnauthorizedError) return;
+          scheduleReconnect();
+        },
+      );
+    };
   };
 
-  socket.onclose = () => {
-    // If the socket dropped because the session expired, `getMe` returns 401 and
-    // the API layer redirects to the provider login. Network failures are
-    // ignored here; reconnection/backoff is a follow-up.
-    void getMe().catch(() => undefined);
-  };
+  connectSocket();
 }
 
 void main();

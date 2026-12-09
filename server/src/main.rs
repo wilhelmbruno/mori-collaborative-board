@@ -87,6 +87,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let default_user_name =
         env::var("MORI_DEV_USER_NAME").unwrap_or_else(|_| "Dev User".to_string());
 
+    let (shutdown_tx, _) = tokio::sync::watch::channel(false);
+
     let storage: Arc<dyn Storage> = if is_postgres(&database_url) {
         tracing::info!(database = %redact_database_url(&database_url), "using PostgreSQL storage");
         Arc::new(PostgresStorage::connect(&database_url).await?)
@@ -116,6 +118,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         oidc,
         public_url: env::var("MORI_PUBLIC_URL").ok(),
         invite_signer: invite_signer(),
+        shutdown: shutdown_tx.clone(),
     });
 
     let app = app::router(state, &static_dir);
@@ -124,8 +127,38 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let listener = TcpListener::bind(&bind).await?;
     tracing::info!(%bind, "mori server listening");
 
-    axum::serve(listener, app).await?;
+    axum::serve(listener, app)
+        .with_graceful_shutdown(shutdown_signal(shutdown_tx))
+        .await?;
     Ok(())
+}
+
+/// Wait for SIGINT/SIGTERM, then notify open WebSockets to close.
+async fn shutdown_signal(shutdown: tokio::sync::watch::Sender<bool>) {
+    let ctrl_c = async {
+        let _ = tokio::signal::ctrl_c().await;
+    };
+
+    #[cfg(unix)]
+    let terminate = async {
+        match tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
+            Ok(mut signal) => {
+                signal.recv().await;
+            }
+            Err(_) => std::future::pending::<()>().await,
+        }
+    };
+
+    #[cfg(not(unix))]
+    let terminate = std::future::pending::<()>();
+
+    tokio::select! {
+        _ = ctrl_c => {}
+        _ = terminate => {}
+    }
+
+    tracing::info!("shutdown signal received; draining connections");
+    let _ = shutdown.send(true);
 }
 
 fn is_postgres(url: &str) -> bool {

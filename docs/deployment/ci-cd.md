@@ -47,7 +47,7 @@ This describes how changes are validated automatically and shipped as the single
 | Unit / integration (Rust) | Domain/model, protocol framing + serde, storage adapter, `apply_edit` (group/reorder), auth param parsing | `server/src/**` `#[cfg(test)]` | No |
 | Postgres adapter | SQL/JSONB round trips, collaborators, tokens, invite epoch | `server/src/pg_storage.rs` (set `MORI_TEST_POSTGRES_URL`) | No (local Postgres) |
 | Identity boundary | `Principal` resolved by `CurrentUser` extractor; domain/storage depend only on user id | `server/src/auth.rs` | No |
-| E2E smoke | Full wire flow + persistence + identity isolation + invite mint/accept/revoke + shared presence + cursor relay | `scripts/e2e.mjs` | No (dev auth) |
+| E2E smoke | Full wire flow + persistence + identity isolation + invites + presence/cursors + API tokens + readiness, security headers, and cache policy | `scripts/e2e.mjs` | No (dev auth) |
 | UI (Playwright) | Page loads, toolbar/menu, presence badges, invite dialog + cross-user join, remote cursor overlay | `client/e2e/*.spec.ts` + `scripts/serve-test.mjs` | No (dev auth) |
 | Auth flow (OIDC) | Real redirect/callback/session + id_token/JWKS verification, `/api/me`, logout | `scripts/oidc-e2e.mjs` vs a **local mock OIDC provider** | Local mock |
 | MCP adapter | stdio JSON-RPC, tool/resource surface, bearer token on REST + WebSocket, persisted edits | `scripts/mcp-e2e.mjs` + `mcp/dist` | No (dev auth) |

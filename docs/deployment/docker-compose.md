@@ -20,7 +20,8 @@ docker compose up -d
 Open <http://localhost:3000>. Check health and logs:
 
 ```sh
-curl -i http://localhost:3000/healthz
+curl -i http://localhost:3000/healthz   # liveness
+curl -i http://localhost:3000/readyz    # storage readiness
 docker compose logs -f mori
 ```
 
@@ -75,6 +76,37 @@ platform). `MORI_OIDC_WELL_KNOWN_URL` is optional; if set, it must be non-empty
 
 > The Compose defaults for `MORI_SESSION_SECRET` and `POSTGRES_PASSWORD` are for
 > local use only. Set real values (and TLS) before exposing anything.
+
+## MCP package
+
+The image includes the `mori-mcp` npm tarball and serves it at:
+
+```
+http://localhost:3000/downloads/mori-mcp.tgz
+```
+
+The **Agent token** dialog (menu → Agent token) has a copy button for this URL.
+Install it on the agent host with:
+
+```sh
+npm install -g http://localhost:3000/downloads/mori-mcp.tgz
+mori-mcp   # configured via MORI_URL / MORI_API_TOKEN / MORI_BOARD_ID
+```
+
+See `../../mcp/README.md` and `../../mcp/PUBLISHING.md` for agent-host config and
+private-registry alternatives.
+
+## Production hardening
+
+- Client WebSocket reconnect with exponential backoff; edits made while offline
+  are queued and replayed after resync. A **Connecting…/Reconnecting…** badge is
+  shown while the socket is down.
+- Server sends keepalive PINGs every 30 s and closes idle connections after 75 s.
+- Graceful shutdown on SIGTERM/SIGINT (Compose `stop`/`down`).
+- `/healthz` for liveness, `/readyz` for storage readiness.
+- Security headers and static cache policy (immutable hashed assets, no-cache
+  HTML/downloads, no-store API/auth).
+- Responses are gzip/brotli-compressed when requested.
 
 ## Inspecting PostgreSQL
 

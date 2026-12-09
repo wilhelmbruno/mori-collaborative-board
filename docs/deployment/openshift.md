@@ -87,17 +87,29 @@ Runtime configuration should come from environment variables (natural fit for Ku
 ## Health and readiness
 
 - **Liveness:** `/healthz` confirms the process is up.
-- **Readiness:** currently the same endpoint; a dependency-aware `/readyz` (database/OIDC) is a follow-up.
-- WebSocket endpoints should not be required for readiness; use the HTTP health paths.
+- **Readiness:** `/readyz` checks the storage adapter (`SELECT 1`).
+- WebSocket endpoints are not required for readiness; use the HTTP health paths.
 - Use HTTP probes only — the distroless runtime has no shell for exec probes.
+
+## WebSocket health
+
+- The server sends keepalive PINGs every 30 s and closes connections idle for 75 s.
+- Ensure the Route/Ingress idle timeout is comfortably above that window.
+- Clients reconnect with exponential backoff and resync via `WELCOME`.
 
 ## Before production
 
-- Add client WebSocket reconnect/backoff (rolling restarts currently drop sessions).
-- Add graceful shutdown for in-flight WebSockets.
-- Add a dependency-aware readiness endpoint.
-- Move schema creation to explicit migrations.
-- Add cache headers for hashed static assets and a 404 for unknown API paths (already enforced).
+- Move schema creation to explicit migrations (the adapters currently create
+  tables idempotently at startup).
+- Consider retrying OIDC discovery at startup; a transient IdP outage currently
+  crashloops the pod.
+- Confirm the Route/Ingress timeout accommodates the WebSocket keepalive.
+- Decide on backups/retention for PostgreSQL.
+- Add audit/rate-limiting for API tokens if agents are enabled broadly.
+
+Implemented already: client reconnect/backoff, queued offline edits, graceful
+shutdown, dependency-aware `/readyz`, security headers, static cache policy, and
+API 404s.
 
 ## Observability
 

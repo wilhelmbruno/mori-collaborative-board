@@ -380,6 +380,11 @@ impl Storage for PostgresStorage {
             .await?;
         Ok(())
     }
+
+    async fn health(&self) -> Result<(), StorageError> {
+        sqlx::query("SELECT 1").execute(&self.pool).await?;
+        Ok(())
+    }
 }
 
 #[cfg(test)]

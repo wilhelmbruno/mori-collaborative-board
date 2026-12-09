@@ -19,7 +19,7 @@ Ship Mori as a **single container image** that contains both the server (Rust/ax
 └─────────────────────────────────────────┘
 ```
 
-**Not in the image:** the **MCP adapter** (`mcp/`) is a separate local Node/TypeScript package launched by the agent host (stdio). It is not deployed with the server image; it authenticates to the server with a user-scoped API token. See `../architecture/agent-integration.md`.
+**MCP adapter:** the adapter itself runs on the agent host (stdio), but the image **includes its npm tarball** and serves it at `/downloads/mori-mcp.tgz` (plus a versioned copy). The Agent token dialog exposes a copy button for that URL. No public npm publish is required.
 
 **Local deployment:** `docker-compose.yml` runs this image with PostgreSQL. See `docker-compose.md`.
 
@@ -48,9 +48,10 @@ operational edges are not worth the ~2 MB.
 The repo-root `Dockerfile` builds the client and server and assembles the runtime:
 
 1. **Client:** `node:22-bookworm-slim` → `npm ci && npm run build` → `client/dist`.
-2. **Server:** `rust:1.100-alpine` → build for the target musl triple →
+2. **MCP package:** `node:22-bookworm-slim` → `npm ci && npm pack` → `mori-mcp.tgz` (included as a download artifact).
+3. **Server:** `rust:1.100-alpine` → build for the target musl triple →
    `mori-server` (statically linked; SQLite is bundled, TLS uses rustls/webpki).
-3. **Runtime:** copy the binary and client bundle into distroless/static.
+4. **Runtime:** copy the binary, client bundle, and MCP tarball into distroless/static.
 
 Key details:
 
@@ -78,9 +79,24 @@ build. Embedding remains an option if we want a true one-file runtime.
 
 Static serving notes:
 
-- Hashed Vite assets can be cached aggressively; `index.html` should not be.
+- Hashed Vite assets under `/assets/` are cached `immutable` for a year;
+  `index.html`/SPA routes and `/downloads/` use `no-cache`; API/auth responses
+  use `no-store`.
 - Unknown `/api/*` and `/auth/*` paths return 404; only real client routes fall
   back to the SPA.
+- Responses are compressed (gzip/brotli) when the client accepts it.
+
+## Production hardening
+
+- Client WebSocket **reconnect with exponential backoff**; disconnected edits are
+  queued and replayed after the next `WELCOME` (which resyncs the board).
+- A visible **Connecting… / Reconnecting…** badge while the socket is down.
+- Server **keepalive PING** every 30 s and idle-connection timeout (75 s).
+- **Graceful shutdown** on SIGTERM/SIGINT: axum stops accepting and open
+  WebSockets receive a close frame.
+- `/healthz` (liveness) and `/readyz` (storage reachability).
+- Security headers (CSP, `X-Frame-Options`, `X-Content-Type-Options`,
+  `Referrer-Policy`) and static cache policy via middleware.
 
 ## Database
 

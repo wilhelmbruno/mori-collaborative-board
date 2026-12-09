@@ -118,7 +118,7 @@ See `mcp/README.md` for Zed/Claude configuration snippets and `mcp/PUBLISHING.md
 The adapter is a normal npm package, but it does **not** have to be public:
 
 - **Public npm** for external adoption, or a **private registry** (GitHub Packages, Artifactory/Nexus, in-cluster Verdaccio) for an organisation.
-- **Tarball** (`npm pack`) hosted by your deployment/artifact store and installed with `npm install -g <url>` or run via `npm exec --package=<tarball>`.
+- **Tarball** (`npm pack`) hosted by your deployment/artifact store and installed with `npm install -g <url>` or run via `npm exec --package=<tarball>`. The Mori container image already includes and serves the tarball at `<MORI_URL>/downloads/mori-mcp.tgz`; the Agent token dialog copies that URL.
 - Or a globally installed `mori-mcp` binary (no `npx` at runtime).
 
 The adapter still runs **on the agent host**; only package retrieval changes. Zero-install requires the remote Streamable-HTTP transport (below).

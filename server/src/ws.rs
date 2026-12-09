@@ -1,6 +1,7 @@
 //! WebSocket connection handling and the per-board edit loop.
 
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use axum::extract::ws::{Message, WebSocket};
 use chrono::Utc;
@@ -102,6 +103,7 @@ pub async fn handle_socket(
     board_id: Uuid,
     principal: Principal,
     state: Arc<AppState>,
+    mut shutdown: tokio::sync::watch::Receiver<bool>,
 ) {
     let stored = match state.storage.get_board(board_id, principal.user_id).await {
         Ok(Some(stored)) => stored,
@@ -153,9 +155,32 @@ pub async fn handle_socket(
     })
     .await;
 
+    // Keepalive: proxies close idle WebSockets, and dead peers should not linger.
+    let mut heartbeat = tokio::time::interval_at(
+        tokio::time::Instant::now() + Duration::from_secs(30),
+        Duration::from_secs(30),
+    );
+    heartbeat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    let mut last_seen = Instant::now();
+
     loop {
         tokio::select! {
+            _ = heartbeat.tick() => {
+                if last_seen.elapsed() > Duration::from_secs(75) {
+                    tracing::debug!(%board_id, connection_id = %connection_id, "closing idle websocket");
+                    break;
+                }
+                if sink
+                    .send(Message::Binary(Frame::empty(msg::PING).encode()))
+                    .await
+                    .is_err()
+                {
+                    break;
+                }
+            }
+            _ = shutdown.changed() => break,
             incoming = stream.next() => {
+                last_seen = Instant::now();
                 match incoming {
                     Some(Ok(Message::Binary(bytes))) => {
                         match Frame::decode(&bytes) {
@@ -201,6 +226,7 @@ pub async fn handle_socket(
         }
     }
 
+    let _ = sink.send(Message::Close(None)).await;
     room.remove_participant(connection_id).await;
 }
 

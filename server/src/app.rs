@@ -4,13 +4,15 @@
 use std::sync::Arc;
 
 use axum::extract::ws::WebSocketUpgrade;
-use axum::extract::{Path, Query, State};
-use axum::http::{header, HeaderMap, StatusCode};
-use axum::response::IntoResponse;
+use axum::extract::{Path, Query, Request, State};
+use axum::http::{header, HeaderMap, HeaderName, HeaderValue, StatusCode};
+use axum::middleware::{self, Next};
+use axum::response::{IntoResponse, Response};
 use axum::routing::{any, delete, get, post};
 use axum::{Json, Router};
 use chrono::{DateTime, Duration, Utc};
 use serde::{Deserialize, Serialize};
+use tower_http::compression::CompressionLayer;
 use tower_http::services::{ServeDir, ServeFile};
 use tower_http::trace::TraceLayer;
 use uuid::Uuid;
@@ -37,6 +39,8 @@ pub struct AppState {
     pub public_url: Option<String>,
     /// Signs invitation tokens (domain-separated from session cookies).
     pub invite_signer: SessionSigner,
+    /// Broadcasts shutdown so open WebSockets can close cleanly.
+    pub shutdown: tokio::sync::watch::Sender<bool>,
 }
 
 /// Build the router.
@@ -47,6 +51,7 @@ pub fn router(state: Arc<AppState>, static_dir: &str) -> Router {
 
     Router::new()
         .route("/healthz", get(healthz))
+        .route("/readyz", get(readyz))
         .route("/auth/login", get(oidc::login))
         .route("/auth/callback", get(oidc::callback))
         .route("/auth/logout", get(oidc::logout))
@@ -65,11 +70,60 @@ pub fn router(state: Arc<AppState>, static_dir: &str) -> Router {
         .route("/ws", get(ws_handler))
         .fallback_service(serve_dir)
         .layer(TraceLayer::new_for_http())
+        .layer(CompressionLayer::new())
+        .layer(middleware::from_fn(security_headers))
         .with_state(state)
+}
+
+const CONTENT_SECURITY_POLICY: &str = "default-src 'self'; base-uri 'self'; object-src 'none'; \
+    frame-ancestors 'none'; form-action 'self'; connect-src 'self' ws: wss:; \
+    img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; font-src 'self'; \
+    script-src 'self'";
+
+async fn security_headers(request: Request, next: Next) -> Response {
+    let path = request.uri().path().to_owned();
+    let mut response = next.run(request).await;
+    let ok = response.status() == StatusCode::OK;
+    let headers = response.headers_mut();
+
+    headers.insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
+    headers.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
+    headers.insert(
+        HeaderName::from_static("referrer-policy"),
+        HeaderValue::from_static("strict-origin-when-cross-origin"),
+    );
+    headers.insert(
+        HeaderName::from_static("content-security-policy"),
+        HeaderValue::from_static(CONTENT_SECURITY_POLICY),
+    );
+
+    let cache = if ok && path.starts_with("/assets/") {
+        "public, max-age=31536000, immutable"
+    } else if path.starts_with("/api") || path.starts_with("/auth") || path.starts_with("/ws") {
+        "no-store"
+    } else {
+        "no-cache"
+    };
+    headers.insert(header::CACHE_CONTROL, HeaderValue::from_static(cache));
+
+    response
 }
 
 async fn healthz() -> &'static str {
     "ok"
+}
+
+async fn readyz(State(state): State<Arc<AppState>>) -> StatusCode {
+    match state.storage.health().await {
+        Ok(()) => StatusCode::OK,
+        Err(err) => {
+            tracing::warn!(error = %err, "readiness check failed");
+            StatusCode::SERVICE_UNAVAILABLE
+        }
+    }
 }
 
 async fn not_found() -> (StatusCode, &'static str) {
@@ -506,5 +560,6 @@ async fn ws_handler(
     if let Err((status, message)) = ensure_board_scope(&principal, board_id) {
         return (status, message).into_response();
     }
-    ws.on_upgrade(move |socket| ws::handle_socket(socket, board_id, principal, state))
+    let shutdown = state.shutdown.subscribe();
+    ws.on_upgrade(move |socket| ws::handle_socket(socket, board_id, principal, state, shutdown))
 }
