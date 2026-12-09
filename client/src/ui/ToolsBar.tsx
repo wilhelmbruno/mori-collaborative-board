@@ -2,6 +2,7 @@ import {
   ArrowUpRight,
   Circle,
   Eraser,
+  Hand,
   Minus,
   MousePointer2,
   Square,
@@ -15,6 +16,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 
 const ICONS: Record<Tool, LucideIcon> = {
   select: MousePointer2,
+  hand: Hand,
   rectangle: Square,
   ellipse: Circle,
   line: Minus,

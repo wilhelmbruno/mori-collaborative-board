@@ -7,6 +7,8 @@ import { test, expect, type Page } from '@playwright/test';
 interface BoardElement {
   type: string;
   text?: string | { text: string };
+  x?: number;
+  y?: number;
   width?: number;
   height?: number;
   points?: { x: number; y: number }[];
@@ -407,4 +409,65 @@ test('fill palette offers light tints of the same outline colors', async ({ page
       return rect?.fill?.color;
     })
     .toBe('#ffc9c9');
+});
+
+test('hand tool pans the board and keeps board coordinates stable', async ({ page }) => {
+  await page.goto('/?as=hand-pan');
+  await page.getByRole('button', { name: 'Rectangle' }).click();
+
+  const box = await canvasBox(page);
+  const x = box.x + 200;
+  const y = box.y + 200;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x + 160, y + 80, { steps: 5 });
+  await page.mouse.up();
+
+  // Pan by (+100, +100) with the hand tool.
+  await page.keyboard.press('h');
+  await expect(page.getByRole('button', { name: 'Hand' })).toHaveAttribute('aria-pressed', 'true');
+  await page.mouse.move(box.x + 500, box.y + 500);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 600, box.y + 600, { steps: 5 });
+  await page.mouse.up();
+
+  // The rectangle is drawn 100px up/left of its screen position; drag it 50px
+  // right on screen and verify the persisted board coordinate moved by 50.
+  await page.keyboard.press('v');
+  await page.mouse.move(box.x + 350, box.y + 330);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 400, box.y + 330, { steps: 5 });
+  await page.mouse.up();
+
+  await expect
+    .poll(async () => {
+      const rect = (await boardElements(page)).find((el) => el.type === 'rectangle');
+      return rect ? { x: rect.x, y: rect.y } : null;
+    })
+    .toEqual({ x: 250, y: 200 });
+});
+
+test('panning allows elements outside the initial screen bounds', async ({ page }) => {
+  await page.goto('/?as=hand-outside');
+  const box = await canvasBox(page);
+
+  // Pan up/left by 400 so board coordinates past the viewport are visible.
+  await page.keyboard.press('h');
+  await page.mouse.move(box.x + 600, box.y + 600);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 200, box.y + 200, { steps: 5 });
+  await page.mouse.up();
+
+  await page.keyboard.press('r');
+  await page.mouse.move(box.x + 1150, box.y + 650);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 1250, box.y + 710, { steps: 5 });
+  await page.mouse.up();
+
+  await expect
+    .poll(async () => {
+      const rect = (await boardElements(page)).find((el) => el.type === 'rectangle');
+      return rect ? { x: rect.x, y: rect.y } : null;
+    })
+    .toEqual({ x: 1550, y: 1050 });
 });

@@ -3,10 +3,11 @@
  *
  * Cursor updates arrive up to ~20 Hz per peer, so we avoid re-rendering the
  * canvas (or React) for them: each connection owns one absolutely-positioned
- * element whose transform is updated in place. Board coordinates equal screen
- * coordinates today (no pan/zoom), so the transform is a direct translation.
+ * element whose transform is updated in place. Cursors are stored in board
+ * coordinates; a world wrapper applies the local camera offset.
  */
 
+import type { Point } from './model/board';
 import type { CursorPresence } from './protocol';
 import { userColor } from './userColor';
 
@@ -20,14 +21,26 @@ interface Entry {
 
 export class RemoteCursors {
   private readonly container: HTMLDivElement;
+  private readonly world: HTMLDivElement;
   private readonly entries = new Map<string, Entry>();
 
   constructor() {
     this.container = document.createElement('div');
     this.container.className = 'pointer-events-none fixed inset-0 z-20 overflow-hidden';
     this.container.setAttribute('aria-hidden', 'true');
+
+    // Board-space layer; the hand tool changes its translation.
+    this.world = document.createElement('div');
+    this.world.className = 'absolute left-0 top-0 will-change-transform';
+    this.container.appendChild(this.world);
+
     document.body.appendChild(this.container);
     window.setInterval(() => this.prune(), 1000);
+  }
+
+  /** Apply the canvas camera offset to every cursor at once. */
+  setOffset(offset: Point): void {
+    this.world.style.transform = `translate(${offset.x}px, ${offset.y}px)`;
   }
 
   /** Show or update a peer's cursor. */
@@ -35,7 +48,7 @@ export class RemoteCursors {
     let entry = this.entries.get(cursor.connectionId);
     if (!entry) {
       const el = createCursorElement(cursor);
-      this.container.appendChild(el);
+      this.world.appendChild(el);
       entry = { el, lastSeen: 0 };
       this.entries.set(cursor.connectionId, entry);
     }

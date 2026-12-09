@@ -288,6 +288,7 @@ async function main(): Promise<void> {
       });
     },
     onToolChange: (tool) => tools.set(tool),
+    onViewportChange: (offset) => cursors.setOffset(offset),
   });
 
   const applyEdit = (edit: Edit): void => {

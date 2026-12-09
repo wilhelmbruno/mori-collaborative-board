@@ -195,9 +195,11 @@ export interface CanvasHandlers {
   onCursorMove?: (point: Point) => void;
   /** The canvas requests a different active tool (e.g. back to select after drawing). */
   onToolChange?: (tool: Tool) => void;
+  /** The hand tool panned the viewport by this board-space offset. */
+  onViewportChange?: (viewport: Point) => void;
 }
 
-type Mode = 'idle' | 'draw' | 'move' | 'marquee' | 'resize';
+type Mode = 'idle' | 'draw' | 'move' | 'marquee' | 'resize' | 'pan';
 type Handle = 'nw' | 'n' | 'ne' | 'e' | 'se' | 's' | 'sw' | 'w';
 
 interface HandleSpec {
@@ -578,6 +580,7 @@ function emptyBoard(): Board {
 
 const CURSORS: Record<Tool, string> = {
   select: 'default',
+  hand: 'grab',
   rectangle: 'crosshair',
   ellipse: 'crosshair',
   line: 'crosshair',
@@ -592,6 +595,10 @@ export class BoardCanvas {
   private board: Board = emptyBoard();
   private tool: Tool = 'rectangle';
   private mode: Mode = 'idle';
+  /** Screen-space translation of board coordinates (no zoom). */
+  private viewport: Point = { x: 0, y: 0 };
+  private panStart: Point | null = null;
+  private panOrigin: Point = { x: 0, y: 0 };
   private start: Point | null = null;
   private current: Point | null = null;
   private additive = false;
@@ -632,10 +639,12 @@ export class BoardCanvas {
   setTool(tool: Tool): void {
     this.tool = tool;
     this.canvas.style.cursor = CURSORS[tool];
-    if (tool !== 'select') {
+    // Keep the selection when returning to Select, but always end a pan gesture.
+    if (tool !== 'select' || this.mode === 'pan') {
       this.mode = 'idle';
       this.start = null;
       this.current = null;
+      this.panStart = null;
     }
     this.render();
   }
@@ -727,7 +736,10 @@ export class BoardCanvas {
 
   private toPoint(event: MouseEvent): Point {
     const rect = this.canvas.getBoundingClientRect();
-    return { x: event.clientX - rect.left, y: event.clientY - rect.top };
+    return {
+      x: event.clientX - rect.left - this.viewport.x,
+      y: event.clientY - rect.top - this.viewport.y,
+    };
   }
 
   private onKey = (event: KeyboardEvent): void => {
@@ -1012,11 +1024,11 @@ export class BoardCanvas {
         )
       : Math.round(fontSize * 1.5) + 6;
 
-    let left = opts.left ?? 0;
-    let top = opts.top ?? 0;
+    let left = (opts.left ?? 0) + this.viewport.x;
+    let top = (opts.top ?? 0) + this.viewport.y;
     if (opts.center) {
-      left = opts.center.x - width / 2;
-      top = opts.center.y - height / 2;
+      left = opts.center.x + this.viewport.x - width / 2;
+      top = opts.center.y + this.viewport.y - height / 2;
     }
 
     const editor = document.createElement('textarea');
@@ -1033,8 +1045,8 @@ export class BoardCanvas {
 
     const recenter = () => {
       if (!opts.center) return;
-      editor.style.left = `${opts.center.x - editor.offsetWidth / 2}px`;
-      editor.style.top = `${opts.center.y - editor.offsetHeight / 2}px`;
+      editor.style.left = `${opts.center.x + this.viewport.x - editor.offsetWidth / 2}px`;
+      editor.style.top = `${opts.center.y + this.viewport.y - editor.offsetHeight / 2}px`;
     };
 
     const resize = () => {
@@ -1100,6 +1112,13 @@ export class BoardCanvas {
     switch (this.tool) {
       case 'select':
         this.onSelectDown(event, point);
+        return;
+      case 'hand':
+        event.preventDefault();
+        this.mode = 'pan';
+        this.panStart = { x: event.clientX, y: event.clientY };
+        this.panOrigin = { x: this.viewport.x, y: this.viewport.y };
+        this.canvas.style.cursor = 'grabbing';
         return;
       case 'text':
         // Prevent the mousedown default action from moving focus away from the
@@ -1203,6 +1222,21 @@ export class BoardCanvas {
   }
 
   private onMove = (event: MouseEvent): void => {
+    if (this.mode === 'pan') {
+      // A lost mouseup (e.g. released outside the window) ends the pan.
+      if (event.buttons === 0 || !this.panStart) {
+        this.mode = 'idle';
+        this.finishPan();
+        return;
+      }
+      this.viewport = {
+        x: this.panOrigin.x + (event.clientX - this.panStart.x),
+        y: this.panOrigin.y + (event.clientY - this.panStart.y),
+      };
+      this.handlers.onViewportChange?.(this.viewport);
+      this.render();
+      return;
+    }
     const point = this.toPoint(event);
     if (event.target === this.canvas) this.handlers.onCursorMove?.(point);
     if (this.mode === 'idle') {
@@ -1224,10 +1258,12 @@ export class BoardCanvas {
     else if (this.mode === 'move') this.finishMove();
     else if (this.mode === 'marquee') this.finishMarquee();
     else if (this.mode === 'resize') this.finishResize();
+    else if (this.mode === 'pan') this.finishPan();
 
     this.mode = 'idle';
     this.start = null;
     this.current = null;
+    this.panStart = null;
     this.dragOrigin.clear();
     this.resizeKind = null;
     this.resizeHandle = null;
@@ -1338,6 +1374,11 @@ export class BoardCanvas {
     }
   }
 
+  private finishPan(): void {
+    this.panStart = null;
+    this.canvas.style.cursor = CURSORS[this.tool];
+  }
+
   private selectedElements(): Element[] {
     return this.board.elements.filter((e) => this.selected.has(e.id));
   }
@@ -1397,12 +1438,15 @@ export class BoardCanvas {
     const { ctx } = this;
     ctx.fillStyle = BOARD_BACKGROUND;
     ctx.fillRect(0, 0, this.canvas.width, this.canvas.height);
+    ctx.save();
+    ctx.translate(this.viewport.x, this.viewport.y);
     for (const element of this.board.elements) this.draw(element);
     if (this.tool === 'select' && !this.editing) {
       this.drawSelection();
       this.drawHandles();
     }
     this.drawPreview();
+    ctx.restore();
   }
 
   private drawSelection(): void {

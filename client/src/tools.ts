@@ -1,6 +1,14 @@
 /** Drawing tools and keyboard-driven tool switching. */
 
-export type Tool = 'select' | 'rectangle' | 'ellipse' | 'line' | 'arrow' | 'text' | 'eraser';
+export type Tool =
+  | 'select'
+  | 'hand'
+  | 'rectangle'
+  | 'ellipse'
+  | 'line'
+  | 'arrow'
+  | 'text'
+  | 'eraser';
 
 export interface ToolDef {
   id: Tool;
@@ -11,6 +19,7 @@ export interface ToolDef {
 
 export const TOOLS: ToolDef[] = [
   { id: 'select', label: 'Select', key: 'v' },
+  { id: 'hand', label: 'Hand', key: 'h' },
   { id: 'rectangle', label: 'Rectangle', key: 'r' },
   { id: 'ellipse', label: 'Ellipse', key: 'o' },
   { id: 'line', label: 'Line', key: 'l' },
