@@ -4,7 +4,7 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 
 import type { Board, Element } from './model/board';
-import { firstOrCreateBoard } from './api';
+import { UnauthorizedError, firstOrCreateBoard, getMe } from './api';
 import { withIdentity } from './devIdentity';
 import { BoardCanvas, type CreateIntent } from './canvas';
 import { DRAWING_FONT } from './fonts';
@@ -85,6 +85,15 @@ function buildElement(intent: CreateIntent): Element | null {
 }
 
 async function main(): Promise<void> {
+  let me;
+  try {
+    me = await getMe();
+  } catch (err) {
+    // A 401 already kicked off the redirect to the provider login.
+    if (err instanceof UnauthorizedError) return;
+    throw err;
+  }
+
   const board = await firstOrCreateBoard();
 
   let socket: WebSocket | null = null;
@@ -140,7 +149,11 @@ async function main(): Promise<void> {
 
   createRoot(document.getElementById('app')!).render(
     <StrictMode>
-      <UiRoot controller={tools} onExport={() => exportBoard(canvas.getBoard())} />
+      <UiRoot
+        controller={tools}
+        me={me}
+        onExport={() => exportBoard(canvas.getBoard())}
+      />
     </StrictMode>,
   );
 
@@ -187,8 +200,10 @@ async function main(): Promise<void> {
   };
 
   socket.onclose = () => {
-    // Reconnection/backoff is a follow-up; keep the slice simple.
-    console.warn('mori: websocket closed');
+    // If the socket dropped because the session expired, `getMe` returns 401 and
+    // the API layer redirects to the provider login. Network failures are
+    // ignored here; reconnection/backoff is a follow-up.
+    void getMe().catch(() => undefined);
   };
 }
 

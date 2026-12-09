@@ -55,6 +55,15 @@ Notes:
 - After a successful login the server issues a **session cookie** (secure, `HttpOnly`, `SameSite=Lax`, signed with a server secret).
 - The WebSocket upgrade validates this session; the connection is then bound to the authenticated user identity.
 - Session secret comes from `MORI_SESSION_SECRET` and must be stable across restarts (store in a Secret) so cookies remain valid.
+- `GET /auth/login` starts the flow; `GET /auth/logout` clears the cookie (and is provider-agnostic — it does not yet perform RP-initiated logout at the IdP).
+
+### Client behavior
+
+- The SPA calls `GET /api/me` on load; it returns `{ id, displayName, authMode }` for the current session and lets the UI know whether it is running under `dev` or `oidc` auth.
+- Any `401` from a `/api` request (or a WebSocket auth failure) makes the client navigate to `/auth/login`, so an expired session transparently returns the user through the provider. In `dev` mode the server never returns `401`.
+- The app menu shows the signed-in display name and, in `oidc` mode, a **Sign out** item pointing at `/auth/logout`.
+
+**Microsoft Entra ID note:** `end_session_endpoint` is discovered but not yet used; sign-out currently ends only the Mori session.
 
 ## Non-browser clients: API tokens (agents, scripts)
 

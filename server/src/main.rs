@@ -29,10 +29,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .as_str()
     {
         "dev" => AuthMode::Dev,
-        "oidc" => {
-            eprintln!("MORI_AUTH_MODE=oidc is not implemented yet (use 'dev' for now)");
-            std::process::exit(2);
-        }
+        "oidc" => AuthMode::Oidc,
         other => {
             eprintln!("unknown MORI_AUTH_MODE '{other}' (expected 'dev' or 'oidc')");
             std::process::exit(2);
@@ -89,14 +86,16 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         env::var("MORI_DEV_USER_NAME").unwrap_or_else(|_| "Dev User".to_string());
 
     let storage = SqliteStorage::connect(&database_url).await?;
-    storage
-        .upsert_user(&User {
-            id: default_user_id,
-            issuer: "dev".to_string(),
-            subject: default_user_id.to_string(),
-            display_name: default_user_name.clone(),
-        })
-        .await?;
+    if auth_mode == AuthMode::Dev {
+        storage
+            .upsert_user(&User {
+                id: default_user_id,
+                issuer: "dev".to_string(),
+                subject: default_user_id.to_string(),
+                display_name: default_user_name.clone(),
+            })
+            .await?;
+    }
 
     let state = Arc::new(AppState {
         storage: Arc::new(storage),

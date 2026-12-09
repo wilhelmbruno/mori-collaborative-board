@@ -9,13 +9,14 @@ use axum::http::StatusCode;
 use axum::response::IntoResponse;
 use axum::routing::get;
 use axum::{Json, Router};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use tower_http::services::{ServeDir, ServeFile};
 use tower_http::trace::TraceLayer;
 use uuid::Uuid;
 
 use crate::auth::{AuthConfig, CurrentUser, OidcProvider};
 use crate::model::Board;
+use crate::oidc;
 use crate::rooms::Rooms;
 use crate::storage::{BoardSummary, Storage};
 use crate::ws;
@@ -36,8 +37,12 @@ pub fn router(state: Arc<AppState>, static_dir: &str) -> Router {
 
     Router::new()
         .route("/healthz", get(healthz))
+        .route("/auth/login", get(oidc::login))
+        .route("/auth/callback", get(oidc::callback))
+        .route("/auth/logout", get(oidc::logout))
         .route("/api/boards", get(list_boards).post(create_board))
         .route("/api/boards/:id", get(get_board))
+        .route("/api/me", get(me))
         .route("/ws", get(ws_handler))
         .fallback_service(serve_dir)
         .layer(TraceLayer::new_for_http())
@@ -63,6 +68,30 @@ type ApiError = (StatusCode, String);
 
 fn internal<E: std::fmt::Display>(err: E) -> ApiError {
     (StatusCode::INTERNAL_SERVER_ERROR, err.to_string())
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct MeResponse {
+    id: Uuid,
+    display_name: String,
+    auth_mode: &'static str,
+}
+
+/// Identity of the current session/user; lets the SPA know whether it is in
+/// `dev` or `oidc` mode (e.g. to show a sign-out affordance).
+async fn me(
+    State(state): State<Arc<AppState>>,
+    CurrentUser(principal): CurrentUser,
+) -> Json<MeResponse> {
+    Json(MeResponse {
+        id: principal.user_id,
+        display_name: principal.display_name,
+        auth_mode: match state.auth.mode {
+            crate::auth::AuthMode::Dev => "dev",
+            crate::auth::AuthMode::Oidc => "oidc",
+        },
+    })
 }
 
 async fn list_boards(

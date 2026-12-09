@@ -38,7 +38,6 @@ pub enum AuthMode {
 #[derive(Debug, Clone)]
 pub struct Principal {
     pub user_id: Uuid,
-    #[allow(dead_code)]
     pub display_name: String,
 }
 
@@ -51,6 +50,41 @@ pub struct AuthConfig {
 }
 
 const DEV_ISSUER: &str = "dev";
+
+/// Session cookie name (signed with `SessionSigner`).
+pub const SESSION_COOKIE: &str = "mori_session";
+/// Short-lived cookie holding the OIDC login request state (state/nonce/PKCE).
+pub const OIDC_STATE_COOKIE: &str = "mori_oidc_state";
+
+/// Read a cookie value from request headers.
+pub fn cookie_value(headers: &axum::http::HeaderMap, name: &str) -> Option<String> {
+    let raw = headers.get(axum::http::header::COOKIE)?.to_str().ok()?;
+    for part in raw.split(';') {
+        let mut kv = part.trim().splitn(2, '=');
+        if kv.next() == Some(name) {
+            return Some(kv.next().unwrap_or("").to_string());
+        }
+    }
+    None
+}
+
+/// Build a `Set-Cookie` value. `max_age = Some(0)` clears the cookie.
+pub fn build_cookie(
+    name: &str,
+    value: &str,
+    max_age: Option<i64>,
+    path: &str,
+    secure: bool,
+) -> String {
+    let mut cookie = format!("{name}={value}; Path={path}; HttpOnly; SameSite=Lax");
+    if let Some(age) = max_age {
+        cookie.push_str(&format!("; Max-Age={age}"));
+    }
+    if secure {
+        cookie.push_str("; Secure");
+    }
+    cookie
+}
 
 /// Extractor that resolves the request to the authenticated principal.
 pub struct CurrentUser(pub Principal);
@@ -65,9 +99,22 @@ impl FromRequestParts<Arc<AppState>> for CurrentUser {
     ) -> Result<Self, Self::Rejection> {
         let principal = match state.auth.mode {
             AuthMode::Dev => resolve_dev(state, parts).await?,
-            // Session handling for OIDC is the next increment; until then the
-            // provider is discovered and validated but no session can exist.
-            AuthMode::Oidc => return Err(StatusCode::UNAUTHORIZED),
+            AuthMode::Oidc => {
+                let provider = state
+                    .oidc
+                    .as_ref()
+                    .ok_or(StatusCode::INTERNAL_SERVER_ERROR)?;
+                let token =
+                    cookie_value(&parts.headers, SESSION_COOKIE).ok_or(StatusCode::UNAUTHORIZED)?;
+                let payload = provider
+                    .session
+                    .verify(&token)
+                    .ok_or(StatusCode::UNAUTHORIZED)?;
+                Principal {
+                    user_id: payload.user_id,
+                    display_name: payload.display_name,
+                }
+            }
         };
         Ok(CurrentUser(principal))
     }
@@ -188,6 +235,13 @@ pub struct SessionPayload {
     pub exp: i64,
 }
 
+impl OidcProvider {
+    /// Whether cookies should be marked `Secure` (public URL uses HTTPS).
+    pub fn secure(&self) -> bool {
+        self.config.public_url.starts_with("https://")
+    }
+}
+
 /// Signs and verifies the session cookie payload (HMAC-SHA256).
 #[derive(Clone)]
 pub struct SessionSigner {
@@ -208,6 +262,24 @@ impl SessionSigner {
         mac.finalize().into_bytes().to_vec()
     }
 
+    /// Sign arbitrary bytes, returning `body.signature` (base64url).
+    pub fn sign_bytes(&self, data: &[u8]) -> String {
+        let body = URL_SAFE_NO_PAD.encode(data);
+        let signature = URL_SAFE_NO_PAD.encode(self.mac(body.as_bytes()));
+        format!("{body}.{signature}")
+    }
+
+    /// Verify a `body.signature` token and return the original bytes.
+    pub fn verify_bytes(&self, token: &str) -> Option<Vec<u8>> {
+        let (body, signature) = token.split_once('.')?;
+        let expected = self.mac(body.as_bytes());
+        let provided = URL_SAFE_NO_PAD.decode(signature).ok()?;
+        if !constant_time_eq(&expected, &provided) {
+            return None;
+        }
+        URL_SAFE_NO_PAD.decode(body).ok()
+    }
+
     pub fn issue(&self, user_id: Uuid, display_name: &str, ttl_secs: i64) -> String {
         let payload = SessionPayload {
             user_id,
@@ -215,19 +287,11 @@ impl SessionSigner {
             exp: Utc::now().timestamp() + ttl_secs,
         };
         let json = serde_json::to_vec(&payload).expect("serialize session payload");
-        let body = URL_SAFE_NO_PAD.encode(json);
-        let signature = URL_SAFE_NO_PAD.encode(self.mac(body.as_bytes()));
-        format!("{body}.{signature}")
+        self.sign_bytes(&json)
     }
 
     pub fn verify(&self, token: &str) -> Option<SessionPayload> {
-        let (body, signature) = token.split_once('.')?;
-        let expected = self.mac(body.as_bytes());
-        let provided = URL_SAFE_NO_PAD.decode(signature).ok()?;
-        if !constant_time_eq(&expected, &provided) {
-            return None;
-        }
-        let json = URL_SAFE_NO_PAD.decode(body).ok()?;
+        let json = self.verify_bytes(token)?;
         let payload: SessionPayload = serde_json::from_slice(&json).ok()?;
         if payload.exp < Utc::now().timestamp() {
             return None;

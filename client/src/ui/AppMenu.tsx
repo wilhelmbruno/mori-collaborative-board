@@ -1,19 +1,27 @@
-import { Download, Link as LinkIcon, Menu } from 'lucide-react';
+import { Download, Link as LinkIcon, LogOut, Menu } from 'lucide-react';
 
 import { Button } from '@/components/ui/button';
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 
 interface AppMenuProps {
+  displayName: string;
+  authMode: 'dev' | 'oidc';
   onExport: () => void;
   onInvite: () => void;
 }
 
-export function AppMenu({ onExport, onInvite }: AppMenuProps) {
+export function AppMenu({ displayName, authMode, onExport, onInvite }: AppMenuProps) {
+  const signOut = () => {
+    window.location.assign('/auth/logout');
+  };
+
   return (
     <div className="fixed left-3 top-3 z-10">
       <DropdownMenu>
@@ -23,6 +31,8 @@ export function AppMenu({ onExport, onInvite }: AppMenuProps) {
           </Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="start">
+          <DropdownMenuLabel className="truncate">{displayName}</DropdownMenuLabel>
+          <DropdownMenuSeparator />
           <DropdownMenuItem onSelect={onExport}>
             <Download className="h-4 w-4" />
             Export
@@ -31,6 +41,15 @@ export function AppMenu({ onExport, onInvite }: AppMenuProps) {
             <LinkIcon className="h-4 w-4" />
             Invite link
           </DropdownMenuItem>
+          {authMode === 'oidc' && (
+            <>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem onSelect={signOut}>
+                <LogOut className="h-4 w-4" />
+                Sign out
+              </DropdownMenuItem>
+            </>
+          )}
         </DropdownMenuContent>
       </DropdownMenu>
     </div>

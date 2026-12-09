@@ -3,6 +3,7 @@
 pub mod app;
 pub mod auth;
 pub mod model;
+pub mod oidc;
 pub mod protocol;
 pub mod rooms;
 pub mod storage;
