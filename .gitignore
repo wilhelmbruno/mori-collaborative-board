@@ -7,6 +7,11 @@
 *.db-journal
 *.db-wal
 
+# Local environment (real secrets) — keep .env-example tracked
+.env
+.env.local
+.env.*.local
+
 # Node / frontend
 node_modules/
 .npm-cache/
