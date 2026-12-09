@@ -67,7 +67,7 @@ A user can attach their own **AI agent** to help draw. This is done via a separa
 Two kinds of state with different requirements:
 
 - **Ephemeral / hot state** — active sessions, connected peers, **cursors/presence**, in-flight edits — lives in memory and is never persisted.
-- **Durable state** — board contents, memberships/invitations — is written through a swappable **storage adapter**: SQLite for local dev, PostgreSQL in production. Boards use a clean native vector JSON format (with Excalidraw/draw.io as export targets). See `data-layer.md`, `board-format.md`, and `../deployment/openshift.md`.
+- **Durable state** — board contents, memberships/invitations, API tokens — is written through a swappable **storage adapter**: SQLite (local/dev) or **PostgreSQL** (production/Compose), both implemented. Boards use a clean native vector JSON format (with Excalidraw/draw.io as export targets). See `data-layer.md`, `board-format.md`, and `../deployment/openshift.md`.
 
 ## Core flows
 

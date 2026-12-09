@@ -72,6 +72,13 @@ async function main() {
   try {
     await waitForHealth();
 
+    // SPA deep links are served with 200; unknown API paths stay 404.
+    const spa = await fetch(`${BASE}/invite/example`);
+    assert(spa.status === 200, 'SPA deep links return 200');
+    assert((await spa.text()).includes('id="app"'), 'SPA deep link serves index.html');
+    const api404 = await fetch(`${BASE}/api/not-a-route`);
+    assert(api404.status === 404, 'unknown API routes return 404');
+
     // Create a board via REST.
     const created = await (
       await fetch(`${BASE}/api/boards`, {

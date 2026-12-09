@@ -8,6 +8,7 @@ use uuid::Uuid;
 
 use mori_server::app::{self, AppState};
 use mori_server::auth::{discover, AuthConfig, AuthMode, OidcConfig, SessionSigner};
+use mori_server::pg_storage::PostgresStorage;
 use mori_server::rooms::Rooms;
 use mori_server::storage::{SqliteStorage, Storage, User};
 
@@ -86,7 +87,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let default_user_name =
         env::var("MORI_DEV_USER_NAME").unwrap_or_else(|_| "Dev User".to_string());
 
-    let storage = SqliteStorage::connect(&database_url).await?;
+    let storage: Arc<dyn Storage> = if is_postgres(&database_url) {
+        tracing::info!(database = %redact_database_url(&database_url), "using PostgreSQL storage");
+        Arc::new(PostgresStorage::connect(&database_url).await?)
+    } else {
+        tracing::info!(database = %database_url, "using SQLite storage");
+        Arc::new(SqliteStorage::connect(&database_url).await?)
+    };
     if auth_mode == AuthMode::Dev {
         storage
             .upsert_user(&User {
@@ -99,7 +106,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     let state = Arc::new(AppState {
-        storage: Arc::new(storage),
+        storage,
         rooms: Rooms::default(),
         auth: AuthConfig {
             mode: auth_mode,
@@ -115,10 +122,27 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let bind = env::var("MORI_BIND").unwrap_or_else(|_| "0.0.0.0:3000".to_string());
     let listener = TcpListener::bind(&bind).await?;
-    tracing::info!(%bind, database = %database_url, "mori server listening");
+    tracing::info!(%bind, "mori server listening");
 
     axum::serve(listener, app).await?;
     Ok(())
+}
+
+fn is_postgres(url: &str) -> bool {
+    url.starts_with("postgres://") || url.starts_with("postgresql://")
+}
+
+/// Avoid logging database credentials.
+fn redact_database_url(url: &str) -> String {
+    match url::Url::parse(url) {
+        Ok(mut parsed) => {
+            if parsed.password().is_some() {
+                let _ = parsed.set_password(Some("***"));
+            }
+            parsed.to_string()
+        }
+        Err(_) => url.to_string(),
+    }
 }
 
 /// Invitation tokens use a key domain-separated from session cookies.

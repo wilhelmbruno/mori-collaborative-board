@@ -23,6 +23,9 @@ Guidance for AI coding agents (and human contributors) working in this repositor
 ```
 mori/
 ├── AGENTS.md                 # This file
+├── Dockerfile                # Single image: static musl server + client, distroless/static
+├── docker-compose.yml        # Local deployment: Mori + PostgreSQL
+├── .dockerignore
 ├── docs/
 │   ├── architecture/
 │   │   ├── overview.md           # High-level system architecture
@@ -55,7 +58,8 @@ mori/
 
 ## Development commands
 
-- **Run the server:** `cd server && cargo run` (listens on `:3000`, SQLite at `server/mori.db`). Env: `MORI_AUTH_MODE` (`dev`/`oidc`), `MORI_ENV` (`production` guards dev auth), `MORI_DATABASE_URL`, `MORI_BIND`, `MORI_STATIC_DIR`, `MORI_DEV_USER_ID`, `MORI_DEV_USER_NAME`.
+- **Local deployment (recommended for trying the image):** `docker compose up --build` (single image + PostgreSQL, serves on `:3000`). Use `docker compose down -v` to wipe the database. See `docs/deployment/docker-compose.md`.
+- **Run the server:** `cd server && cargo run` (listens on `:3000`, SQLite at `server/mori.db`). Env: `MORI_AUTH_MODE` (`dev`/`oidc`), `MORI_ENV` (`production` guards dev auth), `MORI_DATABASE_URL` (`sqlite://…` or `postgres://…`), `MORI_BIND`, `MORI_STATIC_DIR`, `MORI_DEV_USER_ID`, `MORI_DEV_USER_NAME`.
 - **Run the client (dev, hot reload):** `cd client && npm run dev` (proxies `/api`, `/auth`, and `/ws` to `:3000`). For OIDC in dev, set `MORI_PUBLIC_URL` to the origin you browse (see `docs/auth/oidc.md`).
 - **Build the client:** `cd client && npm run build` (emits `client/dist`, served by the server).
 - **Server tests:** `cd server && cargo test`.
@@ -64,7 +68,7 @@ mori/
 - **Build the MCP adapter:** `cd mcp && npm ci && npm run build` → `mcp/dist`.
 - **MCP end-to-end:** `node scripts/mcp-e2e.mjs` (build the server and `mcp/dist` first). Run locally with `MORI_URL`/`MORI_API_TOKEN`/`MORI_BOARD_ID`; see `mcp/README.md`.
 - **Playwright UI tests:** `cd client && npx playwright install chromium` (once), then `npm run e2e`. The server runs in dev auth against a temp DB via `scripts/serve-test.mjs`; identities are simulated with `?as=<name>` (dev mode only).
-- **Inspect the database:** `cd server && cargo run --bin mori-db` (summary of users/boards/collaborators) or `cargo run --bin mori-db -- <board-id>` (dump one board's JSON).
+- **Inspect the database:** `cd server && cargo run --bin mori-db` (summary of users/boards/collaborators) or `cargo run --bin mori-db -- <board-id>` (dump one board's JSON). Set `MORI_DATABASE_URL` for PostgreSQL.
 
 ## Definition of "done" for this phase
 
@@ -81,6 +85,7 @@ mori/
 - **Board JSON format:** `docs/architecture/board-format.md`
 - **Agent integration (MCP):** `docs/architecture/agent-integration.md` (adapter usage: `mcp/README.md`; distribution: `mcp/PUBLISHING.md`)
 - **Deployment / OpenShift:** `docs/deployment/openshift.md`
+- **Docker Compose (local image + Postgres):** `docs/deployment/docker-compose.md`
 - **Container image strategy:** `docs/deployment/image.md`
 - **CI/CD & testing:** `docs/deployment/ci-cd.md`
 - **Authentication design:** `docs/auth/oidc.md`

@@ -222,11 +222,16 @@ impl OidcConfig {
         let public_url = required("MORI_PUBLIC_URL")?;
         let session_secret = required("MORI_SESSION_SECRET")?;
         let scopes = std::env::var("MORI_OIDC_SCOPES")
-            .unwrap_or_else(|_| "openid profile email".to_string());
+            .ok()
+            .filter(|value| !value.trim().is_empty())
+            .unwrap_or_else(|| "openid profile email".to_string());
 
-        let well_known_url = match std::env::var("MORI_OIDC_WELL_KNOWN_URL") {
-            Ok(url) => url,
-            Err(_) => {
+        let well_known_url = match std::env::var("MORI_OIDC_WELL_KNOWN_URL")
+            .ok()
+            .filter(|value| !value.trim().is_empty())
+        {
+            Some(url) => url,
+            None => {
                 let issuer = required("MORI_OIDC_ISSUER_URL")?;
                 well_known_url_from_issuer(&issuer)
             }
@@ -244,7 +249,10 @@ impl OidcConfig {
 }
 
 fn required(key: &str) -> Result<String, String> {
-    std::env::var(key).map_err(|_| format!("{key} is required for OIDC auth mode"))
+    std::env::var(key)
+        .ok()
+        .filter(|value| !value.trim().is_empty())
+        .ok_or_else(|| format!("{key} is required for OIDC auth mode"))
 }
 
 /// Derive the discovery URL from an issuer base URL, tolerating a trailing slash

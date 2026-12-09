@@ -9,7 +9,9 @@ Mori is intentionally small-footprint and stateless in the "hot" path:
 - A single **Deployment** running one container (the combined server + client image — see `image.md`).
 - A **Service** exposing the server's HTTP/WebSocket port.
 - An **Ingress** (or OpenShift **Route**) for TLS termination and the public hostname.
-- A **PersistentVolumeClaim** (or a managed DB service) for durable board state, fronted by the server's storage adapter.
+- A **PostgreSQL** service/instance for durable board state (SQLite is only for local/dev).
+
+> For a local deployment of exactly this shape (single image + Postgres), see `docker-compose.md`.
 
 ```mermaid
 flowchart LR
@@ -28,7 +30,7 @@ These are **starting values**, not limits — the code does not cap concurrency.
 | CPU limit | 1 | Headroom for bursts; fanout is I/O-bound, not CPU-bound |
 | Memory request | 256Mi | In-memory board/session state at ~20 sessions |
 | Memory limit | 1Gi | Leave room before OOM; adjust after profiling |
-| Replicas | 1–2 | Single active board per session means horizontal scale matters only for resilience/capacity |
+| Replicas | 1 | SQLite is single-writer; per-board rooms/presence are in memory. Multiple replicas require Postgres + shared fanout/sticky sessions. |
 
 > These are deliberately conservative. Measure WebSocket fanout cost and per-session memory, then right-size. See "Horizontal scaling" below.
 
@@ -40,12 +42,12 @@ Engineering estimates for a **single server pod** — not benchmark results; val
 |---|---|
 | Idle / lightly-active WebSocket sessions | ~1,000–3,000 connections |
 | Active sessions, **Postgres**, small–medium boards | ~100–300 |
-| Active sessions, **SQLite** (dev), small boards | ~20–50 |
+| Active sessions, **SQLite** (dev only), small boards | ~20–50 |
 | Heavy simultaneous editing of a few **large** boards | substantially fewer (per-board single writer) |
 
 **Why the spread:** holding WebSocket connections and fanning out small JSON frames is cheap for tokio/axum. The dominant cost is **persistence**: each `EDIT` currently serializes the *whole* board and writes it while holding the per-board lock (`server/src/ws.rs`). That makes write cost O(board size) per edit, serialized per board; SQLite additionally serializes all writes globally (dev only), whereas Postgres parallelizes across boards.
 
-**To raise the ceiling:** debounce/batch persistence or an append-only edit log with periodic checkpoints (`data-layer.md`); move the DB write off the room lock; run Postgres in production; then scale horizontally (sticky sessions or shared per-board state). Presence (future) adds throttled fan-out but is cheap.
+**To raise the ceiling:** debounce/batch persistence or an append-only edit log with periodic checkpoints (`data-layer.md`); move the DB write off the room lock; run Postgres in production (implemented via `PostgresStorage`); then scale horizontally (sticky sessions or shared per-board state). Presence/cursors add throttled fan-out but are cheap.
 
 ## TLS and WebSockets
 
@@ -61,11 +63,12 @@ Engineering estimates for a **single server pod** — not benchmark results; val
 
 ## Horizontal scaling
 
-- The server maintains per-board in-memory state (active peers, ordering). For the initial phase, a **single instance** is the simplest correct choice.
-- To scale horizontally later, one option is:
-  - Use **sticky sessions** so collaborators on the same board land on the same pod, **or**
-  - Move per-board ordering/state into a shared store (Redis or the database) so any pod can serve any board.
+- The server maintains per-board in-memory state (active peers, ordering, presence), so the initial deployment is a **single replica** regardless of the database.
+- Postgres removes the SQLite single-writer constraint, but cross-pod fanout is still missing. To scale horizontally later:
+  - use **sticky sessions** so collaborators on the same board land on the same pod, **or**
+  - move per-board ordering/state into a shared store (Redis or the database) so any pod can serve any board.
 - This is an explicit future decision; do not assume it is solved until documented in an ADR.
+- If you run SQLite on a PVC, use `ReadWriteOncePod` (or `strategy: Recreate`) to prevent two pods opening the same database file.
 
 ## Configuration
 
@@ -76,14 +79,25 @@ Runtime configuration should come from environment variables (natural fit for Ku
 | `MORI_OIDC_CLIENT_ID` / `MORI_OIDC_CLIENT_SECRET` | OIDC client credentials |
 | `MORI_OIDC_ISSUER_URL` | OIDC provider issuer (discovery) |
 | `MORI_PUBLIC_URL` | Public base URL (for redirects/cookies) |
-| `MORI_DATABASE_URL` | Durable store connection string |
-| `MORI_SESSION_SECRET` | Secret for signing session cookies |
+| `MORI_DATABASE_URL` | Durable store connection string (`postgres://…` or `sqlite://…`) |
+| `MORI_SESSION_SECRET` | Secret for signing session cookies and invite tokens |
+| `MORI_AUTH_MODE` | `oidc` in production (`dev` is refused when `MORI_ENV=production`) |
+| `MORI_ENV` | Set to `production` to guard against dev auth |
 
 ## Health and readiness
 
-- **Liveness:** an HTTP endpoint that confirms the process is up.
-- **Readiness:** an endpoint that confirms dependencies (storage, OIDC discovery) are reachable.
+- **Liveness:** `/healthz` confirms the process is up.
+- **Readiness:** currently the same endpoint; a dependency-aware `/readyz` (database/OIDC) is a follow-up.
 - WebSocket endpoints should not be required for readiness; use the HTTP health paths.
+- Use HTTP probes only — the distroless runtime has no shell for exec probes.
+
+## Before production
+
+- Add client WebSocket reconnect/backoff (rolling restarts currently drop sessions).
+- Add graceful shutdown for in-flight WebSockets.
+- Add a dependency-aware readiness endpoint.
+- Move schema creation to explicit migrations.
+- Add cache headers for hashed static assets and a 404 for unknown API paths (already enforced).
 
 ## Observability
 

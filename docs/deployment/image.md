@@ -10,7 +10,7 @@ Ship Mori as a **single container image** that contains both the server (Rust/ax
 ┌─────────────────────────────────────────┐
 │               Container image           │
 │                                         │
-│   /app/mori        ← Rust server binary │
+│   /app/mori        ← static Rust binary │
 │   /app/static      ← built client assets│
 │                                         │
 │   The server serves BOTH:               │
@@ -21,56 +21,85 @@ Ship Mori as a **single container image** that contains both the server (Rust/ax
 
 **Not in the image:** the **MCP adapter** (`mcp/`) is a separate local Node/TypeScript package launched by the agent host (stdio). It is not deployed with the server image; it authenticates to the server with a user-scoped API token. See `../architecture/agent-integration.md`.
 
+**Local deployment:** `docker-compose.yml` runs this image with PostgreSQL. See `docker-compose.md`.
+
 ## Rationale
 
-- **Simplicity.** One process, one port, one deployment unit. No separate frontend service or cross-origin configuration in the initial phase.
+- **Simplicity.** One process, one port, one deployment unit. No separate frontend service or cross-origin configuration.
 - **Atomicity.** Client and server are versioned together; a deployed image is a coherent, tested pair.
-- **Matching scale.** At ~20 concurrent sessions, there is no reason to run the client-serving and API concerns on separate fleets.
+- **Same-origin auth and transport.** OIDC cookies, invite deep links, `/api`, `/auth`, and `/ws` all share an origin — no CORS or WebSocket origin allowlists.
+- **Matching scale.** At ~20 concurrent sessions, static asset traffic is negligible; a separate static tier is unnecessary.
+
+## Runtime base
+
+The runtime stage is `gcr.io/distroless/static-debian12:nonroot`:
+
+- no shell/package manager, non-root user, minimal CVE surface;
+- suitable for a **statically linked musl** binary;
+- reads client assets and the server binary from `/app`.
+
+We deliberately chose distroless/static over `scratch`: it is only a few MB
+larger, but includes CA certificates, `/etc/passwd`, and the standard non-root
+layout. `scratch` is possible (see the checklist in ADR/discussions), but the
+operational edges are not worth the ~2 MB.
 
 ## Build process
 
-1. **Build the client** (e.g. `pnpm build` / `vite build`) → produces a static bundle at `client/dist`.
-2. **Build the server** (`cargo build --release`), embedding or referencing `client/dist`.
-3. Assemble the final image. Recommended approach:
+The repo-root `Dockerfile` builds the client and server and assembles the runtime:
 
-```dockerfile
-# --- build stages ---
-FROM node:20-alpine AS client-build
-WORKDIR /app
-COPY client/ .
-RUN pnpm install --frozen-lockfile && pnpm build
+1. **Client:** `node:22-bookworm-slim` → `npm ci && npm run build` → `client/dist`.
+2. **Server:** `rust:1.100-alpine` → build for the target musl triple →
+   `mori-server` (statically linked; SQLite is bundled, TLS uses rustls/webpki).
+3. **Runtime:** copy the binary and client bundle into distroless/static.
 
-FROM rust:1.75 AS server-build
-WORKDIR /app
-COPY server/ .
-# optionally copy client dist for `include_bytes!`/`include_dir!` embedding
-COPY --from=client-build /app/dist ./client-dist
-RUN cargo build --release
+Key details:
 
-# --- runtime stage ---
-FROM gcr.io/distroless/cc-debian12  # or a minimal UBI image for OpenShift
-COPY --from=server-build /app/target/release/mori /app/mori
-COPY --from=server-build /app/client-dist /app/static
-USER 65532:65532
-ENTRYPOINT ["/app/mori"]
-```
-
-> The exact snippets are illustrative; finalize in the implementation phase. The key invariant is a **single runtime stage** with both the server binary and client assets.
+- `ARG TARGETARCH` selects `x86_64-unknown-linux-musl` or
+  `aarch64-unknown-linux-musl`, so the image builds natively on amd64 and arm64.
+- Alpine's `gcc` already targets musl; `CC_*`/`CARGO_TARGET_*_LINKER` are set so
+  `ring`/cc-rs find the target compiler.
+- BuildKit cache mounts for npm and the Cargo registry/target keep rebuilds fast.
+- The image runs as `nonroot`, with `read_only` root FS and a `tmpfs` at `/tmp`
+  in Compose.
 
 ## Serving client assets
 
 Two viable approaches:
 
-1. **Embed** the static assets into the Rust binary at compile time (via `include_dir!`/`rust-embed`). Single binary, nothing to mount, simplest runtime image.
-2. **Sideload** the assets into the image filesystem and serve them from disk (`/app/static`). Slightly smaller binary, easier to patch assets without recompiling Rust.
+1. **Sideload (current):** assets live at `/app/static`; the server serves them
+   via `ServeDir` (`MORI_STATIC_DIR=/app/static`), with an SPA fallback to
+   `index.html` for deep links.
+2. **Embed** the assets into the Rust binary at compile time
+   (`include_dir!`/`rust-embed`). Single file, nothing to copy; but every client
+   change rebuilds the Rust binary.
 
-Prefer **embedding** for the initial phase (fewest moving parts), and keep serving-addressable via axum's static-file handlers.
+Sideloading is simpler for now and keeps client builds independent of the Rust
+build. Embedding remains an option if we want a true one-file runtime.
+
+Static serving notes:
+
+- Hashed Vite assets can be cached aggressively; `index.html` should not be.
+- Unknown `/api/*` and `/auth/*` paths return 404; only real client routes fall
+  back to the SPA.
+
+## Database
+
+The image supports both storage adapters, selected by `MORI_DATABASE_URL`:
+
+- `sqlite:///...` — local/dev, zero external dependency (single writer);
+- `postgres://...` or `postgresql://...` — Compose/production, schema created
+  idempotently on startup (explicit migrations are a later step).
+
+`PostgresStorage` and `SqliteStorage` implement the same `Storage` trait.
 
 ## OpenShift / security notes
 
-- Use a **non-root** runtime user (OpenShift enforces arbitrary UIDs by default; the image must not assume UID 0).
-- Prefer a **UBI**-based or **distroless** minimal base to reduce attack surface.
-- Bake **no secrets** into the image; runtime config comes from environment variables/Secrets (see `openshift.md`).
+- Non-root by default; supports OpenShift's arbitrary-UID model (avoid assuming a
+  fixed UID or writable root FS).
+- No secrets in the image; configuration comes from environment/Secrets.
+- Use HTTP probes; the distroless runtime has no shell for exec probes.
+- For SQLite on a PVC, use a single replica and `ReadWriteOncePod` (or
+  `Recreate`); use Postgres when you need durability/HA.
 
 ## When to revisit
 

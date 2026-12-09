@@ -1,0 +1,471 @@
+//! PostgreSQL-backed storage.
+//!
+//! Mirrors [`SqliteStorage`](crate::storage::SqliteStorage) behind the same
+//! [`Storage`] trait. Production target; SQLite remains the zero-dependency
+//! local option.
+
+use async_trait::async_trait;
+use chrono::{DateTime, Utc};
+use sqlx::postgres::PgPoolOptions;
+use sqlx::{PgPool, Row};
+use uuid::Uuid;
+
+use crate::model::Board;
+use crate::storage::{
+    default_schema, ApiTokenRecord, ApiTokenSummary, BoardBody, BoardSummary, Storage,
+    StorageError, StoredBoard, User,
+};
+
+/// PostgreSQL-backed storage.
+pub struct PostgresStorage {
+    pool: PgPool,
+}
+
+impl PostgresStorage {
+    /// Connect and ensure the schema exists (idempotent).
+    pub async fn connect(url: &str) -> Result<Self, StorageError> {
+        let pool = PgPoolOptions::new()
+            .max_connections(10)
+            .connect(url)
+            .await?;
+        let storage = Self { pool };
+        storage.init_schema().await?;
+        Ok(storage)
+    }
+
+    async fn init_schema(&self) -> Result<(), StorageError> {
+        let statements = [
+            "CREATE TABLE IF NOT EXISTS users (
+                id           UUID PRIMARY KEY,
+                issuer       TEXT NOT NULL,
+                subject      TEXT NOT NULL,
+                display_name TEXT NOT NULL DEFAULT '',
+                created_at   TIMESTAMPTZ NOT NULL,
+                UNIQUE (issuer, subject)
+            )",
+            "CREATE TABLE IF NOT EXISTS boards (
+                id         UUID PRIMARY KEY,
+                owner_id   UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                title      TEXT NOT NULL,
+                snapshot   JSONB NOT NULL DEFAULT '{}'::jsonb,
+                revision   BIGINT NOT NULL DEFAULT 0,
+                created_at TIMESTAMPTZ NOT NULL,
+                updated_at TIMESTAMPTZ NOT NULL
+            )",
+            "CREATE INDEX IF NOT EXISTS boards_owner_idx ON boards (owner_id)",
+            "CREATE TABLE IF NOT EXISTS board_collaborators (
+                board_id UUID NOT NULL REFERENCES boards(id) ON DELETE CASCADE,
+                user_id  UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                role     TEXT NOT NULL,
+                added_at TIMESTAMPTZ NOT NULL,
+                PRIMARY KEY (board_id, user_id)
+            )",
+            "CREATE TABLE IF NOT EXISTS board_invite_state (
+                board_id UUID PRIMARY KEY REFERENCES boards(id) ON DELETE CASCADE,
+                epoch    BIGINT NOT NULL DEFAULT 0
+            )",
+            "CREATE TABLE IF NOT EXISTS api_tokens (
+                id           UUID PRIMARY KEY,
+                user_id      UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                name         TEXT NOT NULL,
+                token_hash   TEXT NOT NULL UNIQUE,
+                prefix       TEXT NOT NULL,
+                board_id     UUID REFERENCES boards(id) ON DELETE CASCADE,
+                created_at   TIMESTAMPTZ NOT NULL,
+                last_used_at TIMESTAMPTZ,
+                expires_at   TIMESTAMPTZ,
+                revoked_at   TIMESTAMPTZ
+            )",
+            "CREATE INDEX IF NOT EXISTS api_tokens_user_idx ON api_tokens (user_id)",
+        ];
+        for sql in statements {
+            sqlx::query(sql).execute(&self.pool).await?;
+        }
+        Ok(())
+    }
+}
+
+#[async_trait]
+impl Storage for PostgresStorage {
+    async fn upsert_user(&self, user: &User) -> Result<(), StorageError> {
+        sqlx::query(
+            "INSERT INTO users (id, issuer, subject, display_name, created_at)
+             VALUES ($1, $2, $3, $4, $5)
+             ON CONFLICT (id) DO UPDATE SET display_name = EXCLUDED.display_name",
+        )
+        .bind(user.id)
+        .bind(&user.issuer)
+        .bind(&user.subject)
+        .bind(&user.display_name)
+        .bind(Utc::now())
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    async fn create_board(&self, owner_id: Uuid, title: &str) -> Result<Board, StorageError> {
+        let now = Utc::now();
+        let board = Board {
+            schema: default_schema(),
+            kind: "mori.board".to_string(),
+            version: 1,
+            id: Uuid::new_v4(),
+            title: title.to_string(),
+            created_at: now,
+            updated_at: now,
+            elements: Vec::new(),
+            groups: Vec::new(),
+        };
+        let snapshot = serde_json::to_value(BoardBody::default())?;
+        sqlx::query(
+            "INSERT INTO boards (id, owner_id, title, snapshot, revision, created_at, updated_at)
+             VALUES ($1, $2, $3, $4, 0, $5, $6)",
+        )
+        .bind(board.id)
+        .bind(owner_id)
+        .bind(&board.title)
+        .bind(snapshot)
+        .bind(now)
+        .bind(now)
+        .execute(&self.pool)
+        .await?;
+        Ok(board)
+    }
+
+    async fn get_board(
+        &self,
+        board_id: Uuid,
+        user_id: Uuid,
+    ) -> Result<Option<StoredBoard>, StorageError> {
+        let row = sqlx::query(
+            "SELECT id, title, snapshot, revision, created_at, updated_at
+               FROM boards b
+              WHERE b.id = $1
+                AND (b.owner_id = $2
+                     OR EXISTS (SELECT 1 FROM board_collaborators c
+                                 WHERE c.board_id = b.id AND c.user_id = $2))",
+        )
+        .bind(board_id)
+        .bind(user_id)
+        .fetch_optional(&self.pool)
+        .await?;
+
+        let Some(row) = row else { return Ok(None) };
+
+        let snapshot: serde_json::Value = row.get("snapshot");
+        let body: BoardBody = serde_json::from_value(snapshot)?;
+        let board = Board {
+            schema: default_schema(),
+            kind: "mori.board".to_string(),
+            version: 1,
+            id: row.get("id"),
+            title: row.get("title"),
+            created_at: row.get("created_at"),
+            updated_at: row.get("updated_at"),
+            elements: body.elements,
+            groups: body.groups,
+        };
+        Ok(Some(StoredBoard {
+            board,
+            revision: row.get("revision"),
+        }))
+    }
+
+    async fn save_board(&self, board: &Board, revision: i64) -> Result<(), StorageError> {
+        let snapshot = serde_json::to_value(BoardBody {
+            elements: board.elements.clone(),
+            groups: board.groups.clone(),
+        })?;
+        sqlx::query(
+            "UPDATE boards SET snapshot = $1, revision = $2, updated_at = $3 WHERE id = $4",
+        )
+        .bind(snapshot)
+        .bind(revision)
+        .bind(Utc::now())
+        .bind(board.id)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    async fn list_boards(&self, user_id: Uuid) -> Result<Vec<BoardSummary>, StorageError> {
+        let rows = sqlx::query(
+            "SELECT id, title, updated_at
+               FROM boards b
+              WHERE b.owner_id = $1
+                 OR EXISTS (SELECT 1 FROM board_collaborators c
+                             WHERE c.board_id = b.id AND c.user_id = $1)
+              ORDER BY b.updated_at DESC",
+        )
+        .bind(user_id)
+        .fetch_all(&self.pool)
+        .await?;
+
+        Ok(rows
+            .into_iter()
+            .map(|row| BoardSummary {
+                id: row.get("id"),
+                title: row.get("title"),
+                updated_at: row.get("updated_at"),
+            })
+            .collect())
+    }
+
+    async fn board_owner(&self, board_id: Uuid) -> Result<Option<Uuid>, StorageError> {
+        let owner: Option<Uuid> = sqlx::query_scalar("SELECT owner_id FROM boards WHERE id = $1")
+            .bind(board_id)
+            .fetch_optional(&self.pool)
+            .await?;
+        Ok(owner)
+    }
+
+    async fn add_collaborator(
+        &self,
+        board_id: Uuid,
+        user_id: Uuid,
+        role: &str,
+    ) -> Result<(), StorageError> {
+        sqlx::query(
+            "INSERT INTO board_collaborators (board_id, user_id, role, added_at)
+             VALUES ($1, $2, $3, $4)
+             ON CONFLICT (board_id, user_id) DO UPDATE SET role = EXCLUDED.role",
+        )
+        .bind(board_id)
+        .bind(user_id)
+        .bind(role)
+        .bind(Utc::now())
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    async fn invite_epoch(&self, board_id: Uuid) -> Result<i64, StorageError> {
+        let epoch: Option<i64> =
+            sqlx::query_scalar("SELECT epoch FROM board_invite_state WHERE board_id = $1")
+                .bind(board_id)
+                .fetch_optional(&self.pool)
+                .await?;
+        Ok(epoch.unwrap_or(0))
+    }
+
+    async fn bump_invite_epoch(&self, board_id: Uuid) -> Result<i64, StorageError> {
+        let epoch: i64 = sqlx::query_scalar(
+            "INSERT INTO board_invite_state (board_id, epoch) VALUES ($1, 1)
+             ON CONFLICT (board_id) DO UPDATE SET epoch = board_invite_state.epoch + 1
+             RETURNING epoch",
+        )
+        .bind(board_id)
+        .fetch_one(&self.pool)
+        .await?;
+        Ok(epoch)
+    }
+
+    async fn create_api_token(
+        &self,
+        user_id: Uuid,
+        name: &str,
+        token_hash: &str,
+        prefix: &str,
+        board_id: Option<Uuid>,
+        expires_at: Option<DateTime<Utc>>,
+    ) -> Result<ApiTokenSummary, StorageError> {
+        let id = Uuid::new_v4();
+        let now = Utc::now();
+        sqlx::query(
+            "INSERT INTO api_tokens
+                (id, user_id, name, token_hash, prefix, board_id, created_at, expires_at)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
+        )
+        .bind(id)
+        .bind(user_id)
+        .bind(name)
+        .bind(token_hash)
+        .bind(prefix)
+        .bind(board_id)
+        .bind(now)
+        .bind(expires_at)
+        .execute(&self.pool)
+        .await?;
+
+        Ok(ApiTokenSummary {
+            id,
+            name: name.to_string(),
+            prefix: prefix.to_string(),
+            board_id,
+            created_at: now,
+            last_used_at: None,
+            expires_at,
+            revoked_at: None,
+        })
+    }
+
+    async fn list_api_tokens(&self, user_id: Uuid) -> Result<Vec<ApiTokenSummary>, StorageError> {
+        let rows = sqlx::query(
+            "SELECT id, name, prefix, board_id, created_at, last_used_at, expires_at, revoked_at
+               FROM api_tokens
+              WHERE user_id = $1
+              ORDER BY created_at DESC",
+        )
+        .bind(user_id)
+        .fetch_all(&self.pool)
+        .await?;
+
+        Ok(rows
+            .into_iter()
+            .map(|row| ApiTokenSummary {
+                id: row.get("id"),
+                name: row.get("name"),
+                prefix: row.get("prefix"),
+                board_id: row.get("board_id"),
+                created_at: row.get("created_at"),
+                last_used_at: row.get("last_used_at"),
+                expires_at: row.get("expires_at"),
+                revoked_at: row.get("revoked_at"),
+            })
+            .collect())
+    }
+
+    async fn revoke_api_token(&self, token_id: Uuid, user_id: Uuid) -> Result<bool, StorageError> {
+        let result = sqlx::query(
+            "UPDATE api_tokens
+                SET revoked_at = $1
+              WHERE id = $2 AND user_id = $3 AND revoked_at IS NULL",
+        )
+        .bind(Utc::now())
+        .bind(token_id)
+        .bind(user_id)
+        .execute(&self.pool)
+        .await?;
+        Ok(result.rows_affected() > 0)
+    }
+
+    async fn find_api_token(
+        &self,
+        token_hash: &str,
+    ) -> Result<Option<ApiTokenRecord>, StorageError> {
+        let row = sqlx::query(
+            "SELECT t.id, t.user_id, t.board_id, t.expires_at, t.revoked_at, u.display_name
+               FROM api_tokens t
+               JOIN users u ON u.id = t.user_id
+              WHERE t.token_hash = $1",
+        )
+        .bind(token_hash)
+        .fetch_optional(&self.pool)
+        .await?;
+
+        let Some(row) = row else { return Ok(None) };
+        let revoked_at: Option<DateTime<Utc>> = row.get("revoked_at");
+        if revoked_at.is_some() {
+            return Ok(None);
+        }
+        let expires_at: Option<DateTime<Utc>> = row.get("expires_at");
+        if expires_at.is_some_and(|value| value <= Utc::now()) {
+            return Ok(None);
+        }
+
+        Ok(Some(ApiTokenRecord {
+            id: row.get("id"),
+            user_id: row.get("user_id"),
+            display_name: row.get("display_name"),
+            board_id: row.get("board_id"),
+            expires_at,
+        }))
+    }
+
+    async fn touch_api_token(&self, token_id: Uuid) -> Result<(), StorageError> {
+        sqlx::query("UPDATE api_tokens SET last_used_at = $1 WHERE id = $2")
+            .bind(Utc::now())
+            .bind(token_id)
+            .execute(&self.pool)
+            .await?;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Runs only when a test database is provided, so `cargo test` stays
+    /// dependency-free by default:
+    ///
+    ///   MORI_TEST_POSTGRES_URL=postgres://mori:mori@localhost:5432/mori cargo test
+    #[tokio::test]
+    async fn postgres_round_trip_when_configured() {
+        let Ok(url) = std::env::var("MORI_TEST_POSTGRES_URL") else {
+            return;
+        };
+        let storage = PostgresStorage::connect(&url).await.unwrap();
+
+        let user = User {
+            id: Uuid::new_v4(),
+            issuer: "test".to_string(),
+            subject: Uuid::new_v4().to_string(),
+            display_name: "Postgres User".to_string(),
+        };
+        storage.upsert_user(&user).await.unwrap();
+
+        let mut board = storage.create_board(user.id, "PG board").await.unwrap();
+        assert_eq!(storage.list_boards(user.id).await.unwrap().len(), 1);
+        assert_eq!(storage.board_owner(board.id).await.unwrap(), Some(user.id));
+
+        board
+            .elements
+            .push(crate::model::Element::Rectangle(crate::model::Rectangle {
+                base: crate::model::ElementBase {
+                    id: "pg-rect".to_string(),
+                    rotation: 0.0,
+                    stroke: None,
+                    fill: None,
+                    group_id: None,
+                },
+                bounds: crate::model::Bounds {
+                    x: 0.0,
+                    y: 0.0,
+                    width: 10.0,
+                    height: 10.0,
+                },
+                text: None,
+            }));
+        storage.save_board(&board, 1).await.unwrap();
+
+        let stored = storage.get_board(board.id, user.id).await.unwrap().unwrap();
+        assert_eq!(stored.revision, 1);
+        assert_eq!(stored.board.elements.len(), 1);
+
+        let guest = Uuid::new_v4();
+        storage
+            .upsert_user(&User {
+                id: guest,
+                issuer: "test".to_string(),
+                subject: guest.to_string(),
+                display_name: "Guest".to_string(),
+            })
+            .await
+            .unwrap();
+        storage
+            .add_collaborator(board.id, guest, "collaborator")
+            .await
+            .unwrap();
+        assert!(storage.get_board(board.id, guest).await.unwrap().is_some());
+
+        let token = storage
+            .create_api_token(
+                user.id,
+                "pg",
+                "pg-hash",
+                "mori_pat_pg",
+                Some(board.id),
+                None,
+            )
+            .await
+            .unwrap();
+        assert_eq!(storage.list_api_tokens(user.id).await.unwrap().len(), 1);
+        assert!(storage.find_api_token("pg-hash").await.unwrap().is_some());
+        assert!(storage.revoke_api_token(token.id, user.id).await.unwrap());
+        assert!(storage.find_api_token("pg-hash").await.unwrap().is_none());
+
+        assert_eq!(storage.bump_invite_epoch(board.id).await.unwrap(), 1);
+        assert_eq!(storage.invite_epoch(board.id).await.unwrap(), 1);
+    }
+}

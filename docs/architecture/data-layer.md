@@ -22,14 +22,19 @@ flowchart LR
 
 The trait exposes coarse operations such as:
 
-- `list_boards(user_id)` — boards a user owns or collaborates on
-- `get_board(board_id) -> Option<Board>` with an access check against the caller
-- `create_board(owner_id, title)` 
-- `append_edit(board_id, edit)` / or `save_snapshot(board_id, state)`
-- `get_collaborators` / `put_collaborator` / `remove_collaborator`
+- `create_board(owner_id, title)`, `get_board(board_id, user_id)` (with an access check), `save_board(board, revision)`, `list_boards(user_id)`
 - `board_owner(board_id)`, `add_collaborator(board_id, user_id, role)`
 - `invite_epoch(board_id)` / `bump_invite_epoch(board_id)` — board-wide invite revocation
 - `create_api_token` / `list_api_tokens` / `revoke_api_token` / `find_api_token` / `touch_api_token`
+- `upsert_user` (lazy user creation on login)
+
+### Implemented adapters
+
+- **`SqliteStorage`** — a single file (or `:memory:` in tests); zero external services; suitable for local dev and small deployments. SQLite serializes writers globally.
+- **`PostgresStorage`** — UUID/TIMESTAMPTZ types, `JSONB` snapshots, foreign keys and `ON CONFLICT` upserts; suitable for production and the Compose stack. It creates the schema idempotently at startup.
+- The server selects the adapter from `MORI_DATABASE_URL`: `postgres://`/`postgresql://` → Postgres, otherwise SQLite. Both implement the same `Storage` trait; each keeps its own SQL dialect (placeholders/types), and the domain layer is unchanged.
+
+See `../deployment/docker-compose.md` for the local single-image + Postgres stack.
 
 ## Recommended starting backend: PostgreSQL
 
@@ -44,33 +49,33 @@ Use **PostgreSQL** as the production durable store, and **SQLite** for local dev
 
 **Dev vs. prod**
 
-- **Local development: SQLite.** No external database service to run; a single file keeps the developer setup — and the container image — tight and self-contained for the initial phase.
+- **Local development: SQLite** (zero external services) **or Postgres via Docker Compose** (matches production more closely).
 - **Production: PostgreSQL.** Full relational guarantees and managed availability on OpenShift.
-- Both sit behind the same **storage adapter trait**, so switching between them is configuration-only. SQL is nearly portable, with light handling for dialect differences (e.g. `UUID`/`TIMESTAMPTZ` vs. SQLite's `TEXT`), isolated inside the SQL-backed adapter implementation.
+- Both sit behind the same **storage adapter trait**, so switching between them is configuration-only. Dialect details (placeholders, `UUID`/`TIMESTAMPTZ` vs. SQLite `TEXT`, `JSONB` vs. text JSON) are isolated inside each adapter.
 
 ### Schema (initial)
 
 ```sql
--- Users are created lazily on first login.
+-- Users are created lazily on first login. The app supplies ids and timestamps.
 CREATE TABLE users (
-    id            UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    id            UUID PRIMARY KEY,
     issuer        TEXT NOT NULL,      -- OIDC issuer (e.g. Entra tenant)
     subject       TEXT NOT NULL,      -- stable provider subject (sub / oid)
-    display_name  TEXT,
-    created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+    display_name  TEXT NOT NULL DEFAULT '',
+    created_at    TIMESTAMPTZ NOT NULL,
     UNIQUE (issuer, subject)
 );
 
 -- A board is personal by default; owner is the authorization anchor.
 CREATE TABLE boards (
-    id            UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    id            UUID PRIMARY KEY,
     owner_id      UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     title         TEXT NOT NULL DEFAULT 'Untitled',
     -- The authoritative drawing is stored here (see "Representing a drawing").
     snapshot      JSONB NOT NULL DEFAULT '{}'::jsonb,
-    version       BIGINT NOT NULL DEFAULT 0,  -- monotonically increasing edit counter
-    updated_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
-    created_at    TIMESTAMPTZ NOT NULL DEFAULT now()
+    revision      BIGINT NOT NULL DEFAULT 0,  -- monotonically increasing edit counter
+    updated_at    TIMESTAMPTZ NOT NULL,
+    created_at    TIMESTAMPTZ NOT NULL
 );
 CREATE INDEX boards_owner_idx ON boards (owner_id);
 
@@ -78,8 +83,8 @@ CREATE INDEX boards_owner_idx ON boards (owner_id);
 CREATE TABLE board_collaborators (
     board_id      UUID NOT NULL REFERENCES boards(id) ON DELETE CASCADE,
     user_id       UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    role          TEXT NOT NULL DEFAULT 'collaborator', -- 'collaborator' | 'owner' (future roles)
-    added_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+    role          TEXT NOT NULL, -- 'collaborator' today; future read-only roles
+    added_at      TIMESTAMPTZ NOT NULL,
     PRIMARY KEY (board_id, user_id)
 );
 
@@ -92,13 +97,13 @@ CREATE TABLE board_invite_state (
 
 -- User-scoped API tokens (agents/scripts). Only the hash is stored.
 CREATE TABLE api_tokens (
-    id           UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    id           UUID PRIMARY KEY,
     user_id      UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     name         TEXT NOT NULL,
     token_hash   TEXT NOT NULL UNIQUE,
     prefix       TEXT NOT NULL,
     board_id     UUID REFERENCES boards(id) ON DELETE CASCADE, -- optional scope
-    created_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+    created_at   TIMESTAMPTZ NOT NULL,
     last_used_at TIMESTAMPTZ,
     expires_at   TIMESTAMPTZ,
     revoked_at   TIMESTAMPTZ

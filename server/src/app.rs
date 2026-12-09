@@ -7,7 +7,7 @@ use axum::extract::ws::WebSocketUpgrade;
 use axum::extract::{Path, Query, State};
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::IntoResponse;
-use axum::routing::{delete, get, post};
+use axum::routing::{any, delete, get, post};
 use axum::{Json, Router};
 use chrono::{DateTime, Duration, Utc};
 use serde::{Deserialize, Serialize};
@@ -42,7 +42,8 @@ pub struct AppState {
 /// Build the router.
 pub fn router(state: Arc<AppState>, static_dir: &str) -> Router {
     let index = format!("{static_dir}/index.html");
-    let serve_dir = ServeDir::new(static_dir).not_found_service(ServeFile::new(index));
+    // `fallback` (not `not_found_service`) keeps SPA deep links at HTTP 200.
+    let serve_dir = ServeDir::new(static_dir).fallback(ServeFile::new(index));
 
     Router::new()
         .route("/healthz", get(healthz))
@@ -59,6 +60,8 @@ pub fn router(state: Arc<AppState>, static_dir: &str) -> Router {
         .route("/api/tokens", get(list_tokens).post(create_token))
         .route("/api/tokens/:id", delete(revoke_token))
         .route("/api/me", get(me))
+        .route("/api/*path", any(not_found))
+        .route("/auth/*path", any(not_found))
         .route("/ws", get(ws_handler))
         .fallback_service(serve_dir)
         .layer(TraceLayer::new_for_http())
@@ -67,6 +70,10 @@ pub fn router(state: Arc<AppState>, static_dir: &str) -> Router {
 
 async fn healthz() -> &'static str {
     "ok"
+}
+
+async fn not_found() -> (StatusCode, &'static str) {
+    (StatusCode::NOT_FOUND, "not found")
 }
 
 #[derive(Deserialize)]

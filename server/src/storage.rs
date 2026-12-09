@@ -74,11 +74,11 @@ pub struct ApiTokenRecord {
 
 /// The serialized payload stored in the `snapshot` column.
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
-struct BoardBody {
+pub(crate) struct BoardBody {
     #[serde(default)]
-    elements: Vec<Element>,
+    pub(crate) elements: Vec<Element>,
     #[serde(default)]
-    groups: Vec<Group>,
+    pub(crate) groups: Vec<Group>,
 }
 
 #[async_trait]
@@ -539,7 +539,7 @@ impl Storage for SqliteStorage {
     }
 }
 
-fn default_schema() -> String {
+pub(crate) fn default_schema() -> String {
     "https://mori.example/schemas/board-v1.json".to_string()
 }
 

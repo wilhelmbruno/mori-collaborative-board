@@ -1,0 +1,52 @@
+name: mori
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: mori
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-mori}
+      POSTGRES_DB: mori
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U mori -d mori"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+
+  mori:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    ports:
+      - "${MORI_PORT:-3000}:3000"
+    environment:
+      MORI_AUTH_MODE: ${MORI_AUTH_MODE:-dev}
+      MORI_ENV: ${MORI_ENV:-development}
+      MORI_BIND: 0.0.0.0:3000
+      MORI_DATABASE_URL: postgres://mori:${POSTGRES_PASSWORD:-mori}@postgres:5432/mori
+      MORI_PUBLIC_URL: ${MORI_PUBLIC_URL:-http://localhost:${MORI_PORT:-3000}}
+      MORI_SESSION_SECRET: ${MORI_SESSION_SECRET:-compose-dev-only-change-me}
+      MORI_OIDC_ISSUER_URL: ${MORI_OIDC_ISSUER_URL:-}
+      MORI_OIDC_WELL_KNOWN_URL: ${MORI_OIDC_WELL_KNOWN_URL:-}
+      MORI_OIDC_CLIENT_ID: ${MORI_OIDC_CLIENT_ID:-}
+      MORI_OIDC_CLIENT_SECRET: ${MORI_OIDC_CLIENT_SECRET:-}
+      MORI_OIDC_SCOPES: ${MORI_OIDC_SCOPES:-openid profile email}
+      RUST_LOG: ${RUST_LOG:-info,mori_server=debug}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    restart: unless-stopped
+
+volumes:
+  postgres-data:
