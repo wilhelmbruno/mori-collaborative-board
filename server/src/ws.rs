@@ -8,8 +8,9 @@ use std::collections::HashSet;
 use uuid::Uuid;
 
 use crate::app::AppState;
+use crate::auth::Principal;
 use crate::model::{Board, Element, Group};
-use crate::protocol::{self, msg, Apply, Edit, Frame, ReorderPosition, Welcome};
+use crate::protocol::{self, msg, Apply, Edit, Frame, Participant, ReorderPosition, Welcome};
 
 /// Apply an edit to a board in place. Upsert replaces by element id; delete
 /// removes by id. Idempotent, so re-applying an echoed edit is safe.
@@ -93,8 +94,13 @@ fn prune_groups(board: &mut Board) {
 }
 
 /// Drive a single WebSocket connection bound to one board.
-pub async fn handle_socket(socket: WebSocket, board_id: Uuid, user_id: Uuid, state: Arc<AppState>) {
-    let stored = match state.storage.get_board(board_id, user_id).await {
+pub async fn handle_socket(
+    socket: WebSocket,
+    board_id: Uuid,
+    principal: Principal,
+    state: Arc<AppState>,
+) {
+    let stored = match state.storage.get_board(board_id, principal.user_id).await {
         Ok(Some(stored)) => stored,
         Ok(None) => {
             tracing::warn!(%board_id, "board not found or access denied");
@@ -130,6 +136,16 @@ pub async fn handle_socket(socket: WebSocket, board_id: Uuid, user_id: Uuid, sta
         tracing::debug!(error = %err, "failed to send welcome");
         return;
     }
+
+    // Presence is per connection (a user may have several tabs open). The join
+    // broadcast includes this connection's own roster snapshot.
+    let connection_id = Uuid::new_v4();
+    room.add_participant(Participant {
+        connection_id,
+        user_id: principal.user_id,
+        display_name: principal.display_name.clone(),
+    })
+    .await;
 
     loop {
         tokio::select! {
@@ -171,6 +187,8 @@ pub async fn handle_socket(socket: WebSocket, board_id: Uuid, user_id: Uuid, sta
             }
         }
     }
+
+    room.remove_participant(connection_id).await;
 }
 
 use tokio::sync::broadcast;

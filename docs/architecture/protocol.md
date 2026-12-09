@@ -70,7 +70,7 @@ Frames are binary for compactness and unambiguous parsing. The outer frame is:
 | `EDIT` | C→S | Apply a local edit (create/update/delete object) |
 | `APPLY` | S→C | Authoritative echo/fanout of an edit to peers |
 | `ACK` / `NACK` | S→C | Per-edit acknowledgement or rejection (ordering/authorization) |
-| `PRESENCE` | C↔S | Cursor/selection presence for collaborators |
+| `PRESENCE` | S→C (roster) / C↔S (cursors, future) | Live roster and cursor/selection presence for collaborators |
 | `PING` / `PONG` | S↔C | Liveness |
 | `ERROR` | S→C | Protocol/application error details |
 | `CLOSE` | S→C | Orderly shutdown reason |
@@ -85,7 +85,8 @@ Frames are binary for compactness and unambiguous parsing. The outer frame is:
 
 Live cursors/presence are **ephemeral and fan-out-only**, deliberately separate from the authoritative edit path:
 
-- A client sends `PRESENCE` frames containing its cursor position in **board coordinates**, plus identity/display info and optionally its selected element ids. Sending is **throttled** (e.g. coalesce to ~10–30 Hz, send a final position on stop) since it is high-frequency and lossy-tolerant.
+- **Roster (implemented).** The server broadcasts a `PRESENCE` snapshot to every connection on a board whenever someone joins or leaves: `{ participants: [{ connectionId, userId, displayName }] }`. Entries are **per connection** (a user may have several tabs); the UI collapses them to one badge per user. The roster is server-authoritative, so clients never infer departures from timeouts. It is never persisted.
+- **Cursors (future).** A client sends `PRESENCE` frames containing its cursor position in **board coordinates**, plus identity/display info and optionally its selected element ids. Sending is **throttled** (e.g. coalesce to ~10–30 Hz, send a final position on stop) since it is high-frequency and lossy-tolerant.
 - The server relays each `PRESENCE` frame to the **other** connected members of the same board only (never persisted, never assigned a sequence number, never echoed back to the sender). Authorization is the same board-membership check used for edits.
 - Suggested payload fields: `userId`, `connectionId` (multiple tabs per user), `name`, `color`, `cursor: {x, y}`, optional `selection: [elementId]`, and a `kind` (`cursor` / `join` / `leave`); a timestamp or the connection id suffices to prune stale peers.
 - Clients render remote cursors in an overlay (colored pointer + name) and **fade out** peers that stop updating within a timeout or that disconnect. Presence is never part of the persisted board document.

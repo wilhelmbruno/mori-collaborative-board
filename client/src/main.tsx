@@ -9,6 +9,7 @@ import { withIdentity } from './devIdentity';
 import { BoardCanvas, type CreateIntent } from './canvas';
 import { DRAWING_FONT } from './fonts';
 import { ToolController } from './tools';
+import { PresenceController } from './presence';
 import { UiRoot } from './ui/UiRoot';
 import { openColorMenu } from './ui/bridge';
 import {
@@ -18,6 +19,7 @@ import {
   parsePayload,
   type Apply,
   type Edit,
+  type Presence,
 } from './protocol';
 
 interface Welcome {
@@ -139,6 +141,8 @@ async function main(): Promise<void> {
   const tools = new ToolController();
   tools.subscribe((tool) => canvas.setTool(tool));
 
+  const presence = new PresenceController();
+
   // Redraw once the drawing webfont is available so text isn't rendered in a
   // fallback face on first paint.
   void document.fonts
@@ -151,6 +155,7 @@ async function main(): Promise<void> {
     <StrictMode>
       <UiRoot
         controller={tools}
+        presence={presence}
         me={me}
         onExport={() => exportBoard(canvas.getBoard())}
       />
@@ -194,6 +199,11 @@ async function main(): Promise<void> {
       }
       case Msg.PING: {
         socket!.send(encodeFrame(Msg.PONG, {}));
+        break;
+      }
+      case Msg.PRESENCE: {
+        const roster = parsePayload<Presence>(frame);
+        presence.set(roster.participants);
         break;
       }
     }

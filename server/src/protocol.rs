@@ -11,6 +11,7 @@
 //! ```
 
 use serde::{Deserialize, Serialize};
+use uuid::Uuid;
 
 use crate::model::Board;
 
@@ -29,6 +30,7 @@ pub mod msg {
     pub const PING: u8 = 6;
     pub const PONG: u8 = 7;
     pub const ERROR: u8 = 8;
+    pub const PRESENCE: u8 = 9;
 }
 
 /// A decoded protocol frame.
@@ -168,6 +170,26 @@ pub struct Apply {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ErrorMsg {
     pub message: String,
+}
+
+/// One live connection on a board. Ephemeral: never persisted.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Participant {
+    pub connection_id: Uuid,
+    pub user_id: Uuid,
+    pub display_name: String,
+}
+
+/// Server → client: the full set of connections currently on the board.
+///
+/// Sent on join and leave (a roster snapshot), so clients never need to infer
+/// departures from timeouts. Cursor updates will be added as a separate message
+/// shape once presence cursors land (see ADR-0007).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Presence {
+    pub participants: Vec<Participant>,
 }
 
 #[cfg(test)]

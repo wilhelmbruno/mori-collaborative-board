@@ -2,6 +2,8 @@ import { useEffect, useState } from 'react';
 
 import type { Tool, ToolController } from '@/tools';
 import type { Me } from '@/api';
+import type { PresenceController } from '@/presence';
+import type { Participant } from '@/protocol';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -15,18 +17,22 @@ import { TooltipProvider } from '@/components/ui/tooltip';
 import { AppMenu } from './AppMenu';
 import { ToolsBar } from './ToolsBar';
 import { ColorMenu } from './ColorMenu';
+import { PresenceBar } from './PresenceBar';
 
 interface UiRootProps {
   controller: ToolController;
+  presence: PresenceController;
   me: Me;
   onExport: () => void;
 }
 
-export function UiRoot({ controller, me, onExport }: UiRootProps) {
+export function UiRoot({ controller, presence, me, onExport }: UiRootProps) {
   const [tool, setTool] = useState<Tool>(controller.current);
+  const [participants, setParticipants] = useState<Participant[]>(presence.current);
   const [inviteOpen, setInviteOpen] = useState(false);
 
   useEffect(() => controller.subscribe(setTool), [controller]);
+  useEffect(() => presence.subscribe(setParticipants), [presence]);
 
   return (
     <TooltipProvider delayDuration={200}>
@@ -36,6 +42,7 @@ export function UiRoot({ controller, me, onExport }: UiRootProps) {
         onExport={onExport}
         onInvite={() => setInviteOpen(true)}
       />
+      <PresenceBar participants={participants} currentUserId={me.id} />
       <ToolsBar tool={tool} onChange={(next) => controller.set(next)} />
       <ColorMenu />
 

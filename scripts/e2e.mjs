@@ -16,7 +16,7 @@ const binary = join(serverDir, 'target', 'debug', 'mori-server');
 const dbPath = join(serverDir, 'e2e-test.db');
 const BASE = 'http://127.0.0.1:3999';
 
-const Msg = { HELLO: 1, WELCOME: 2, EDIT: 4, APPLY: 5 };
+const Msg = { HELLO: 1, WELCOME: 2, EDIT: 4, APPLY: 5, PRESENCE: 9 };
 
 function encodeFrame(msgType, payload) {
   const json = Buffer.from(JSON.stringify(payload ?? {}));
@@ -88,9 +88,25 @@ async function main() {
     const pending = [];
     let resolveFrame;
     const nextFrame = () =>
-      new Promise((resolve) => {
-        resolveFrame = resolve;
+      new Promise((resolve, reject) => {
+        const timer = setTimeout(() => {
+          resolveFrame = undefined;
+          reject(new Error('timed out waiting for frame'));
+        }, 5000);
+        resolveFrame = (frame) => {
+          clearTimeout(timer);
+          resolve(frame);
+        };
       });
+    const takeFrame = async () => pending.shift() ?? (await nextFrame());
+    const takePresence = async (count) => {
+      for (;;) {
+        const frame = await takeFrame();
+        if (frame.msgType === Msg.PRESENCE && frame.payload.participants.length === count) {
+          return frame;
+        }
+      }
+    };
     ws.onmessage = (ev) => {
       const frame = decodeFrame(ev.data);
       if (resolveFrame) {
@@ -112,6 +128,13 @@ async function main() {
     const welcome = pending.shift() ?? (await nextFrame());
     assert(welcome.msgType === Msg.WELCOME, 'first frame is WELCOME');
     assert(Array.isArray(welcome.payload.board.elements), 'welcome carries board');
+
+    // Presence: joining broadcasts a roster snapshot that includes this user.
+    const me = await (await fetch(`${BASE}/api/me`)).json();
+    const initialPresence = await takePresence(1);
+    const self = initialPresence.payload.participants[0];
+    assert(self.userId === me.id, 'roster includes the current user');
+    assert(self.displayName === me.displayName, 'roster carries the display name');
 
     const element = {
       id: '11111111-1111-1111-1111-111111111111',
@@ -196,6 +219,24 @@ async function main() {
     assert(applyOrder.msgType === Msg.APPLY, 'reorder frame is APPLY');
     assert(applyOrder.payload.seq >= 7, 'reorder apply has higher sequence');
 
+    // Presence: a second tab (same owner) appears in the roster, then leaves.
+    const ws2 = new WebSocket(`ws://127.0.0.1:3999/ws?board=${created.id}`);
+    ws2.binaryType = 'arraybuffer';
+    await new Promise((resolve, reject) => {
+      ws2.onopen = () => resolve();
+      ws2.onerror = () => reject(new Error('second ws error'));
+    });
+    ws2.send(encodeFrame(Msg.HELLO, { clientVersion: 1 }));
+
+    const joined = await takePresence(2);
+    assert(
+      joined.payload.participants.filter((p) => p.userId === me.id).length === 2,
+      'second connection appears in the roster',
+    );
+    ws2.close();
+    const reverted = await takePresence(1);
+    assert(reverted.payload.participants[0].userId === me.id, 'closed connection leaves the roster');
+
     ws.close();
 
     // Verify persistence via REST.
@@ -236,7 +277,7 @@ async function main() {
     assert(asAlice.ok, 'alice can see her own board');
 
     console.log(
-      'E2E PASS: ... -> GROUP -> REORDER -> persisted; dev-identity isolation',
+      'E2E PASS: ... -> GROUP -> REORDER -> persisted; presence roster join/leave; dev-identity isolation',
     );
   } finally {
     server.kill('SIGTERM');

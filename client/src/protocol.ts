@@ -15,6 +15,7 @@ export const Msg = {
   PING: 6,
   PONG: 7,
   ERROR: 8,
+  PRESENCE: 9,
 } as const;
 
 const HEADER_LEN = 8;
@@ -66,4 +67,16 @@ export type Edit =
 export interface Apply {
   seq: number;
   edit: Edit;
+}
+
+/** One live connection on a board (a user may have several tabs). */
+export interface Participant {
+  connectionId: string;
+  userId: string;
+  displayName: string;
+}
+
+/** Server → client: the full roster of connections currently on the board. */
+export interface Presence {
+  participants: Participant[];
 }

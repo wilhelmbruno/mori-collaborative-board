@@ -13,6 +13,7 @@ use tokio::sync::{broadcast, Mutex};
 use uuid::Uuid;
 
 use crate::model::Board;
+use crate::protocol::{msg, Frame, Participant, Presence};
 use crate::storage::StoredBoard;
 
 /// Broadcast buffer depth per board.
@@ -28,6 +29,47 @@ pub struct RoomState {
 pub struct BoardRoom {
     pub state: Mutex<RoomState>,
     pub tx: broadcast::Sender<Vec<u8>>,
+    /// Live connections on this board. Ephemeral; never persisted.
+    pub participants: Mutex<HashMap<Uuid, Participant>>,
+}
+
+impl BoardRoom {
+    /// Register a connection and broadcast the updated roster to everyone.
+    pub async fn add_participant(&self, participant: Participant) {
+        let roster = {
+            let mut participants = self.participants.lock().await;
+            participants.insert(participant.connection_id, participant);
+            roster(&participants)
+        };
+        self.broadcast_presence(roster);
+    }
+
+    /// Remove a connection and broadcast the updated roster to everyone left.
+    pub async fn remove_participant(&self, connection_id: Uuid) {
+        let roster = {
+            let mut participants = self.participants.lock().await;
+            participants.remove(&connection_id);
+            roster(&participants)
+        };
+        self.broadcast_presence(roster);
+    }
+
+    fn broadcast_presence(&self, roster: Presence) {
+        // No receivers is fine (last connection just left).
+        let _ = self.tx.send(Frame::json(msg::PRESENCE, &roster).encode());
+    }
+}
+
+/// Build a stable roster: alphabetical by display name, then connection id.
+fn roster(participants: &HashMap<Uuid, Participant>) -> Presence {
+    let mut list: Vec<Participant> = participants.values().cloned().collect();
+    list.sort_by(|a, b| {
+        a.display_name
+            .to_lowercase()
+            .cmp(&b.display_name.to_lowercase())
+            .then_with(|| a.connection_id.cmp(&b.connection_id))
+    });
+    Presence { participants: list }
 }
 
 /// Registry of active board rooms.
@@ -51,8 +93,39 @@ impl Rooms {
                 revision: stored.revision,
             }),
             tx,
+            participants: Mutex::new(HashMap::new()),
         });
         map.insert(board_id, room.clone());
         room
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn participant(connection: u128, name: &str) -> Participant {
+        Participant {
+            connection_id: Uuid::from_u128(connection),
+            user_id: Uuid::nil(),
+            display_name: name.to_string(),
+        }
+    }
+
+    #[test]
+    fn roster_sorts_by_name_then_connection() {
+        let mut participants = HashMap::new();
+        let bob = participant(2, "bob");
+        let alice = participant(1, "Alice");
+        participants.insert(bob.connection_id, bob);
+        participants.insert(alice.connection_id, alice);
+
+        let roster = roster(&participants);
+        let names: Vec<&str> = roster
+            .participants
+            .iter()
+            .map(|p| p.display_name.as_str())
+            .collect();
+        assert_eq!(names, vec!["Alice", "bob"]);
     }
 }

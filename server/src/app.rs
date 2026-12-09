@@ -144,5 +144,5 @@ async fn ws_handler(
         Ok(id) => id,
         Err(_) => return (StatusCode::BAD_REQUEST, "invalid board id").into_response(),
     };
-    ws.on_upgrade(move |socket| ws::handle_socket(socket, board_id, principal.user_id, state))
+    ws.on_upgrade(move |socket| ws::handle_socket(socket, board_id, principal, state))
 }

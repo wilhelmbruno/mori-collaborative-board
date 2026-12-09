@@ -27,3 +27,19 @@ test('two dev identities load side by side', async ({ browser }) => {
   await alice.close();
   await bob.close();
 });
+
+test('shows the current user in the presence bar', async ({ page }) => {
+  await page.goto('/');
+
+  const presence = page.getByTestId('presence-visible');
+  await expect(presence.getByText('Dev User', { exact: true })).toBeVisible();
+  await expect(presence.locator('[aria-current="true"]')).toHaveCount(1);
+});
+
+test('collapses presence badges to initials when space is tight', async ({ page }) => {
+  await page.setViewportSize({ width: 420, height: 700 });
+  await page.goto('/?as=Alexandria-Cassandra-Montgomery');
+
+  const presence = page.getByTestId('presence-visible');
+  await expect(presence.getByText('AM', { exact: true })).toBeVisible();
+});
