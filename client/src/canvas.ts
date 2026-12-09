@@ -349,6 +349,53 @@ function resizeBounds(origin: DragRect, handle: Handle, dx: number, dy: number):
   };
 }
 
+/**
+ * Compute Shift-constrained resize bounds: lock the origin's aspect ratio.
+ * Corners scale from the opposite corner; edges scale the perpendicular axis
+ * about the center so the un-dragged edge stays put.
+ */
+function constrainResize(origin: DragRect, handle: Handle, point: Point): DragRect {
+  const ratio = origin.height > 0 ? origin.width / origin.height : 1;
+  const ratioSafe = ratio > 0.0001 ? ratio : 1;
+  const horizontal = handle.includes('e') || handle.includes('w');
+  const vertical = handle.includes('n') || handle.includes('s');
+
+  let x: number;
+  let y: number;
+  let width: number;
+  let height: number;
+
+  if (horizontal && vertical) {
+    const anchorX = handle.includes('w') ? origin.x + origin.width : origin.x;
+    const anchorY = handle.includes('n') ? origin.y + origin.height : origin.y;
+    width = Math.abs(point.x - anchorX);
+    height = Math.abs(point.y - anchorY);
+    if (width / Math.max(height, 0.0001) > ratioSafe) height = width / ratioSafe;
+    else width = height * ratioSafe;
+    x = handle.includes('w') ? anchorX - width : anchorX;
+    y = handle.includes('n') ? anchorY - height : anchorY;
+  } else if (horizontal) {
+    const anchorX = handle.includes('w') ? origin.x + origin.width : origin.x;
+    width = Math.abs(point.x - anchorX);
+    height = width / ratioSafe;
+    x = handle.includes('w') ? anchorX - width : anchorX;
+    y = origin.y + origin.height / 2 - height / 2;
+  } else {
+    const anchorY = handle.includes('n') ? origin.y + origin.height : origin.y;
+    height = Math.abs(point.y - anchorY);
+    width = height * ratioSafe;
+    y = handle.includes('n') ? anchorY - height : anchorY;
+    x = origin.x + origin.width / 2 - width / 2;
+  }
+
+  return {
+    x,
+    y,
+    width: Math.max(MIN_SIZE, width),
+    height: Math.max(MIN_SIZE, height),
+  };
+}
+
 /** Draw an arrowhead at `to`, pointing away from `from`. */
 function drawArrowhead(
   ctx: CanvasRenderingContext2D,
@@ -1018,7 +1065,7 @@ export class BoardCanvas {
       this.current = point;
     }
     if (this.mode === 'move') this.applyMove(point);
-    else if (this.mode === 'resize') this.applyResize(point);
+    else if (this.mode === 'resize') this.applyResize(point, event.shiftKey);
     this.render();
   };
 
@@ -1092,14 +1139,16 @@ export class BoardCanvas {
     this.selected = this.additive ? new Set([...this.selected, ...picked]) : picked;
   }
 
-  private applyResize(point: Point): void {
+  private applyResize(point: Point, shift: boolean): void {
     if (this.resizeKind === 'line') {
       if (!this.resizeLineId || this.resizeLineIndex === null) return;
       const idx = this.board.elements.findIndex((e) => e.id === this.resizeLineId);
       const element = idx >= 0 ? this.board.elements[idx] : undefined;
       if (!element || element.type !== 'line') return;
       const points: [Point, Point] = [{ ...element.points[0] }, { ...element.points[1] }];
-      points[this.resizeLineIndex] = { x: point.x, y: point.y };
+      const fixed = element.points[this.resizeLineIndex === 0 ? 1 : 0];
+      const target = shift ? this.constrainDraw(fixed, point, 'line', true) : point;
+      points[this.resizeLineIndex] = { x: target.x, y: target.y };
       this.board.elements[idx] = { ...element, points };
       return;
     }
@@ -1108,7 +1157,9 @@ export class BoardCanvas {
       if (!this.resizeHandle || !this.resizeOrigin || !this.start) return;
       const dx = point.x - this.start.x;
       const dy = point.y - this.start.y;
-      const target = resizeBounds(this.resizeOrigin, this.resizeHandle, dx, dy);
+      const target = shift
+        ? constrainResize(this.resizeOrigin, this.resizeHandle, point)
+        : resizeBounds(this.resizeOrigin, this.resizeHandle, dx, dy);
       for (const [id, origin] of this.dragOrigin) {
         const idx = this.board.elements.findIndex((e) => e.id === id);
         if (idx >= 0) this.board.elements[idx] = scaleElement(origin, this.resizeOrigin, target);

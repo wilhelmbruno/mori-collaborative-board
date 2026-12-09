@@ -198,3 +198,67 @@ test('shift snaps line angles to 45 degree increments', async ({ page }) => {
     })
     .toBe(0);
 });
+
+test('shift preserves the aspect ratio when resizing a rectangle', async ({ page }) => {
+  await page.goto('/?as=shift-resize-box');
+  await page.getByRole('button', { name: 'Rectangle' }).click();
+
+  const box = await canvasBox(page);
+  const x = box.x + 200;
+  const y = box.y + 200;
+
+  // Draw a 160x80 rectangle.
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x + 160, y + 80, { steps: 5 });
+  await page.mouse.up();
+
+  // Select it, then Shift-drag the south-east handle diagonally.
+  await page.mouse.click(x + 80, y + 40);
+  await page.mouse.move(x + 160, y + 80);
+  await page.keyboard.down('Shift');
+  await page.mouse.down();
+  await page.mouse.move(x + 280, y + 100, { steps: 5 });
+  await page.mouse.up();
+  await page.keyboard.up('Shift');
+
+  await expect
+    .poll(async () => {
+      const rect = (await boardElements(page)).find((el) => el.type === 'rectangle');
+      if (!rect || !rect.width || !rect.height) return null;
+      return Math.round((rect.width / rect.height) * 100);
+    })
+    .toBe(200);
+});
+
+test('shift snaps a line endpoint to 45 degree increments when resizing', async ({ page }) => {
+  await page.goto('/?as=shift-resize-line');
+  await page.getByRole('button', { name: 'Line' }).click();
+
+  const box = await canvasBox(page);
+  const x = box.x + 200;
+  const y = box.y + 300;
+
+  // Draw a 45° line, select it, then Shift-drag the end handle off-axis.
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x + 100, y + 100, { steps: 5 });
+  await page.mouse.up();
+
+  await page.mouse.click(x + 50, y + 50);
+  await page.mouse.move(x + 100, y + 100);
+  await page.keyboard.down('Shift');
+  await page.mouse.down();
+  await page.mouse.move(x + 220, y + 80, { steps: 5 });
+  await page.mouse.up();
+  await page.keyboard.up('Shift');
+
+  await expect
+    .poll(async () => {
+      const line = (await boardElements(page)).find((el) => el.type === 'line');
+      if (!line || !line.points || line.points.length < 2) return null;
+      // The ~20° endpoint drag snaps flat, so both endpoints share a y value.
+      return Math.round(Math.abs(line.points[1].y - line.points[0].y));
+    })
+    .toBe(0);
+});
