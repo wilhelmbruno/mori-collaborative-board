@@ -17,7 +17,7 @@ This describes how changes are validated automatically and shipped as the single
    - Rust: `cargo fmt --check`; `cargo clippy --all-targets -- -D warnings` (optional gate).
    - Client: `npm run typecheck`.
 2. **Build**
-   - Server: `cargo build` (tests need the binary too — `cargo build --bins`).
+   - Server: `cargo build` (tests and Playwright use the resulting `mori-server` binary).
    - Client: `npm ci && npm run build` → `client/dist`.
    - MCP adapter: `cd mcp && npm ci && npm run build` → `mcp/dist`.
 3. **Unit / integration tests**
@@ -38,7 +38,7 @@ This describes how changes are validated automatically and shipped as the single
 10. **Deploy / promote (later)**
    - Push to the registry, deploy to a staging environment, then promote to production (OpenShift).
 
-> **Build order matters:** steps 4–7 require the **server binary** and the **client bundle** to exist first (`cargo build --bins` and `npm run build`); the MCP test also needs `mcp/dist`. Playwright does not build for you — its `webServer` just runs the prebuilt server against `client/dist`.
+> **Build order matters:** steps 4–7 require the **server binary** and the **client bundle** to exist first (`cargo build` and `npm run build`); the MCP test also needs `mcp/dist`. Playwright does not build for you — its `webServer` just runs the prebuilt server against `client/dist`.
 
 ## Testing strategy
 
@@ -69,7 +69,7 @@ This describes how changes are validated automatically and shipped as the single
 | `cd server && cargo clippy --all-targets -- -D warnings` | Rust lints (optional) |
 | `cd server && cargo test` | Server unit/integration tests |
 | `MORI_TEST_POSTGRES_URL=postgres://mori:mori@localhost:5432/mori cargo test postgres_round_trip_when_configured` | Postgres adapter test (requires a running Postgres) |
-| `cd server && cargo build --bins` | Build server + `mori-db` binaries (needed by e2e/Playwright) |
+| `cd server && cargo build` | Build the `mori-server` binary (needed by e2e/Playwright) |
 | `cd client && npm ci` | Install client deps (lockfile-exact) |
 | `cd client && npm run typecheck` | TS type-check |
 | `cd client && npm run build` | Build `client/dist` |
@@ -146,7 +146,7 @@ jobs:
         working-directory: client
 
       - name: Build server binary (for e2e)
-        run: cargo build --bins
+        run: cargo build
         working-directory: server
 
       - name: End-to-end smoke test

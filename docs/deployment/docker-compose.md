@@ -110,19 +110,13 @@ private-registry alternatives.
 
 ## Inspecting PostgreSQL
 
-Use the server's inspector from the host:
-
-```sh
-cd server
-MORI_DATABASE_URL=postgres://mori:mori@localhost:5432/mori cargo run --bin mori-db
-MORI_DATABASE_URL=postgres://mori:mori@localhost:5432/mori cargo run --bin mori-db -- <board-id>
-```
-
-Or use `psql` in the container:
+Use `psql`, either in the container:
 
 ```sh
 docker compose exec postgres psql -U mori -d mori
 ```
+
+or from the host with `psql postgres://mori:mori@localhost:5432/mori`.
 
 The server creates the schema idempotently on startup. For production, move
 schema changes to explicit migrations (a later step).

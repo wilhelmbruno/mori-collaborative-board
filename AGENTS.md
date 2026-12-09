@@ -68,7 +68,7 @@ mori/
 - **Build the MCP adapter:** `cd mcp && npm ci && npm run build` → `mcp/dist`.
 - **MCP end-to-end:** `node scripts/mcp-e2e.mjs` (build the server and `mcp/dist` first). Run locally with `MORI_URL`/`MORI_API_TOKEN`/`MORI_BOARD_ID`; see `mcp/README.md`.
 - **Playwright UI tests:** `cd client && npx playwright install chromium` (once), then `npm run e2e`. The server runs in dev auth against a temp DB via `scripts/serve-test.mjs`; identities are simulated with `?as=<name>` (dev mode only).
-- **Inspect the database:** `cd server && cargo run --bin mori-db` (summary of users/boards/collaborators) or `cargo run --bin mori-db -- <board-id>` (dump one board's JSON). Set `MORI_DATABASE_URL` for PostgreSQL.
+- **Inspect the database:** use SQLite tooling directly, e.g. `sqlite3 server/mori.db '.tables'` or `sqlite3 server/mori.db 'select id, title from boards;'`. For PostgreSQL, use `psql` (or `docker compose exec postgres psql -U mori -d mori`). Set `MORI_DATABASE_URL` when connecting the server to a different database.
 
 ## Definition of "done" for this phase
 
