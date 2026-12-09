@@ -74,6 +74,9 @@ test('an invited user joins the board and appears in presence', async ({ browser
     alice.getByTestId('presence-visible').getByText('bob', { exact: true }),
   ).toBeVisible();
 
+  await bob.mouse.move(320, 240);
+  await expect(alice.getByTestId('remote-cursor')).toHaveAttribute('data-display-name', 'bob');
+
   await aliceContext.close();
   await bobContext.close();
 });

@@ -16,7 +16,7 @@ const binary = join(serverDir, 'target', 'debug', 'mori-server');
 const dbPath = join(serverDir, 'e2e-test.db');
 const BASE = 'http://127.0.0.1:3999';
 
-const Msg = { HELLO: 1, WELCOME: 2, EDIT: 4, APPLY: 5, PRESENCE: 9 };
+const Msg = { HELLO: 1, WELCOME: 2, EDIT: 4, APPLY: 5, PRESENCE: 9, CURSOR: 10 };
 
 function encodeFrame(msgType, payload) {
   const json = Buffer.from(JSON.stringify(payload ?? {}));
@@ -170,6 +170,12 @@ async function main() {
         }
       }
     };
+    const takeCursor = async () => {
+      for (;;) {
+        const frame = await takeFrame();
+        if (frame.msgType === Msg.CURSOR) return frame;
+      }
+    };
     ws.onmessage = (ev) => {
       const frame = decodeFrame(ev.data);
       if (resolveFrame) {
@@ -300,6 +306,14 @@ async function main() {
       joined.payload.participants.some((p) => p.displayName === 'bob'),
       'roster includes the invited collaborator',
     );
+
+    // Live cursors: the server enriches and relays the sender's pointer.
+    ws2.send(encodeFrame(Msg.CURSOR, { x: 321, y: 123, selection: [] }));
+    const cursor = await takeCursor();
+    assert(cursor.payload.x === 321 && cursor.payload.y === 123, 'cursor coordinates are relayed');
+    assert(cursor.payload.displayName === 'bob', 'cursor carries the sender identity');
+    assert(cursor.payload.connectionId, 'cursor carries a connection id');
+
     ws2.close();
     const reverted = await takePresence(1);
     assert(reverted.payload.participants[0].userId === me.id, 'closed connection leaves the roster');
@@ -344,7 +358,7 @@ async function main() {
     assert(asAlice.ok, 'alice can see her own board');
 
     console.log(
-      'E2E PASS: ... -> persisted; invites (mint/accept/revoke); shared presence; dev-identity isolation',
+      'E2E PASS: ... -> persisted; invites; shared presence; cursor relay; dev-identity isolation',
     );
   } finally {
     server.kill('SIGTERM');

@@ -65,12 +65,13 @@ Frames are binary for compactness and unambiguous parsing. The outer frame is:
 | Type | Direction | Purpose |
 |---|---|---|
 | `HELLO` | C→S | Advertise client protocol version + session token |
-| `WELCOME` | S→C | Confirm version + capabilities |
+| `WELCOME` | S→C | Confirm version + capabilities; carries this connection's `connectionId` |
 | `SNAPSHOT_REQUEST` / `SNAPSHOT` | C↔S | Full board state on (re)join |
 | `EDIT` | C→S | Apply a local edit (create/update/delete object) |
 | `APPLY` | S→C | Authoritative echo/fanout of an edit to peers |
 | `ACK` / `NACK` | S→C | Per-edit acknowledgement or rejection (ordering/authorization) |
-| `PRESENCE` | S→C (roster) / C↔S (cursors, future) | Live roster and cursor/selection presence for collaborators |
+| `PRESENCE` | S→C | Server-authoritative roster snapshot on join/leave |
+| `CURSOR` | C→S / S→C | Ephemeral cursor/selection updates, enriched with identity and relayed to peers |
 | `PING` / `PONG` | S↔C | Liveness |
 | `ERROR` | S→C | Protocol/application error details |
 | `CLOSE` | S→C | Orderly shutdown reason |
@@ -86,14 +87,13 @@ Frames are binary for compactness and unambiguous parsing. The outer frame is:
 Live cursors/presence are **ephemeral and fan-out-only**, deliberately separate from the authoritative edit path:
 
 - **Roster (implemented).** The server broadcasts a `PRESENCE` snapshot to every connection on a board whenever someone joins or leaves: `{ participants: [{ connectionId, userId, displayName }] }`. Entries are **per connection** (a user may have several tabs); the UI collapses them to one badge per user. The roster is server-authoritative, so clients never infer departures from timeouts. It is never persisted.
-- **Cursors (future).** A client sends `PRESENCE` frames containing its cursor position in **board coordinates**, plus identity/display info and optionally its selected element ids. Sending is **throttled** (e.g. coalesce to ~10–30 Hz, send a final position on stop) since it is high-frequency and lossy-tolerant.
-- The server relays each `PRESENCE` frame to the **other** connected members of the same board only (never persisted, never assigned a sequence number, never echoed back to the sender). Authorization is the same board-membership check used for edits.
-- Suggested payload fields: `userId`, `connectionId` (multiple tabs per user), `name`, `color`, `cursor: {x, y}`, optional `selection: [elementId]`, and a `kind` (`cursor` / `join` / `leave`); a timestamp or the connection id suffices to prune stale peers.
-- Clients render remote cursors in an overlay (colored pointer + name) and **fade out** peers that stop updating within a timeout or that disconnect. Presence is never part of the persisted board document.
-- With pan/zoom, board coordinates are transformed client-side for rendering; the wire format always carries board-space coordinates.
+- **Cursors (implemented).** The client sends `CURSOR { x, y, selection }` in **board coordinates**, throttled and coalesced to ~20 Hz (with a trailing update). The server ignores any identity in the payload, enriches the update with the authenticated connection's `{ connectionId, userId, displayName }`, and fans it out as `CURSOR` to every connection on the board. Clients ignore frames carrying their own `connectionId` (from `WELCOME`).
+- Cursor updates are **never persisted, sequenced, or fed into the edit path**. They are lossy-tolerant; stale cursors fade out after ~8 s without an update and are removed immediately when the connection leaves the roster.
+- Clients render remote cursors in a DOM overlay (colored pointer + display name); the canvas is not re-rendered for cursor traffic.
+- With pan/zoom, board coordinates are transformed client-side for rendering; the wire format always carries board-space coordinates (initially 1:1 with the viewport).
 - Single-instance fanout reuses the per-board broadcast channel. Multi-instance presence would require a shared fanout (e.g. Redis pub/sub) — a future scaling step, consistent with the edit-path scaling notes in `../deployment/openshift.md`.
 
-> Presence depends on identity (who the peer is) and collaboration (who may see the board), so it is implemented alongside OIDC and invite-based collaboration.
+> Presence requires identity (who the peer is) and board membership (who may see the board); it reuses the same authorization check as edits.
 
 ## Compactness notes
 

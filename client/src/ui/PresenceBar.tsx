@@ -3,6 +3,7 @@ import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { Participant } from '@/protocol';
 import { Badge } from '@/components/ui/badge';
 import { cn } from '@/lib/utils';
+import { userColor } from '@/userColor';
 
 /** Matches the `gap-1.5` on the badge rows. */
 const GAP_PX = 6;
@@ -207,7 +208,7 @@ function buildEntries(participants: Participant[], currentUserId: string): Entry
     userId: participant.userId,
     name: participant.displayName,
     initials: initialsFor(participant.displayName),
-    color: colorFor(participant.userId),
+    color: userColor(participant.userId),
     isCurrent: participant.userId === currentUserId,
   }));
 
@@ -230,14 +231,4 @@ export function initialsFor(name: string): string {
 
   const last = words[words.length - 1] ?? '';
   return `${first.charAt(0)}${last.charAt(0)}`.toUpperCase();
-}
-
-/** Deterministic, comfortably saturated color derived from the user id. */
-function colorFor(id: string): string {
-  let hash = 2166136261; // FNV-1a
-  for (let index = 0; index < id.length; index += 1) {
-    hash ^= id.charCodeAt(index);
-    hash = Math.imul(hash, 16777619);
-  }
-  return `hsl(${(hash >>> 0) % 360} 65% 45%)`;
 }

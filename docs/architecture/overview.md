@@ -105,11 +105,11 @@ Two kinds of state with different requirements:
 
 ### Live presence (cursors)
 
-1. While connected to a shared board, a client throttles and sends its cursor position (and optionally its current selection) as **ephemeral `PRESENCE`** messages.
-2. The server fans these out to the **other** connected members of that board only — **no persistence, no sequence number, no access to the edit path**.
-3. Peers render remote cursors (colored pointer + display name) in an overlay; stale cursors fade out after a timeout or on disconnect.
+1. While connected to a shared board, a client throttles and sends its cursor position (and optionally its current selection) as **ephemeral `CURSOR`** messages (~20 Hz, board coordinates).
+2. The server enriches them with the authenticated connection's identity and fans them out to the board's members — **no persistence, no sequence number, no access to the edit path**. Clients ignore their own connection id.
+3. Peers render remote cursors (colored pointer + display name) in a DOM overlay; stale cursors fade out after ~8 s or on disconnect. The separate `PRESENCE` roster drives the connected-people badges.
 
-> The **roster** (who is connected) is implemented via server-authoritative `PRESENCE` snapshots. Cursor relay follows next. See `protocol.md` and `../decisions/` (ADR-0007).
+> Implemented alongside identity and invitation-based collaboration. See `protocol.md` and ADR-0007.
 
 ## Key design principles
 

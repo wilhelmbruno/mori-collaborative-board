@@ -3,7 +3,7 @@ import '@fontsource/patrick-hand/latin-400.css';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 
-import type { Board, Element } from './model/board';
+import type { Board, Element, Point } from './model/board';
 import {
   UnauthorizedError,
   acceptInvite,
@@ -16,6 +16,7 @@ import { BoardCanvas, type CreateIntent } from './canvas';
 import { DRAWING_FONT } from './fonts';
 import { ToolController } from './tools';
 import { PresenceController } from './presence';
+import { RemoteCursors } from './remoteCursors';
 import { UiRoot } from './ui/UiRoot';
 import { openColorMenu } from './ui/bridge';
 import {
@@ -24,14 +25,19 @@ import {
   decodeFrame,
   parsePayload,
   type Apply,
+  type CursorPresence,
   type Edit,
   type Presence,
 } from './protocol';
 
 interface Welcome {
   serverVersion: number;
+  connectionId: string;
   board: Board;
 }
+
+/** Cursor updates are coalesced to roughly 20 Hz. */
+const CURSOR_INTERVAL_MS = 50;
 
 const DEFAULT_STROKE = { color: '#1e1e1e', width: 2, opacity: 1 };
 const DEFAULT_FILL = { color: 'transparent', opacity: 1 };
@@ -181,6 +187,39 @@ async function main(): Promise<void> {
     }
   };
 
+  let selfConnectionId: string | null = null;
+  let lastCursorSent = 0;
+  let cursorTimer: number | null = null;
+  let pendingCursor: Point | null = null;
+
+  const flushCursor = (): void => {
+    cursorTimer = null;
+    const point = pendingCursor;
+    pendingCursor = null;
+    if (!point) return;
+    lastCursorSent = performance.now();
+    if (socket && socket.readyState === WebSocket.OPEN) {
+      socket.send(encodeFrame(Msg.CURSOR, { x: point.x, y: point.y, selection: [] }));
+    }
+  };
+
+  /** Throttle + coalesce ephemeral cursor updates (trailing edge included). */
+  const sendCursor = (point: Point): void => {
+    const now = performance.now();
+    const elapsed = now - lastCursorSent;
+    if (elapsed >= CURSOR_INTERVAL_MS) {
+      lastCursorSent = now;
+      if (socket && socket.readyState === WebSocket.OPEN) {
+        socket.send(encodeFrame(Msg.CURSOR, { x: point.x, y: point.y, selection: [] }));
+      }
+      return;
+    }
+    pendingCursor = point;
+    if (cursorTimer === null) {
+      cursorTimer = window.setTimeout(flushCursor, CURSOR_INTERVAL_MS - elapsed);
+    }
+  };
+
   const canvas = new BoardCanvas({
     onCreate: (intent) => {
       const element = buildElement(intent);
@@ -198,6 +237,7 @@ async function main(): Promise<void> {
       // The canvas already applied the move/resize locally; persist each element.
       for (const element of elements) send({ op: 'upsert_element', element });
     },
+    onCursorMove: sendCursor,
     onGroup: (ids, groupId) => {
       send({ op: 'set_group', ids, groupId });
     },
@@ -218,6 +258,7 @@ async function main(): Promise<void> {
   tools.subscribe((tool) => canvas.setTool(tool));
 
   const presence = new PresenceController();
+  const cursors = new RemoteCursors();
 
   // Redraw once the drawing webfont is available so text isn't rendered in a
   // fallback face on first paint.
@@ -253,6 +294,7 @@ async function main(): Promise<void> {
     switch (frame.msgType) {
       case Msg.WELCOME: {
         const welcome = parsePayload<Welcome>(frame);
+        selfConnectionId = welcome.connectionId;
         canvas.setBoard(welcome.board);
         break;
       }
@@ -281,6 +323,15 @@ async function main(): Promise<void> {
       case Msg.PRESENCE: {
         const roster = parsePayload<Presence>(frame);
         presence.set(roster.participants);
+        cursors.retain(
+          new Set(roster.participants.map((participant) => participant.connectionId)),
+        );
+        break;
+      }
+      case Msg.CURSOR: {
+        const cursor = parsePayload<CursorPresence>(frame);
+        // The room broadcast reaches every subscriber, including the sender.
+        if (cursor.connectionId !== selfConnectionId) cursors.set(cursor);
         break;
       }
     }

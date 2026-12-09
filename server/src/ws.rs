@@ -10,7 +10,10 @@ use uuid::Uuid;
 use crate::app::AppState;
 use crate::auth::Principal;
 use crate::model::{Board, Element, Group};
-use crate::protocol::{self, msg, Apply, Edit, Frame, Participant, ReorderPosition, Welcome};
+use crate::protocol::{
+    self, msg, Apply, CursorPresence, CursorUpdate, Edit, Frame, Participant, ReorderPosition,
+    Welcome,
+};
 
 /// Apply an edit to a board in place. Upsert replaces by element id; delete
 /// removes by id. Idempotent, so re-applying an echoed edit is safe.
@@ -116,11 +119,15 @@ pub async fn handle_socket(
     let mut rx = room.tx.subscribe();
     let (mut sink, mut stream) = socket.split();
 
+    // One id per connection; used to distinguish tabs and filter cursor echoes.
+    let connection_id = Uuid::new_v4();
+
     // Send WELCOME with the current snapshot.
     let welcome = {
         let s = room.state.lock().await;
         Welcome {
             server_version: protocol::PROTOCOL_VERSION,
+            connection_id,
             board: s.board.clone(),
         }
     };
@@ -139,7 +146,6 @@ pub async fn handle_socket(
 
     // Presence is per connection (a user may have several tabs open). The join
     // broadcast includes this connection's own roster snapshot.
-    let connection_id = Uuid::new_v4();
     room.add_participant(Participant {
         connection_id,
         user_id: principal.user_id,
@@ -154,8 +160,15 @@ pub async fn handle_socket(
                     Some(Ok(Message::Binary(bytes))) => {
                         match Frame::decode(&bytes) {
                             Ok(frame) => {
-                                if let Err(err) =
-                                    handle_frame(&frame, &room, &state, &mut sink).await
+                                if let Err(err) = handle_frame(
+                                    &frame,
+                                    &room,
+                                    &state,
+                                    &mut sink,
+                                    connection_id,
+                                    &principal,
+                                )
+                                .await
                                 {
                                     tracing::warn!(error = %err, "frame handling failed");
                                 }
@@ -198,6 +211,8 @@ async fn handle_frame(
     room: &Arc<crate::rooms::BoardRoom>,
     state: &Arc<AppState>,
     sink: &mut futures_util::stream::SplitSink<WebSocket, Message>,
+    connection_id: Uuid,
+    principal: &Principal,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     use futures_util::SinkExt;
 
@@ -223,6 +238,21 @@ async fn handle_frame(
                 Frame::json(msg::APPLY, &apply).encode()
             };
             let _ = room.tx.send(encoded);
+            Ok(())
+        }
+        msg::CURSOR => {
+            // Ephemeral: enrich with the connection's identity and fan out.
+            // Clients ignore frames carrying their own connection id.
+            let update: CursorUpdate = frame.parse_payload()?;
+            let cursor = CursorPresence {
+                connection_id,
+                user_id: principal.user_id,
+                display_name: principal.display_name.clone(),
+                x: update.x,
+                y: update.y,
+                selection: update.selection,
+            };
+            let _ = room.tx.send(Frame::json(msg::CURSOR, &cursor).encode());
             Ok(())
         }
         other => {

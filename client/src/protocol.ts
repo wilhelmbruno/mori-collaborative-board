@@ -16,6 +16,7 @@ export const Msg = {
   PONG: 7,
   ERROR: 8,
   PRESENCE: 9,
+  CURSOR: 10,
 } as const;
 
 const HEADER_LEN = 8;
@@ -79,4 +80,21 @@ export interface Participant {
 /** Server → client: the full roster of connections currently on the board. */
 export interface Presence {
   participants: Participant[];
+}
+
+/** Client → server: an ephemeral pointer position in board coordinates. */
+export interface CursorUpdate {
+  x: number;
+  y: number;
+  selection?: string[];
+}
+
+/** Server → client: a peer's cursor, enriched with identity. */
+export interface CursorPresence {
+  connectionId: string;
+  userId: string;
+  displayName: string;
+  x: number;
+  y: number;
+  selection: string[];
 }

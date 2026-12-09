@@ -31,6 +31,7 @@ pub mod msg {
     pub const PONG: u8 = 7;
     pub const ERROR: u8 = 8;
     pub const PRESENCE: u8 = 9;
+    pub const CURSOR: u8 = 10;
 }
 
 /// A decoded protocol frame.
@@ -126,6 +127,8 @@ pub struct Hello {
 #[serde(rename_all = "camelCase")]
 pub struct Welcome {
     pub server_version: u16,
+    /// Identifies this connection so clients can ignore their own cursor echoes.
+    pub connection_id: Uuid,
     pub board: Board,
 }
 
@@ -190,6 +193,31 @@ pub struct Participant {
 #[serde(rename_all = "camelCase")]
 pub struct Presence {
     pub participants: Vec<Participant>,
+}
+
+/// Client → server: an ephemeral pointer position in board coordinates.
+/// Identity is supplied by the authenticated connection, never the client.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CursorUpdate {
+    pub x: f64,
+    pub y: f64,
+    #[serde(default)]
+    pub selection: Vec<String>,
+}
+
+/// Server → client: a peer's cursor, enriched with connection identity.
+/// Relayed to all board members; clients ignore their own connection id.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CursorPresence {
+    pub connection_id: Uuid,
+    pub user_id: Uuid,
+    pub display_name: String,
+    pub x: f64,
+    pub y: f64,
+    #[serde(default)]
+    pub selection: Vec<String>,
 }
 
 #[cfg(test)]

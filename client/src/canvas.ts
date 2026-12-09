@@ -76,6 +76,8 @@ export interface CanvasHandlers {
   onReorder: (ids: string[], position: 'front' | 'back') => void;
   /** Right-click (or long-press) requested a context menu for the selection. */
   onContextMenu: (request: { x: number; y: number; ids: string[] }) => void;
+  /** Pointer moved over the board, in board coordinates (ephemeral presence). */
+  onCursorMove?: (point: Point) => void;
 }
 
 type Mode = 'idle' | 'draw' | 'move' | 'marquee' | 'resize';
@@ -973,6 +975,7 @@ export class BoardCanvas {
 
   private onMove = (event: MouseEvent): void => {
     const point = this.toPoint(event);
+    if (event.target === this.canvas) this.handlers.onCursorMove?.(point);
     if (this.mode === 'idle') {
       if (this.tool === 'select') this.updateCursor(point);
       return;
