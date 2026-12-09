@@ -1,6 +1,15 @@
 /** Canvas 2D renderer + pointer interaction for the board. */
 
-import type { Arrowhead, Board, Element, Fill, Point, TextStyle } from './model/board';
+import type {
+  Arrowhead,
+  Board,
+  Element,
+  Ellipse,
+  Fill,
+  Point,
+  Rectangle,
+  TextStyle,
+} from './model/board';
 import type { Tool } from './tools';
 import { DRAWING_FONT } from './fonts';
 
@@ -15,6 +24,11 @@ const SELECTION_COLOR = '#3b82f6';
 const HANDLE_SIZE = 8;
 const HANDLE_HIT = 7;
 const MIN_SIZE = 4;
+
+/** Embedded-label layout: wrap to the container's interior and shrink to fit. */
+const LABEL_MIN_FONT = 6;
+const LABEL_LINE_HEIGHT = 1.2;
+const LABEL_PADDING = 6;
 
 /** Offscreen context used for text measurement. */
 let measureCtx: CanvasRenderingContext2D | null = null;
@@ -49,6 +63,107 @@ function measureText(element: {
     width: m.width,
     ascent: m.fontBoundingBoxAscent ?? m.actualBoundingBoxAscent ?? size * 0.8,
     descent: m.fontBoundingBoxDescent ?? m.actualBoundingBoxDescent ?? size * 0.2,
+  };
+}
+
+interface LabelLayout {
+  /** Font size that fits the container (capped at the preferred size). */
+  size: number;
+  lines: string[];
+  lineHeight: number;
+}
+
+/**
+ * Greedy word-wrap at `size`, preserving explicit newlines. Words wider than
+ * `maxWidth` are broken by character so a single long token still fits.
+ */
+function wrapLabelText(
+  style: { text: string; fontSize?: number; fontFamily?: string; fontWeight?: TextStyle['fontWeight'] },
+  size: number,
+  maxWidth: number,
+): string[] {
+  const width = Math.max(1, maxWidth);
+  const measure = (text: string) =>
+    measureText({ text, fontSize: size, fontFamily: style.fontFamily, fontWeight: style.fontWeight })
+      .width;
+  const lines: string[] = [];
+
+  for (const paragraph of style.text.split('\n')) {
+    if (paragraph === '') {
+      lines.push('');
+      continue;
+    }
+    let line = '';
+    for (const word of paragraph.split(' ')) {
+      const candidate = line === '' ? word : `${line} ${word}`;
+      if (measure(candidate) <= width) {
+        line = candidate;
+        continue;
+      }
+      if (line !== '') {
+        lines.push(line);
+        line = '';
+      }
+      if (measure(word) <= width) {
+        line = word;
+        continue;
+      }
+      // Unbreakable token: split it across lines by character.
+      let chunk = '';
+      for (const char of word) {
+        if (chunk !== '' && measure(chunk + char) > width) {
+          lines.push(chunk);
+          chunk = char;
+        } else {
+          chunk += char;
+        }
+      }
+      line = chunk;
+    }
+    lines.push(line);
+  }
+
+  return lines.length > 0 ? lines : [''];
+}
+
+/** Find the largest font size (down to `LABEL_MIN_FONT`) whose wrapped text fits. */
+function layoutLabel(
+  style: { text: string; fontSize?: number; fontFamily?: string; fontWeight?: TextStyle['fontWeight'] },
+  maxWidth: number,
+  maxHeight: number,
+): LabelLayout {
+  const preferred = Math.max(LABEL_MIN_FONT, Math.round(style.fontSize ?? 20));
+  const fits = (size: number) => {
+    const lines = wrapLabelText(style, size, maxWidth);
+    return lines.length * size * LABEL_LINE_HEIGHT <= maxHeight;
+  };
+
+  let lo = LABEL_MIN_FONT;
+  let hi = preferred;
+  let size = LABEL_MIN_FONT;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if (fits(mid)) {
+      size = mid;
+      lo = mid + 1;
+    } else {
+      hi = mid - 1;
+    }
+  }
+
+  return { size, lines: wrapLabelText(style, size, maxWidth), lineHeight: size * LABEL_LINE_HEIGHT };
+}
+
+/** The usable text area inside a bounding-box shape, in board coordinates. */
+function labelInnerBox(element: Rectangle | Ellipse): DragRect {
+  const b = elementBounds(element);
+  // An ellipse's largest inscribed axis-aligned rectangle is scaled by 1/sqrt(2).
+  const inset = element.type === 'ellipse' ? Math.SQRT1_2 : 1;
+  return {
+    x: b.x + (b.width * (1 - inset)) / 2 + LABEL_PADDING,
+    y: b.y + (b.height * (1 - inset)) / 2 + LABEL_PADDING,
+    width: Math.max(1, b.width * inset - LABEL_PADDING * 2),
+    height: Math.max(1, b.height * inset - LABEL_PADDING * 2),
   };
 }
 
@@ -825,6 +940,7 @@ export class BoardCanvas {
             y: (element.points[0].y + element.points[1].y) / 2,
           }
         : { x: element.x + element.width / 2, y: element.y + element.height / 2 };
+    const inner = element.type === 'line' ? null : labelInnerBox(element);
 
     this.startInlineEdit({
       initial: element.text?.text ?? '',
@@ -833,6 +949,7 @@ export class BoardCanvas {
       color: '#1e1e1e',
       align: 'center',
       center,
+      wrap: inner ? { width: inner.width, height: inner.height } : undefined,
       hide: { id: element.id, label: true },
       onCommit: (value) => {
         const updated: Element = {
@@ -864,6 +981,8 @@ export class BoardCanvas {
     left?: number;
     top?: number;
     center?: Point;
+    /** Wrap the editor (and shrink its font) to fit this content area. */
+    wrap?: { width: number; height: number };
     hide?: { id: string; label: boolean };
     onCommit: (value: string) => void;
   }): void {
@@ -873,13 +992,25 @@ export class BoardCanvas {
     this.editing = opts.hide ?? null;
     if (this.editing) this.render();
 
-    const { fontSize, fontFamily, initial } = opts;
+    const { fontSize, fontFamily, initial, wrap } = opts;
     const minWidth = 60;
-    const width = Math.max(
-      minWidth,
-      measureText({ text: initial || ' ', fontSize, fontFamily }).width + 16,
-    );
-    const height = Math.round(fontSize * 1.5) + 6;
+    const initialLayout = wrap
+      ? layoutLabel({ text: initial || ' ', fontSize, fontFamily }, wrap.width, wrap.height)
+      : null;
+    const displaySize = initialLayout?.size ?? fontSize;
+    // `+ 10` offsets the 4px horizontal padding and 1px border on each side.
+    const width = wrap
+      ? Math.max(minWidth, wrap.width + 10)
+      : Math.max(
+          minWidth,
+          measureText({ text: initial || ' ', fontSize, fontFamily }).width + 16,
+        );
+    const height = initialLayout
+      ? Math.max(
+          Math.round(displaySize * 1.5) + 6,
+          initialLayout.lines.length * initialLayout.lineHeight + 6,
+        )
+      : Math.round(fontSize * 1.5) + 6;
 
     let left = opts.left ?? 0;
     let top = opts.top ?? 0;
@@ -890,16 +1021,34 @@ export class BoardCanvas {
 
     const editor = document.createElement('textarea');
     editor.value = initial;
-    editor.wrap = 'off';
+    editor.wrap = wrap ? 'soft' : 'off';
     editor.style.cssText =
       `position:fixed;left:${left}px;top:${top}px;width:${width}px;height:${height}px;` +
-      `font:${fontSize}px "${fontFamily}";color:${opts.color};text-align:${opts.align};` +
+      `font:${displaySize}px "${fontFamily}";color:${opts.color};text-align:${opts.align};` +
       'background:#ffffff;border:1px solid #3b82f6;border-radius:2px;padding:2px 4px;margin:0;' +
-      'outline:none;resize:none;overflow:hidden;line-height:1.2;z-index:1000;box-sizing:border-box;white-space:pre;';
+      `outline:none;resize:none;overflow:hidden;line-height:${LABEL_LINE_HEIGHT};z-index:1000;box-sizing:border-box;` +
+      (wrap ? 'white-space:pre-wrap;overflow-wrap:break-word;' : 'white-space:pre;');
     document.body.appendChild(editor);
     this.inlineEditor = editor;
 
+    const recenter = () => {
+      if (!opts.center) return;
+      editor.style.left = `${opts.center.x - editor.offsetWidth / 2}px`;
+      editor.style.top = `${opts.center.y - editor.offsetHeight / 2}px`;
+    };
+
     const resize = () => {
+      if (wrap) {
+        const layout = layoutLabel(
+          { text: editor.value || ' ', fontSize, fontFamily },
+          wrap.width,
+          wrap.height,
+        );
+        editor.style.fontSize = `${layout.size}px`;
+        editor.style.height = `${layout.lines.length * layout.lineHeight + 6}px`;
+        recenter();
+        return;
+      }
       const w = Math.max(
         minWidth,
         measureText({ text: editor.value || ' ', fontSize, fontFamily }).width + 16,
@@ -907,6 +1056,7 @@ export class BoardCanvas {
       editor.style.width = `${w}px`;
     };
     editor.addEventListener('input', resize);
+    resize();
 
     let done = false;
     const finish = (commit: boolean) => {
@@ -1345,7 +1495,7 @@ export class BoardCanvas {
         ctx.strokeStyle = element.stroke?.color ?? '#1e1e1e';
         ctx.strokeRect(element.x, element.y, element.width, element.height);
         if (element.text && !this.isHidingLabel(element.id)) {
-          this.drawLabel(element.text, element.x, element.y, element.width, element.height);
+          this.drawLabel(element.text, element);
         }
         break;
       }
@@ -1363,7 +1513,7 @@ export class BoardCanvas {
         ctx.strokeStyle = element.stroke?.color ?? '#1e1e1e';
         ctx.stroke();
         if (element.text && !this.isHidingLabel(element.id)) {
-          this.drawLabel(element.text, element.x, element.y, element.width, element.height);
+          this.drawLabel(element.text, element);
         }
         break;
       }
@@ -1435,26 +1585,54 @@ export class BoardCanvas {
     return !!this.editing && this.editing.label && this.editing.id === id;
   }
 
-  private drawLabel(style: TextStyle, x: number, y: number, width: number, height: number): void {
+  private drawLabel(style: TextStyle, element: Rectangle | Ellipse): void {
     const ctx = this.ctx;
-    const size = style.fontSize ?? 20;
+    const bounds = elementBounds(element);
+    const inner = labelInnerBox(element);
+    const layout = layoutLabel(style, inner.width, inner.height);
+    const blockHeight = layout.lines.length * layout.lineHeight;
+
+    ctx.save();
+    // Clip to the shape so an overlong label can never spill onto the canvas.
+    ctx.beginPath();
+    if (element.type === 'ellipse') {
+      ctx.ellipse(
+        bounds.x + bounds.width / 2,
+        bounds.y + bounds.height / 2,
+        bounds.width / 2,
+        bounds.height / 2,
+        0,
+        0,
+        Math.PI * 2,
+      );
+    } else {
+      ctx.rect(bounds.x, bounds.y, bounds.width, bounds.height);
+    }
+    ctx.clip();
+
     ctx.fillStyle = '#1e1e1e';
-    ctx.font = fontSpec(style.fontWeight, style.fontSize, style.fontFamily);
+    ctx.font = fontSpec(style.fontWeight, layout.size, style.fontFamily);
     ctx.textAlign = style.horizontalAlign ?? 'center';
     ctx.textBaseline = 'middle';
-    const cx =
+
+    const x =
       style.horizontalAlign === 'left'
-        ? x + 4
+        ? inner.x
         : style.horizontalAlign === 'right'
-          ? x + width - 4
-          : x + width / 2;
-    const cy =
+          ? inner.x + inner.width
+          : inner.x + inner.width / 2;
+    const free = inner.height - blockHeight;
+    const top =
       style.verticalAlign === 'top'
-        ? y + size / 2
+        ? inner.y
         : style.verticalAlign === 'bottom'
-          ? y + height - size / 2
-          : y + height / 2;
-    ctx.fillText(style.text, cx, cy);
+          ? inner.y + free
+          : inner.y + free / 2;
+
+    for (let i = 0; i < layout.lines.length; i++) {
+      ctx.fillText(layout.lines[i] ?? '', x, top + layout.lineHeight * i + layout.lineHeight / 2);
+    }
+    ctx.restore();
   }
 }
 

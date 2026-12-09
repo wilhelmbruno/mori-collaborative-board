@@ -6,7 +6,7 @@ import { test, expect, type Page } from '@playwright/test';
 
 interface BoardElement {
   type: string;
-  text?: string;
+  text?: string | { text: string };
   width?: number;
   height?: number;
   points?: { x: number; y: number }[];
@@ -261,4 +261,62 @@ test('shift snaps a line endpoint to 45 degree increments when resizing', async 
       return Math.round(Math.abs(line.points[1].y - line.points[0].y));
     })
     .toBe(0);
+});
+
+test('labels wrap and shrink to fit inside a small rectangle', async ({ page }) => {
+  await page.goto('/?as=label-wrap');
+  await page.getByRole('button', { name: 'Rectangle' }).click();
+
+  const box = await canvasBox(page);
+  const x = box.x + 200;
+  const y = box.y + 200;
+
+  // Draw a small 160x80 rectangle.
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x + 160, y + 80, { steps: 5 });
+  await page.mouse.up();
+
+  // Double-click to edit the label.
+  await page.mouse.dblclick(x + 80, y + 40);
+  const editor = page.locator('textarea');
+  await expect(editor).toBeVisible();
+
+  const initialSize = await editor.evaluate(
+    (el) => parseFloat(getComputedStyle(el).fontSize),
+  );
+
+  const long = 'A label that is long enough to wrap across several lines';
+  await editor.fill(long);
+
+  const metrics = await editor.evaluate((el) => ({
+    fontSize: parseFloat(getComputedStyle(el).fontSize),
+    whiteSpace: getComputedStyle(el).whiteSpace,
+    scrollWidth: el.scrollWidth,
+    clientWidth: el.clientWidth,
+  }));
+  // The editor wraps (no horizontal scrolling) and shrinks the font to fit.
+  expect(metrics.fontSize).toBeLessThan(initialSize);
+  expect(metrics.whiteSpace).toBe('pre-wrap');
+  expect(metrics.scrollWidth).toBeLessThanOrEqual(metrics.clientWidth + 1);
+
+  await editor.press('Enter');
+  await expect(editor).toHaveCount(0);
+
+  await expect
+    .poll(async () => {
+      const label = (await boardElements(page)).find((el) => el.type === 'rectangle')?.text;
+      return typeof label === 'string' ? label : label?.text;
+    })
+    .toBe(long);
+
+  // Reopening the label shows the same text at the fitted size.
+  await page.mouse.dblclick(x + 80, y + 40);
+  const reopened = page.locator('textarea');
+  await expect(reopened).toHaveValue(long);
+  const reopenedSize = await reopened.evaluate((el) =>
+    parseFloat(getComputedStyle(el).fontSize),
+  );
+  expect(reopenedSize).toBe(metrics.fontSize);
+  await reopened.press('Escape');
 });

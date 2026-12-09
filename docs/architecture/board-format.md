@@ -149,7 +149,9 @@ Text fields:
 - **Excalidraw export** passes box + `baseline` through directly (Excalidraw has the same fields).
 - **draw.io / SVG export** converts to a baseline anchor with `baselineY = y + baseline` (already measured, so no per-font heuristic is needed).
 
-> Rich text (boldruns, inline styling, auto-sizing containers) is explicitly out of scope for v1; plain single-style text keeps the client, protocol, and exporters simple.
+> Rich text (bold runs, inline styling) is explicitly out of scope for v1; plain single-style text keeps the client, protocol, and exporters simple.
+>
+> **Embedded labels auto-fit their container.** A label on a rectangle/ellipse wraps to the shape's interior and the rendered font size shrinks (to a floor) as the text grows. `fontSize` records the preferred/maximum size; the fitted size is derived at render time and is not serialized, so the text grows back if the container is enlarged. Connector labels remain single-line, centered on the line.
 
 ### `freehand` (deferred)
 
