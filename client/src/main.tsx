@@ -4,8 +4,14 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 
 import type { Board, Element } from './model/board';
-import { UnauthorizedError, firstOrCreateBoard, getMe } from './api';
-import { withIdentity } from './devIdentity';
+import {
+  UnauthorizedError,
+  acceptInvite,
+  firstOrCreateBoard,
+  getBoard,
+  getMe,
+} from './api';
+import { testUser, withIdentity } from './devIdentity';
 import { BoardCanvas, type CreateIntent } from './canvas';
 import { DRAWING_FONT } from './fonts';
 import { ToolController } from './tools';
@@ -86,6 +92,59 @@ function buildElement(intent: CreateIntent): Element | null {
   }
 }
 
+/** Extract an invite token from `/invite/<token>` or `?invite=<token>`. */
+function inviteTokenFromLocation(): string | null {
+  const match = window.location.pathname.match(/^\/invite\/(.+?)\/?$/);
+  const token = match?.[1];
+  if (token) return decodeURIComponent(token);
+  return new URLSearchParams(window.location.search).get('invite');
+}
+
+/** Preserve the dev/test identity (`?as=`) across navigations. */
+function boardLink(boardId: string): string {
+  const params = new URLSearchParams({ board: boardId });
+  const as = testUser();
+  if (as) params.set('as', as);
+  return `/?${params.toString()}`;
+}
+
+function homeLink(): string {
+  const as = testUser();
+  return as ? `/?as=${encodeURIComponent(as)}` : '/';
+}
+
+/** Render a small standalone error screen for an unusable invite link. */
+function showInviteError(message: string): void {
+  createRoot(document.getElementById('app')!).render(
+    <div className="flex min-h-screen items-center justify-center bg-background p-6">
+      <div className="w-full max-w-sm rounded-lg border bg-card p-6 text-center shadow-sm">
+        <h1 className="text-lg font-semibold">Invite link problem</h1>
+        <p className="mt-2 text-sm text-muted-foreground">{message}</p>
+        <a
+          href={homeLink()}
+          className="mt-4 inline-flex h-9 items-center justify-center rounded-md bg-primary px-4 text-sm font-medium text-primary-foreground"
+        >
+          Go to my boards
+        </a>
+      </div>
+    </div>,
+  );
+}
+
+/** Open `?board=<id>` when present, else the user's first (or a new) board. */
+async function loadBoard(): Promise<Board> {
+  const boardId = new URLSearchParams(window.location.search).get('board');
+  if (boardId) {
+    try {
+      return await getBoard(boardId);
+    } catch (err) {
+      if (err instanceof UnauthorizedError) throw err;
+      // Invalid/inaccessible board id: fall through to the usual board.
+    }
+  }
+  return firstOrCreateBoard();
+}
+
 async function main(): Promise<void> {
   let me;
   try {
@@ -96,7 +155,24 @@ async function main(): Promise<void> {
     throw err;
   }
 
-  const board = await firstOrCreateBoard();
+  // An invite deep link is accepted before opening any board; the user is then
+  // redirected to the shared board.
+  const inviteToken = inviteTokenFromLocation();
+  if (inviteToken) {
+    try {
+      const accepted = await acceptInvite(inviteToken);
+      window.location.replace(boardLink(accepted.boardId));
+      return;
+    } catch (err) {
+      if (err instanceof UnauthorizedError) return;
+      showInviteError(
+        err instanceof Error ? err.message : 'This invite link is invalid or has expired.',
+      );
+      return;
+    }
+  }
+
+  const board = await loadBoard();
 
   let socket: WebSocket | null = null;
   const send = (edit: Edit): void => {
@@ -156,6 +232,7 @@ async function main(): Promise<void> {
       <UiRoot
         controller={tools}
         presence={presence}
+        boardId={board.id}
         me={me}
         onExport={() => exportBoard(canvas.getBoard())}
       />

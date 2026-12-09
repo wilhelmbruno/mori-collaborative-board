@@ -34,6 +34,15 @@ struct AuthState {
     nonce: String,
     verifier: String,
     exp: i64,
+    /// Local path to return to after login (e.g. an invite link).
+    #[serde(default)]
+    return_to: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct LoginParams {
+    #[serde(rename = "returnTo")]
+    return_to: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -63,12 +72,16 @@ struct IdClaims {
     email: Option<String>,
 }
 
-pub async fn login(State(state): State<Arc<AppState>>) -> Response {
+pub async fn login(
+    State(state): State<Arc<AppState>>,
+    Query(params): Query<LoginParams>,
+) -> Response {
+    let return_to = sanitize_return_to(params.return_to);
     let Some(provider) = state.oidc.as_deref() else {
-        // OIDC not enabled (dev mode): nothing to do.
-        return Redirect::to("/").into_response();
+        // OIDC not enabled (dev mode): go straight to the requested path.
+        return Redirect::to(return_to.as_deref().unwrap_or("/")).into_response();
     };
-    match build_authorize(provider) {
+    match build_authorize(provider, return_to) {
         Ok((url, cookie)) => {
             let mut res = Redirect::to(&url).into_response();
             append_cookie(&mut res, cookie);
@@ -117,7 +130,8 @@ pub async fn callback(
             let session = provider
                 .session
                 .issue(user_id, &display_name, SESSION_TTL_SECS);
-            let mut res = Redirect::to("/").into_response();
+            let target = auth_state.return_to.as_deref().unwrap_or("/");
+            let mut res = Redirect::to(target).into_response();
             append_cookie(
                 &mut res,
                 build_cookie(
@@ -155,7 +169,10 @@ pub async fn logout(State(state): State<Arc<AppState>>) -> Response {
     res
 }
 
-fn build_authorize(provider: &OidcProvider) -> Result<(String, String), String> {
+fn build_authorize(
+    provider: &OidcProvider,
+    return_to: Option<String>,
+) -> Result<(String, String), String> {
     // Random, unguessable values (uuid hex is fine for state/nonce/verifier).
     let login_state = Uuid::new_v4().simple().to_string();
     let nonce = Uuid::new_v4().simple().to_string();
@@ -180,6 +197,7 @@ fn build_authorize(provider: &OidcProvider) -> Result<(String, String), String> 
         nonce,
         verifier,
         exp: Utc::now().timestamp() + STATE_TTL_SECS,
+        return_to,
     };
     let json =
         serde_json::to_vec(&auth_state).map_err(|err| format!("serialize login state: {err}"))?;
@@ -297,6 +315,20 @@ fn pkce_challenge(verifier: &str) -> String {
     URL_SAFE_NO_PAD.encode(digest)
 }
 
+/// Only allow local absolute paths: prevents open redirects via `returnTo`.
+pub fn sanitize_return_to(value: Option<String>) -> Option<String> {
+    let value = value?.trim().to_string();
+    if !value.starts_with('/')
+        || value.starts_with("//")
+        || value.contains('\\')
+        || value.contains('\r')
+        || value.contains('\n')
+    {
+        return None;
+    }
+    Some(value)
+}
+
 fn redirect_uri(provider: &OidcProvider) -> String {
     format!(
         "{}/auth/callback",
@@ -312,4 +344,28 @@ fn append_cookie(res: &mut Response, cookie: String) {
 
 fn error(status: StatusCode, message: impl Into<String>) -> Response {
     (status, message.into()).into_response()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn return_to_is_sanitized() {
+        assert_eq!(
+            sanitize_return_to(Some("/invite/abc".to_string())).as_deref(),
+            Some("/invite/abc")
+        );
+        assert_eq!(
+            sanitize_return_to(Some("/?board=1&as=bob".to_string())).as_deref(),
+            Some("/?board=1&as=bob")
+        );
+        assert_eq!(
+            sanitize_return_to(Some("https://evil.example".into())),
+            None
+        );
+        assert_eq!(sanitize_return_to(Some("//evil.example".into())), None);
+        assert_eq!(sanitize_return_to(Some("/\\evil".into())), None);
+        assert_eq!(sanitize_return_to(None), None);
+    }
 }

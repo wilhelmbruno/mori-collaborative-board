@@ -15,6 +15,17 @@ export interface Me {
   authMode: 'dev' | 'oidc';
 }
 
+export interface InviteLink {
+  url: string;
+  token: string;
+  expiresAt: string;
+}
+
+export interface AcceptedInvite {
+  boardId: string;
+  role: string;
+}
+
 /** Thrown when the request was rejected as unauthenticated (HTTP 401). */
 export class UnauthorizedError extends Error {
   constructor() {
@@ -30,7 +41,8 @@ export class UnauthorizedError extends Error {
  */
 function redirectToLogin(): void {
   if (window.location.pathname.startsWith('/auth/')) return;
-  window.location.assign('/auth/login');
+  const returnTo = `${window.location.pathname}${window.location.search}`;
+  window.location.assign(`/auth/login?returnTo=${encodeURIComponent(returnTo)}`);
 }
 
 async function apiFetch(path: string, init?: RequestInit): Promise<Response> {
@@ -62,6 +74,47 @@ export async function createBoard(title = 'Untitled'): Promise<Board> {
   });
   if (!res.ok) throw new Error(`createBoard failed: ${res.status}`);
   return (await res.json()) as Board;
+}
+
+export async function getBoard(id: string): Promise<Board> {
+  const res = await apiFetch(`/api/boards/${encodeURIComponent(id)}`);
+  if (!res.ok) throw new Error(`getBoard failed: ${res.status}`);
+  return (await res.json()) as Board;
+}
+
+/** Create a fresh invite link for a board the current user owns. */
+export async function createInvite(boardId: string): Promise<InviteLink> {
+  const res = await apiFetch(`/api/boards/${encodeURIComponent(boardId)}/invites`, {
+    method: 'POST',
+  });
+  if (!res.ok) throw new Error(await errorMessage(res, 'Could not create an invite link'));
+  return (await res.json()) as InviteLink;
+}
+
+/** Revoke all previously minted invite links for a board. */
+export async function revokeInvites(boardId: string): Promise<void> {
+  const res = await apiFetch(`/api/boards/${encodeURIComponent(boardId)}/invites`, {
+    method: 'DELETE',
+  });
+  if (!res.ok && res.status !== 204) {
+    throw new Error(await errorMessage(res, 'Could not reset the invite link'));
+  }
+}
+
+/** Accept an invitation as the current user. */
+export async function acceptInvite(token: string): Promise<AcceptedInvite> {
+  const res = await apiFetch('/api/invites/accept', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ token }),
+  });
+  if (!res.ok) throw new Error(await errorMessage(res, 'This invite link is not valid'));
+  return (await res.json()) as AcceptedInvite;
+}
+
+async function errorMessage(res: Response, fallback: string): Promise<string> {
+  const body = (await res.text().catch(() => '')).trim();
+  return body || `${fallback} (${res.status})`;
 }
 
 /** Return the first existing board, creating one if the user has none. */

@@ -2,6 +2,7 @@
 
 pub mod app;
 pub mod auth;
+pub mod invite;
 pub mod model;
 pub mod oidc;
 pub mod protocol;

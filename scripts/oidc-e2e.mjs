@@ -197,8 +197,11 @@ async function main() {
     const unauthMe = await fetch(`${MORI}/api/me`);
     assert(unauthMe.status === 401, 'unauthenticated /api/me is rejected');
 
-    // Login → redirect to the IdP with a state cookie.
-    const login = await fetch(`${MORI}/auth/login`, { redirect: 'manual' });
+    // Login → redirect to the IdP with a state cookie (and a return path).
+    const login = await fetch(
+      `${MORI}/auth/login?returnTo=${encodeURIComponent('/invite/test-token')}`,
+      { redirect: 'manual' },
+    );
     if (!isRedirect(login.status)) {
       console.error('login body:', await login.text());
     }
@@ -220,6 +223,11 @@ async function main() {
       headers: { cookie: `mori_oidc_state=${stateCookie}` },
     });
     assert(isRedirect(callback.status), `callback redirects (got ${callback.status})`);
+    const callbackTarget = new URL(callback.headers.get('location'), MORI);
+    assert(
+      callbackTarget.pathname === '/invite/test-token',
+      `callback honors returnTo (got ${callbackTarget.pathname})`,
+    );
     const sessionCookie = cookieValue(callback.headers.getSetCookie(), 'mori_session');
     assert(sessionCookie, 'callback sets the session cookie');
 

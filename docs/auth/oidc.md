@@ -143,10 +143,12 @@ The client is only ever told a user's own role on boards they can access; it mus
 
 ## Invitation links
 
-- An invitation is a **signed token** (HMAC) encoding the board id and a role, with an explicit expiry.
-- Only the owner (or a future "manage" role) can mint invitations.
-- Accepting an invitation requires the recipient to be authenticated (OIDC), at which point the server grants the collaboration.
-- Invitations are single-purpose and revocable; document revocation when the collaboration UI is designed.
+- An invitation is a **signed token** (HMAC-SHA256) encoding the board id, a role, the board's invitation epoch, and an explicit expiry (7 days). See ADR-0009.
+- Only the owner can mint invitations (`POST /api/boards/:id/invites`).
+- Accepting requires the recipient to be authenticated. The deep link `/invite/<token>` is handled by the SPA, which calls `POST /api/invites/accept { token }`; the server grants the collaboration and the client opens that board.
+- **Revocation** is board-wide: `DELETE /api/boards/:id/invites` increments the board's invite epoch, invalidating all links minted before the bump. Existing collaborators keep access.
+- The link must survive the OIDC round-trip: the login endpoint accepts a `returnTo` **local path**, stores it in the signed state cookie, and redirects there after the callback (validated to prevent open redirects).
+- Configure `MORI_PUBLIC_URL` so generated links use the correct public origin; otherwise the server falls back to the request host (dev only).
 
 ## Testing & CI
 

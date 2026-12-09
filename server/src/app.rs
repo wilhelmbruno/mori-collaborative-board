@@ -5,16 +5,18 @@ use std::sync::Arc;
 
 use axum::extract::ws::WebSocketUpgrade;
 use axum::extract::{Path, Query, State};
-use axum::http::StatusCode;
+use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::IntoResponse;
-use axum::routing::get;
+use axum::routing::{get, post};
 use axum::{Json, Router};
+use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use tower_http::services::{ServeDir, ServeFile};
 use tower_http::trace::TraceLayer;
 use uuid::Uuid;
 
-use crate::auth::{AuthConfig, CurrentUser, OidcProvider};
+use crate::auth::{AuthConfig, CurrentUser, OidcProvider, SessionSigner};
+use crate::invite;
 use crate::model::Board;
 use crate::oidc;
 use crate::rooms::Rooms;
@@ -28,6 +30,10 @@ pub struct AppState {
     pub auth: AuthConfig,
     /// Present when `MORI_AUTH_MODE=oidc`; provider discovered at startup.
     pub oidc: Option<Arc<OidcProvider>>,
+    /// Public base URL for absolute links (falls back to the request host).
+    pub public_url: Option<String>,
+    /// Signs invitation tokens (domain-separated from session cookies).
+    pub invite_signer: SessionSigner,
 }
 
 /// Build the router.
@@ -42,6 +48,11 @@ pub fn router(state: Arc<AppState>, static_dir: &str) -> Router {
         .route("/auth/logout", get(oidc::logout))
         .route("/api/boards", get(list_boards).post(create_board))
         .route("/api/boards/:id", get(get_board))
+        .route(
+            "/api/boards/:id/invites",
+            post(create_invite).delete(revoke_invites),
+        )
+        .route("/api/invites/accept", post(accept_invite))
         .route("/api/me", get(me))
         .route("/ws", get(ws_handler))
         .fallback_service(serve_dir)
@@ -132,6 +143,181 @@ async fn get_board(
         Ok(None) => Err((StatusCode::NOT_FOUND, "board not found".to_string())),
         Err(err) => Err(internal(err)),
     }
+}
+
+/* ------------------------------ Invitations ------------------------------ */
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct InviteLinkResponse {
+    url: String,
+    token: String,
+    expires_at: DateTime<Utc>,
+}
+
+#[derive(Deserialize)]
+struct AcceptInvite {
+    token: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct AcceptInviteResponse {
+    board_id: Uuid,
+    role: String,
+}
+
+fn parse_board_id(id: &str) -> Result<Uuid, ApiError> {
+    Uuid::parse_str(id).map_err(|_| (StatusCode::BAD_REQUEST, "invalid board id".to_string()))
+}
+
+/// Require that `user_id` is the owner of an existing board.
+async fn require_owner(state: &AppState, board_id: Uuid, user_id: Uuid) -> Result<(), ApiError> {
+    // Distinguish "no access" (404) from "access but not owner" (403).
+    let stored = state
+        .storage
+        .get_board(board_id, user_id)
+        .await
+        .map_err(internal)?;
+    if stored.is_none() {
+        return Err((StatusCode::NOT_FOUND, "board not found".to_string()));
+    }
+    let owner = state
+        .storage
+        .board_owner(board_id)
+        .await
+        .map_err(internal)?;
+    if owner != Some(user_id) {
+        return Err((
+            StatusCode::FORBIDDEN,
+            "only the board owner can manage invite links".to_string(),
+        ));
+    }
+    Ok(())
+}
+
+/// Absolute base URL for links, preferring configuration over request headers.
+fn public_base(state: &AppState, headers: &HeaderMap) -> String {
+    if let Some(url) = state.public_url.as_deref() {
+        return url.trim_end_matches('/').to_string();
+    }
+    let host = headers
+        .get("x-forwarded-host")
+        .or_else(|| headers.get(header::HOST))
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or("localhost:3000");
+    let proto = headers
+        .get("x-forwarded-proto")
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or("http");
+    format!("{proto}://{host}")
+}
+
+async fn create_invite(
+    State(state): State<Arc<AppState>>,
+    CurrentUser(principal): CurrentUser,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+) -> Result<Json<InviteLinkResponse>, ApiError> {
+    let board_id = parse_board_id(&id)?;
+    require_owner(&state, board_id, principal.user_id).await?;
+
+    let epoch = state
+        .storage
+        .invite_epoch(board_id)
+        .await
+        .map_err(internal)?;
+    let (token, payload) = invite::mint(
+        &state.invite_signer,
+        board_id,
+        invite::ROLE_COLLABORATOR,
+        epoch,
+    );
+    let expires_at = DateTime::<Utc>::from_timestamp(payload.exp, 0).unwrap_or_else(Utc::now);
+    let url = format!("{}/invite/{token}", public_base(&state, &headers));
+    Ok(Json(InviteLinkResponse {
+        url,
+        token,
+        expires_at,
+    }))
+}
+
+async fn revoke_invites(
+    State(state): State<Arc<AppState>>,
+    CurrentUser(principal): CurrentUser,
+    Path(id): Path<String>,
+) -> Result<StatusCode, ApiError> {
+    let board_id = parse_board_id(&id)?;
+    require_owner(&state, board_id, principal.user_id).await?;
+    let epoch = state
+        .storage
+        .bump_invite_epoch(board_id)
+        .await
+        .map_err(internal)?;
+    tracing::info!(%board_id, epoch, "invite links revoked");
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn accept_invite(
+    State(state): State<Arc<AppState>>,
+    CurrentUser(principal): CurrentUser,
+    Json(body): Json<AcceptInvite>,
+) -> Result<Json<AcceptInviteResponse>, ApiError> {
+    let now = Utc::now().timestamp();
+    let payload = invite::verify(&state.invite_signer, &body.token, now).ok_or((
+        StatusCode::BAD_REQUEST,
+        "invalid or expired invite link".to_string(),
+    ))?;
+    if payload.role != invite::ROLE_COLLABORATOR {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "unsupported invite role".to_string(),
+        ));
+    }
+
+    let owner = state
+        .storage
+        .board_owner(payload.board_id)
+        .await
+        .map_err(internal)?;
+    let Some(owner) = owner else {
+        return Err((StatusCode::NOT_FOUND, "board not found".to_string()));
+    };
+
+    let epoch = state
+        .storage
+        .invite_epoch(payload.board_id)
+        .await
+        .map_err(internal)?;
+    if payload.epoch != epoch {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "invite link has been revoked".to_string(),
+        ));
+    }
+
+    // An owner following their own link is a no-op.
+    if owner == principal.user_id {
+        return Ok(Json(AcceptInviteResponse {
+            board_id: payload.board_id,
+            role: "owner".to_string(),
+        }));
+    }
+
+    state
+        .storage
+        .add_collaborator(payload.board_id, principal.user_id, &payload.role)
+        .await
+        .map_err(internal)?;
+    tracing::info!(
+        board_id = %payload.board_id,
+        user_id = %principal.user_id,
+        "invite accepted"
+    );
+    Ok(Json(AcceptInviteResponse {
+        board_id: payload.board_id,
+        role: payload.role,
+    }))
 }
 
 async fn ws_handler(

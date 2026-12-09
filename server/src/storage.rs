@@ -77,6 +77,23 @@ pub trait Storage: Send + Sync {
 
     /// List boards the user owns or collaborates on.
     async fn list_boards(&self, user_id: Uuid) -> Result<Vec<BoardSummary>, StorageError>;
+
+    /// The owner of a board, or `None` if the board does not exist.
+    async fn board_owner(&self, board_id: Uuid) -> Result<Option<Uuid>, StorageError>;
+
+    /// Grant (or update) a collaborator's role. Idempotent.
+    async fn add_collaborator(
+        &self,
+        board_id: Uuid,
+        user_id: Uuid,
+        role: &str,
+    ) -> Result<(), StorageError>;
+
+    /// The board's current invitation epoch (0 if never set).
+    async fn invite_epoch(&self, board_id: Uuid) -> Result<i64, StorageError>;
+
+    /// Invalidate all previously minted invites by incrementing the epoch.
+    async fn bump_invite_epoch(&self, board_id: Uuid) -> Result<i64, StorageError>;
 }
 
 /// SQLite-backed storage.
@@ -134,6 +151,10 @@ impl SqliteStorage {
                 role     TEXT NOT NULL,
                 added_at TEXT NOT NULL,
                 PRIMARY KEY (board_id, user_id)
+            )",
+            "CREATE TABLE IF NOT EXISTS board_invite_state (
+                board_id TEXT PRIMARY KEY,
+                epoch    INTEGER NOT NULL DEFAULT 0
             )",
         ];
         for sql in statements {
@@ -276,6 +297,58 @@ impl Storage for SqliteStorage {
             })
             .collect())
     }
+
+    async fn board_owner(&self, board_id: Uuid) -> Result<Option<Uuid>, StorageError> {
+        let row = sqlx::query("SELECT owner_id FROM boards WHERE id = ?")
+            .bind(board_id.to_string())
+            .fetch_optional(&self.pool)
+            .await?;
+        Ok(row.and_then(|row| {
+            let owner: String = row.get("owner_id");
+            Uuid::parse_str(&owner).ok()
+        }))
+    }
+
+    async fn add_collaborator(
+        &self,
+        board_id: Uuid,
+        user_id: Uuid,
+        role: &str,
+    ) -> Result<(), StorageError> {
+        sqlx::query(
+            "INSERT INTO board_collaborators (board_id, user_id, role, added_at)
+             SELECT ?, ?, ?, ?
+              WHERE EXISTS (SELECT 1 FROM boards WHERE id = ?)
+             ON CONFLICT (board_id, user_id) DO UPDATE SET role = excluded.role",
+        )
+        .bind(board_id.to_string())
+        .bind(user_id.to_string())
+        .bind(role)
+        .bind(Utc::now().to_rfc3339())
+        .bind(board_id.to_string())
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    async fn invite_epoch(&self, board_id: Uuid) -> Result<i64, StorageError> {
+        let row = sqlx::query("SELECT epoch FROM board_invite_state WHERE board_id = ?")
+            .bind(board_id.to_string())
+            .fetch_optional(&self.pool)
+            .await?;
+        Ok(row.map(|row| row.get("epoch")).unwrap_or(0))
+    }
+
+    async fn bump_invite_epoch(&self, board_id: Uuid) -> Result<i64, StorageError> {
+        sqlx::query(
+            "INSERT INTO board_invite_state (board_id, epoch) VALUES (?, 1)
+             ON CONFLICT (board_id) DO UPDATE SET epoch = epoch + 1",
+        )
+        .bind(board_id.to_string())
+        .execute(&self.pool)
+        .await?;
+        self.invite_epoch(board_id).await
+    }
 }
 
 fn default_schema() -> String {
@@ -346,5 +419,34 @@ mod tests {
         assert!(storage.get_board(board.id, owner).await.unwrap().is_some());
         assert!(storage.get_board(board.id, other).await.unwrap().is_none());
         assert!(storage.list_boards(other).await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn collaborator_grants_access() {
+        let storage = SqliteStorage::in_memory().await.unwrap();
+        let owner = dev_user(&storage).await;
+        let guest = Uuid::new_v4();
+        let board = storage.create_board(owner, "Shared").await.unwrap();
+
+        storage
+            .add_collaborator(board.id, guest, "collaborator")
+            .await
+            .unwrap();
+
+        assert!(storage.get_board(board.id, guest).await.unwrap().is_some());
+        assert_eq!(storage.list_boards(guest).await.unwrap().len(), 1);
+        assert_eq!(storage.board_owner(board.id).await.unwrap(), Some(owner));
+    }
+
+    #[tokio::test]
+    async fn invite_epoch_bumps() {
+        let storage = SqliteStorage::in_memory().await.unwrap();
+        let owner = dev_user(&storage).await;
+        let board = storage.create_board(owner, "Invites").await.unwrap();
+
+        assert_eq!(storage.invite_epoch(board.id).await.unwrap(), 0);
+        assert_eq!(storage.bump_invite_epoch(board.id).await.unwrap(), 1);
+        assert_eq!(storage.bump_invite_epoch(board.id).await.unwrap(), 2);
+        assert_eq!(storage.invite_epoch(board.id).await.unwrap(), 2);
     }
 }

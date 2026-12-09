@@ -25,6 +25,7 @@ const child = spawn(binary, [], {
     ...process.env,
     MORI_AUTH_MODE: 'dev',
     MORI_BIND: '127.0.0.1:3100',
+    MORI_PUBLIC_URL: 'http://127.0.0.1:3100',
     MORI_DATABASE_URL: 'sqlite://mori.db',
     MORI_STATIC_DIR: staticDir,
     RUST_LOG: 'warn',

@@ -43,3 +43,37 @@ test('collapses presence badges to initials when space is tight', async ({ page 
   const presence = page.getByTestId('presence-visible');
   await expect(presence.getByText('AM', { exact: true })).toBeVisible();
 });
+
+test('owner can open an invite link from the menu', async ({ page }) => {
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Menu' }).click();
+  await page.getByRole('menuitem', { name: 'Invite link' }).click();
+
+  const input = page.getByRole('textbox', { name: 'Invite link' });
+  await expect(input).toBeVisible();
+  await expect(input).toHaveValue(/\/invite\/.+/);
+});
+
+test('an invited user joins the board and appears in presence', async ({ browser }) => {
+  const aliceContext = await browser.newContext();
+  const alice = await aliceContext.newPage();
+  await alice.goto('/');
+  await alice.getByRole('button', { name: 'Menu' }).click();
+  await alice.getByRole('menuitem', { name: 'Invite link' }).click();
+  const inviteUrl = new URL(
+    await alice.getByRole('textbox', { name: 'Invite link' }).inputValue(),
+  );
+
+  const bobContext = await browser.newContext();
+  const bob = await bobContext.newPage();
+  inviteUrl.searchParams.set('as', 'bob');
+  await bob.goto(inviteUrl.toString());
+
+  await expect(bob.getByRole('button', { name: 'Rectangle' })).toBeVisible();
+  await expect(
+    alice.getByTestId('presence-visible').getByText('bob', { exact: true }),
+  ).toBeVisible();
+
+  await aliceContext.close();
+  await bobContext.close();
+});

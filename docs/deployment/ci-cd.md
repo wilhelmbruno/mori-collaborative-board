@@ -22,7 +22,7 @@ This describes how changes are validated automatically and shipped as the single
 3. **Unit / integration tests**
    - `cd server && cargo test` (model round-trips, protocol framing/serde, storage adapter on in-memory SQLite, `apply_edit` group/reorder, auth query parsing).
 4. **End-to-end smoke test**
-   - `node scripts/e2e.mjs` — spawns the server on loopback with a temp SQLite DB and drives REST + WebSocket (create → connect → EDIT → MOVE → text → arrow → delete → group → reorder → persist, plus dev-identity isolation).
+   - `node scripts/e2e.mjs` — spawns the server on loopback with a temp SQLite DB and drives REST + WebSocket (create → connect → EDIT → MOVE → text → arrow → delete → group → reorder → persist, invite mint/accept/revoke, shared presence, plus dev-identity isolation).
 5. **OIDC flow test (mock IdP)**
    - `node scripts/oidc-e2e.mjs` — starts a local mock identity provider (discovery/authorize/token/JWKS) and the server in `oidc` mode, then drives login → authorize → callback → session → API → logout. No external IdP or network access.
 6. **UI / usability tests (Playwright)**
@@ -43,8 +43,8 @@ This describes how changes are validated automatically and shipped as the single
 |---|---|---|---|
 | Unit / integration (Rust) | Domain/model, protocol framing + serde, storage adapter, `apply_edit` (group/reorder), auth param parsing | `server/src/**` `#[cfg(test)]` | No |
 | Identity boundary | `Principal` resolved by `CurrentUser` extractor; domain/storage depend only on user id | `server/src/auth.rs` | No |
-| E2E smoke | Full wire flow + persistence + identity isolation | `scripts/e2e.mjs` | No (dev auth) |
-| UI (Playwright) | Page loads, toolbar/menu render, multi-context identities | `client/e2e/*.spec.ts` + `scripts/serve-test.mjs` | No (dev auth) |
+| E2E smoke | Full wire flow + persistence + identity isolation + invite mint/accept/revoke + shared presence | `scripts/e2e.mjs` | No (dev auth) |
+| UI (Playwright) | Page loads, toolbar/menu, presence badges, invite dialog + cross-user join | `client/e2e/*.spec.ts` + `scripts/serve-test.mjs` | No (dev auth) |
 | Auth flow (OIDC) | Real redirect/callback/session + id_token/JWKS verification, `/api/me`, logout | `scripts/oidc-e2e.mjs` vs a **local mock OIDC provider** | Local mock |
 | Load / capacity (planned) | Single-pod capacity, p95 edit latency | dedicated harness | No |
 | Accessibility (planned) | `axe` checks on UI pages | Playwright | No |

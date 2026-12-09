@@ -14,6 +14,7 @@ Design decisions are logged here as lightweight ADRs, each in its own file. New 
 | 0006 | [React + Tailwind + shadcn/ui for UI Chrome](adr-0006-ui-framework-react-shadcn.md) | Accepted |
 | 0007 | [Live Cursors via Ephemeral PRESENCE Fanout](adr-0007-presence-cursors.md) | Accepted |
 | 0008 | [Testing-Friendly Authentication (Auth Modes + Identity Boundary)](adr-0008-testing-friendly-auth.md) | Accepted |
+| 0009 | [Invitation Links as Signed, Expiring Capabilities](adr-0009-invite-links.md) | Accepted |
 
 ## Format
 

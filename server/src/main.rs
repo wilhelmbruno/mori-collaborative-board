@@ -7,7 +7,7 @@ use tokio::net::TcpListener;
 use uuid::Uuid;
 
 use mori_server::app::{self, AppState};
-use mori_server::auth::{discover, AuthConfig, AuthMode, OidcConfig};
+use mori_server::auth::{discover, AuthConfig, AuthMode, OidcConfig, SessionSigner};
 use mori_server::rooms::Rooms;
 use mori_server::storage::{SqliteStorage, Storage, User};
 
@@ -107,6 +107,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             default_user_name,
         },
         oidc,
+        public_url: env::var("MORI_PUBLIC_URL").ok(),
+        invite_signer: invite_signer(),
     });
 
     let app = app::router(state, &static_dir);
@@ -117,4 +119,19 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     axum::serve(listener, app).await?;
     Ok(())
+}
+
+/// Invitation tokens use a key domain-separated from session cookies.
+fn invite_signer() -> SessionSigner {
+    let secret = match env::var("MORI_SESSION_SECRET") {
+        Ok(secret) => secret,
+        Err(_) => {
+            let generated = Uuid::new_v4().to_string();
+            tracing::warn!(
+                "MORI_SESSION_SECRET not set; invite links use an ephemeral key and will not survive a restart"
+            );
+            generated
+        }
+    };
+    SessionSigner::new(&format!("{secret}:mori-invite"))
 }

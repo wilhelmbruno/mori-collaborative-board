@@ -27,6 +27,8 @@ The trait exposes coarse operations such as:
 - `create_board(owner_id, title)` 
 - `append_edit(board_id, edit)` / or `save_snapshot(board_id, state)`
 - `get_collaborators` / `put_collaborator` / `remove_collaborator`
+- `board_owner(board_id)`, `add_collaborator(board_id, user_id, role)`
+- `invite_epoch(board_id)` / `bump_invite_epoch(board_id)` — board-wide invite revocation
 
 ## Recommended starting backend: PostgreSQL
 
@@ -78,6 +80,13 @@ CREATE TABLE board_collaborators (
     role          TEXT NOT NULL DEFAULT 'collaborator', -- 'collaborator' | 'owner' (future roles)
     added_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
     PRIMARY KEY (board_id, user_id)
+);
+
+-- Invitation links are stateless signed tokens; only the revocation epoch is stored.
+-- Bumping `epoch` invalidates every link minted with an older value.
+CREATE TABLE board_invite_state (
+    board_id UUID PRIMARY KEY REFERENCES boards(id) ON DELETE CASCADE,
+    epoch    BIGINT NOT NULL DEFAULT 0
 );
 ```
 

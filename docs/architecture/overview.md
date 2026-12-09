@@ -92,8 +92,10 @@ Two kinds of state with different requirements:
 
 ### Collaboration / invitation
 
-1. Board owner generates an invitation link (a signed, expirable token encoding the board id and a role).
-2. Recipient opens the link; after authenticating, they are added as a collaborator and can now open the board.
+1. Board owner generates an invitation link: a signed, expiring token encoding the board id, role, and invitation epoch (see ADR-0009).
+2. Recipient opens `/invite/<token>`; if not signed in, the OIDC flow returns them to the link afterwards.
+3. The client accepts the token, the server adds the recipient as a collaborator, and the board opens.
+4. The owner can revoke all outstanding links by bumping the board's invitation epoch.
 
 ### Agent contribution
 
@@ -107,7 +109,7 @@ Two kinds of state with different requirements:
 2. The server fans these out to the **other** connected members of that board only — **no persistence, no sequence number, no access to the edit path**.
 3. Peers render remote cursors (colored pointer + display name) in an overlay; stale cursors fade out after a timeout or on disconnect.
 
-> Depends on identity (OIDC) and collaboration/membership, so it is built alongside those features. See `protocol.md` and `../decisions/` (ADR on presence).
+> The **roster** (who is connected) is implemented via server-authoritative `PRESENCE` snapshots. Cursor relay follows next. See `protocol.md` and `../decisions/` (ADR-0007).
 
 ## Key design principles
 

@@ -63,6 +63,7 @@ async function main() {
       MORI_DATABASE_URL: 'sqlite://e2e-test.db',
       MORI_STATIC_DIR: '../client/dist',
       MORI_BIND: '127.0.0.1:3999',
+      MORI_PUBLIC_URL: 'http://127.0.0.1:3999',
       RUST_LOG: 'warn',
     },
     stdio: 'inherit',
@@ -80,6 +81,68 @@ async function main() {
       })
     ).json();
     assert(created.id, 'board has id');
+
+    // Invitations: the owner mints a link; another user accepts and gains access.
+    const inviteRes = await fetch(`${BASE}/api/boards/${created.id}/invites`, { method: 'POST' });
+    assert(inviteRes.status === 200, 'owner can create an invite link');
+    const invite = await inviteRes.json();
+    assert(invite.token, 'invite carries a token');
+    assert(invite.url.includes(`/invite/${invite.token}`), 'invite carries a shareable URL');
+    assert(new Date(invite.expiresAt).getTime() > Date.now(), 'invite expires in the future');
+
+    const acceptAsBob = await fetch(`${BASE}/api/invites/accept`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'X-Mori-Test-User': 'bob' },
+      body: JSON.stringify({ token: invite.token }),
+    });
+    assert(acceptAsBob.status === 200, 'invited user can accept');
+    const accepted = await acceptAsBob.json();
+    assert(accepted.boardId === created.id, 'accept returns the board id');
+
+    const bobBoard = await fetch(`${BASE}/api/boards/${created.id}`, {
+      headers: { 'X-Mori-Test-User': 'bob' },
+    });
+    assert(bobBoard.ok, 'collaborator can read the shared board');
+    const bobBoards = await (
+      await fetch(`${BASE}/api/boards`, { headers: { 'X-Mori-Test-User': 'bob' } })
+    ).json();
+    assert(
+      bobBoards.some((board) => board.id === created.id),
+      'shared board appears in the collaborator\'s list',
+    );
+
+    const bobInvite = await fetch(`${BASE}/api/boards/${created.id}/invites`, {
+      method: 'POST',
+      headers: { 'X-Mori-Test-User': 'bob' },
+    });
+    assert(bobInvite.status === 403, 'collaborators cannot mint invites');
+
+    // Revocation bumps the board epoch, invalidating links minted before it.
+    const revoke = await fetch(`${BASE}/api/boards/${created.id}/invites`, { method: 'DELETE' });
+    assert(revoke.status === 204, 'owner can revoke invite links');
+
+    const acceptRevoked = await fetch(`${BASE}/api/invites/accept`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'X-Mori-Test-User': 'carol' },
+      body: JSON.stringify({ token: invite.token }),
+    });
+    assert(acceptRevoked.status === 400, 'revoked invite is rejected');
+
+    const freshInvite = await (
+      await fetch(`${BASE}/api/boards/${created.id}/invites`, { method: 'POST' })
+    ).json();
+    const acceptCarol = await fetch(`${BASE}/api/invites/accept`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'X-Mori-Test-User': 'carol' },
+      body: JSON.stringify({ token: freshInvite.token }),
+    });
+    assert(acceptCarol.status === 200, 'a freshly minted invite works after revocation');
+
+    const bobRevoke = await fetch(`${BASE}/api/boards/${created.id}/invites`, {
+      method: 'DELETE',
+      headers: { 'X-Mori-Test-User': 'bob' },
+    });
+    assert(bobRevoke.status === 403, 'collaborators cannot revoke invites');
 
     // Drive the WebSocket: HELLO -> WELCOME -> EDIT -> APPLY.
     const ws = new WebSocket(`ws://127.0.0.1:3999/ws?board=${created.id}`);
@@ -219,8 +282,8 @@ async function main() {
     assert(applyOrder.msgType === Msg.APPLY, 'reorder frame is APPLY');
     assert(applyOrder.payload.seq >= 7, 'reorder apply has higher sequence');
 
-    // Presence: a second tab (same owner) appears in the roster, then leaves.
-    const ws2 = new WebSocket(`ws://127.0.0.1:3999/ws?board=${created.id}`);
+    // Presence: a second, distinct collaborator appears in the roster, then leaves.
+    const ws2 = new WebSocket(`ws://127.0.0.1:3999/ws?board=${created.id}&as=bob`);
     ws2.binaryType = 'arraybuffer';
     await new Promise((resolve, reject) => {
       ws2.onopen = () => resolve();
@@ -230,8 +293,12 @@ async function main() {
 
     const joined = await takePresence(2);
     assert(
-      joined.payload.participants.filter((p) => p.userId === me.id).length === 2,
-      'second connection appears in the roster',
+      joined.payload.participants.some((p) => p.userId === me.id),
+      'roster includes the board owner',
+    );
+    assert(
+      joined.payload.participants.some((p) => p.displayName === 'bob'),
+      'roster includes the invited collaborator',
     );
     ws2.close();
     const reverted = await takePresence(1);
@@ -277,7 +344,7 @@ async function main() {
     assert(asAlice.ok, 'alice can see her own board');
 
     console.log(
-      'E2E PASS: ... -> GROUP -> REORDER -> persisted; presence roster join/leave; dev-identity isolation',
+      'E2E PASS: ... -> persisted; invites (mint/accept/revoke); shared presence; dev-identity isolation',
     );
   } finally {
     server.kill('SIGTERM');
