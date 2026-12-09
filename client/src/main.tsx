@@ -7,9 +7,11 @@ import type { Board, Element, Point } from './model/board';
 import {
   UnauthorizedError,
   acceptInvite,
+  createBoard,
   firstOrCreateBoard,
   getBoard,
   getMe,
+  renameBoard,
 } from './api';
 import { testUser, withIdentity } from './devIdentity';
 import { BoardCanvas, type CreateIntent } from './canvas';
@@ -42,6 +44,19 @@ const CURSOR_INTERVAL_MS = 50;
 
 const DEFAULT_STROKE = { color: '#1e1e1e', width: 2, opacity: 1 };
 const DEFAULT_FILL = { color: 'transparent', opacity: 1 };
+
+const APP_NAME = 'Mori';
+
+/** Normalize a drawing title, defaulting to "Untitled" when empty. */
+function normalizeTitle(title: string | undefined): string {
+  const trimmed = (title ?? '').trim();
+  return trimmed || 'Untitled';
+}
+
+/** Browser tab title, e.g. "Mori - Untitled". */
+function browserTitle(title: string): string {
+  return `${APP_NAME} - ${normalizeTitle(title)}`;
+}
 
 /** Download the board as a JSON file. */
 function exportBoard(board: Board): void {
@@ -180,6 +195,8 @@ async function main(): Promise<void> {
   }
 
   const board = await loadBoard();
+  let boardTitle = normalizeTitle(board.title);
+  document.title = browserTitle(boardTitle);
 
   let socket: WebSocket | null = null;
   let reconnectAttempt = 0;
@@ -314,6 +331,16 @@ async function main(): Promise<void> {
         connection={connection}
         boardId={board.id}
         me={me}
+        getTitle={() => boardTitle}
+        onNewDrawing={async (title) => {
+          const created = await createBoard(title);
+          window.location.assign(boardLink(created.id));
+        }}
+        onRenameDrawing={async (title) => {
+          const updated = await renameBoard(board.id, title);
+          boardTitle = normalizeTitle(updated.title);
+          document.title = browserTitle(boardTitle);
+        }}
         onExport={() => exportBoard(canvas.getBoard())}
       />
     </StrictMode>,
@@ -356,6 +383,8 @@ async function main(): Promise<void> {
         case Msg.WELCOME: {
           const welcome = parsePayload<Welcome>(frame);
           selfConnectionId = welcome.connectionId;
+          // The title comes from the REST bootstrap; a room's welcome snapshot can
+          // lag behind a rename, so do not let it clobber the tab title.
           canvas.setBoard(welcome.board);
           // Keep queued offline edits visible while they replay to the server.
           for (const edit of outbox) applyEdit(edit);

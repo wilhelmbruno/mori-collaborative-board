@@ -1,4 +1,4 @@
-import { Bot, Download, Link as LinkIcon, LogOut, Menu } from 'lucide-react';
+import { Bot, Download, FilePlus, Link as LinkIcon, LogOut, Menu, Pencil } from 'lucide-react';
 
 import { Button } from '@/components/ui/button';
 import {
@@ -13,6 +13,8 @@ import {
 interface AppMenuProps {
   displayName: string;
   authMode: 'dev' | 'oidc';
+  onNew: () => void;
+  onRename: () => void;
   onExport: () => void;
   onInvite: () => void;
   onAgentToken: () => void;
@@ -21,6 +23,8 @@ interface AppMenuProps {
 export function AppMenu({
   displayName,
   authMode,
+  onNew,
+  onRename,
   onExport,
   onInvite,
   onAgentToken,
@@ -39,6 +43,16 @@ export function AppMenu({
         </DropdownMenuTrigger>
         <DropdownMenuContent align="start">
           <DropdownMenuLabel className="truncate">{displayName}</DropdownMenuLabel>
+          <DropdownMenuSeparator />
+          <DropdownMenuItem onSelect={onNew}>
+            <FilePlus className="h-4 w-4" />
+            New
+            <span className="ml-auto pl-4 text-xs tracking-widest text-muted-foreground">⌘N</span>
+          </DropdownMenuItem>
+          <DropdownMenuItem onSelect={onRename}>
+            <Pencil className="h-4 w-4" />
+            Rename
+          </DropdownMenuItem>
           <DropdownMenuSeparator />
           <DropdownMenuItem onSelect={onExport}>
             <Download className="h-4 w-4" />

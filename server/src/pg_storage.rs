@@ -132,6 +132,24 @@ impl Storage for PostgresStorage {
         Ok(board)
     }
 
+    async fn rename_board(
+        &self,
+        board_id: Uuid,
+        owner_id: Uuid,
+        title: &str,
+    ) -> Result<bool, StorageError> {
+        let result = sqlx::query(
+            "UPDATE boards SET title = $1, updated_at = $2 WHERE id = $3 AND owner_id = $4",
+        )
+        .bind(title)
+        .bind(Utc::now())
+        .bind(board_id)
+        .bind(owner_id)
+        .execute(&self.pool)
+        .await?;
+        Ok(result.rows_affected() > 0)
+    }
+
     async fn get_board(
         &self,
         board_id: Uuid,

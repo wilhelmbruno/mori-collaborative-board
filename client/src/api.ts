@@ -91,6 +91,17 @@ export async function createBoard(title = 'Untitled'): Promise<Board> {
   return (await res.json()) as Board;
 }
 
+/** Rename a board the current user owns. */
+export async function renameBoard(id: string, title: string): Promise<Board> {
+  const res = await apiFetch(`/api/boards/${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ title }),
+  });
+  if (!res.ok) throw new Error(await errorMessage(res, 'Could not rename the drawing'));
+  return (await res.json()) as Board;
+}
+
 export async function getBoard(id: string): Promise<Board> {
   const res = await apiFetch(`/api/boards/${encodeURIComponent(id)}`);
   if (!res.ok) throw new Error(`getBoard failed: ${res.status}`);

@@ -7,6 +7,7 @@ import type { ConnectionController, ConnectionState } from '@/connection';
 import type { Participant } from '@/protocol';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { AppMenu } from './AppMenu';
+import { BoardNameDialog, DEFAULT_BOARD_TITLE } from './BoardNameDialog';
 import { ToolsBar } from './ToolsBar';
 import { ColorMenu } from './ColorMenu';
 import { ConnectionStatus } from './ConnectionStatus';
@@ -20,25 +21,59 @@ interface UiRootProps {
   connection: ConnectionController;
   boardId: string;
   me: Me;
+  getTitle: () => string;
+  onNewDrawing: (title: string) => Promise<void>;
+  onRenameDrawing: (title: string) => Promise<void>;
   onExport: () => void;
 }
 
-export function UiRoot({ controller, presence, connection, boardId, me, onExport }: UiRootProps) {
+export function UiRoot({
+  controller,
+  presence,
+  connection,
+  boardId,
+  me,
+  getTitle,
+  onNewDrawing,
+  onRenameDrawing,
+  onExport,
+}: UiRootProps) {
   const [tool, setTool] = useState<Tool>(controller.current);
   const [participants, setParticipants] = useState<Participant[]>(presence.current);
   const [connectionState, setConnectionState] = useState<ConnectionState>(connection.current);
   const [inviteOpen, setInviteOpen] = useState(false);
   const [tokenOpen, setTokenOpen] = useState(false);
+  const [newOpen, setNewOpen] = useState(false);
+  const [renameOpen, setRenameOpen] = useState(false);
+  const [renameInitial, setRenameInitial] = useState('');
 
   useEffect(() => controller.subscribe(setTool), [controller]);
   useEffect(() => presence.subscribe(setParticipants), [presence]);
   useEffect(() => connection.subscribe(setConnectionState), [connection]);
+
+  // Cmd/Ctrl+N opens the new-drawing dialog while no other dialog is showing.
+  useEffect(() => {
+    if (newOpen || renameOpen) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (!(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey) return;
+      if (event.key.toLowerCase() !== 'n') return;
+      event.preventDefault();
+      setNewOpen(true);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [newOpen, renameOpen]);
 
   return (
     <TooltipProvider delayDuration={200}>
       <AppMenu
         displayName={me.displayName}
         authMode={me.authMode}
+        onNew={() => setNewOpen(true)}
+        onRename={() => {
+          setRenameInitial(getTitle());
+          setRenameOpen(true);
+        }}
         onExport={onExport}
         onInvite={() => setInviteOpen(true)}
         onAgentToken={() => setTokenOpen(true)}
@@ -50,6 +85,24 @@ export function UiRoot({ controller, presence, connection, boardId, me, onExport
 
       <InviteDialog open={inviteOpen} onOpenChange={setInviteOpen} boardId={boardId} />
       <TokenDialog open={tokenOpen} onOpenChange={setTokenOpen} boardId={boardId} />
+      <BoardNameDialog
+        open={newOpen}
+        onOpenChange={setNewOpen}
+        heading="New drawing"
+        description="Name the new drawing. You can rename it later."
+        initialTitle={DEFAULT_BOARD_TITLE}
+        confirmLabel="Create"
+        onSubmit={onNewDrawing}
+      />
+      <BoardNameDialog
+        open={renameOpen}
+        onOpenChange={setRenameOpen}
+        heading="Rename drawing"
+        description="Choose a new name for this drawing."
+        initialTitle={renameInitial}
+        confirmLabel="Save"
+        onSubmit={onRenameDrawing}
+      />
     </TooltipProvider>
   );
 }

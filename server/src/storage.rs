@@ -89,6 +89,15 @@ pub trait Storage: Send + Sync {
     /// Create an empty board owned by `owner_id`.
     async fn create_board(&self, owner_id: Uuid, title: &str) -> Result<Board, StorageError>;
 
+    /// Rename a board owned by `owner_id`. Returns `false` if no such board exists
+    /// for that owner.
+    async fn rename_board(
+        &self,
+        board_id: Uuid,
+        owner_id: Uuid,
+        title: &str,
+    ) -> Result<bool, StorageError>;
+
     /// Fetch a board the user may access (owner or collaborator), or `None`.
     async fn get_board(
         &self,
@@ -278,6 +287,24 @@ impl Storage for SqliteStorage {
         .execute(&self.pool)
         .await?;
         Ok(board)
+    }
+
+    async fn rename_board(
+        &self,
+        board_id: Uuid,
+        owner_id: Uuid,
+        title: &str,
+    ) -> Result<bool, StorageError> {
+        let result = sqlx::query(
+            "UPDATE boards SET title = ?, updated_at = ? WHERE id = ? AND owner_id = ?",
+        )
+        .bind(title)
+        .bind(Utc::now().to_rfc3339())
+        .bind(board_id.to_string())
+        .bind(owner_id.to_string())
+        .execute(&self.pool)
+        .await?;
+        Ok(result.rows_affected() > 0)
     }
 
     async fn get_board(
@@ -628,6 +655,48 @@ mod tests {
         let stored = storage.get_board(board.id, user_id).await.unwrap().unwrap();
         assert_eq!(stored.revision, 1);
         assert_eq!(stored.board.elements.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn rename_board_updates_title_for_owner_only() {
+        let storage = SqliteStorage::in_memory().await.unwrap();
+        let owner = dev_user(&storage).await;
+        let other = Uuid::new_v4();
+        let board = storage.create_board(owner, "Untitled").await.unwrap();
+
+        assert!(!storage
+            .rename_board(board.id, other, "Hijacked")
+            .await
+            .unwrap());
+        assert_eq!(
+            storage
+                .get_board(board.id, owner)
+                .await
+                .unwrap()
+                .unwrap()
+                .board
+                .title,
+            "Untitled"
+        );
+
+        assert!(storage
+            .rename_board(board.id, owner, "Renamed")
+            .await
+            .unwrap());
+        assert_eq!(
+            storage
+                .get_board(board.id, owner)
+                .await
+                .unwrap()
+                .unwrap()
+                .board
+                .title,
+            "Renamed"
+        );
+        assert_eq!(
+            storage.list_boards(owner).await.unwrap()[0].title,
+            "Renamed"
+        );
     }
 
     #[tokio::test]

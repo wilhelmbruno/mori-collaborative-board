@@ -56,7 +56,7 @@ pub fn router(state: Arc<AppState>, static_dir: &str) -> Router {
         .route("/auth/callback", get(oidc::callback))
         .route("/auth/logout", get(oidc::logout))
         .route("/api/boards", get(list_boards).post(create_board))
-        .route("/api/boards/:id", get(get_board))
+        .route("/api/boards/:id", get(get_board).patch(rename_board))
         .route(
             "/api/boards/:id/invites",
             post(create_invite).delete(revoke_invites),
@@ -141,7 +141,23 @@ struct CreateBoard {
     title: Option<String>,
 }
 
+#[derive(Deserialize)]
+struct RenameBoard {
+    #[serde(default)]
+    title: Option<String>,
+}
+
 type ApiError = (StatusCode, String);
+
+/// Trim a user-supplied title, falling back to `Untitled` when empty and
+/// capping the length so list responses stay small.
+fn normalize_title(title: Option<String>) -> String {
+    title
+        .map(|title| title.trim().to_string())
+        .filter(|title| !title.is_empty())
+        .map(|title| title.chars().take(200).collect())
+        .unwrap_or_else(|| "Untitled".to_string())
+}
 
 fn internal<E: std::fmt::Display>(err: E) -> ApiError {
     (StatusCode::INTERNAL_SERVER_ERROR, err.to_string())
@@ -221,7 +237,7 @@ async fn create_board(
             "a board-scoped API token cannot create boards".to_string(),
         ));
     }
-    let title = body.title.unwrap_or_else(|| "Untitled".to_string());
+    let title = normalize_title(body.title);
     let board = state
         .storage
         .create_board(principal.user_id, &title)
@@ -238,6 +254,36 @@ async fn get_board(
     let board_id = Uuid::parse_str(&id)
         .map_err(|_| (StatusCode::BAD_REQUEST, "invalid board id".to_string()))?;
     ensure_board_scope(&principal, board_id)?;
+    match state.storage.get_board(board_id, principal.user_id).await {
+        Ok(Some(stored)) => Ok(Json(stored.board)),
+        Ok(None) => Err((StatusCode::NOT_FOUND, "board not found".to_string())),
+        Err(err) => Err(internal(err)),
+    }
+}
+
+async fn rename_board(
+    State(state): State<Arc<AppState>>,
+    CurrentUser(principal): CurrentUser,
+    Path(id): Path<String>,
+    Json(body): Json<RenameBoard>,
+) -> Result<Json<Board>, ApiError> {
+    if principal.board_scope.is_some() {
+        return Err((
+            StatusCode::FORBIDDEN,
+            "a board-scoped API token cannot rename boards".to_string(),
+        ));
+    }
+    let board_id = Uuid::parse_str(&id)
+        .map_err(|_| (StatusCode::BAD_REQUEST, "invalid board id".to_string()))?;
+    let title = normalize_title(body.title);
+    let renamed = state
+        .storage
+        .rename_board(board_id, principal.user_id, &title)
+        .await
+        .map_err(internal)?;
+    if !renamed {
+        return Err((StatusCode::NOT_FOUND, "board not found".to_string()));
+    }
     match state.storage.get_board(board_id, principal.user_id).await {
         Ok(Some(stored)) => Ok(Json(stored.board)),
         Ok(None) => Err((StatusCode::NOT_FOUND, "board not found".to_string())),

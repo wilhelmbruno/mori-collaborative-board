@@ -320,3 +320,56 @@ test('labels wrap and shrink to fit inside a small rectangle', async ({ page }) 
   expect(reopenedSize).toBe(metrics.fontSize);
   await reopened.press('Escape');
 });
+
+test('browser tab shows the drawing title', async ({ page }) => {
+  await page.goto('/?as=tab-title');
+  await expect(page).toHaveTitle('Mori - Untitled');
+});
+
+test('new drawing creates a named board and updates the tab title', async ({ page }) => {
+  await page.goto('/?as=new-drawing');
+  await page.getByRole('button', { name: 'Menu' }).click();
+  await page.getByRole('menuitem', { name: /New/ }).click();
+
+  const input = page.getByLabel('Drawing name');
+  await expect(input).toHaveValue('Untitled');
+  await input.fill('Design Review');
+  await page.getByRole('button', { name: 'Create' }).click();
+
+  await expect(page).toHaveTitle('Mori - Design Review');
+  await expect(page).toHaveURL(/\?board=.+&as=new-drawing/);
+});
+
+test('rename updates the drawing name and tab title', async ({ page }) => {
+  await page.goto('/?as=rename-drawing');
+  await expect(page).toHaveTitle('Mori - Untitled');
+
+  await page.getByRole('button', { name: 'Menu' }).click();
+  await page.getByRole('menuitem', { name: 'Rename' }).click();
+
+  const input = page.getByLabel('Drawing name');
+  await expect(input).toHaveValue('Untitled');
+  await input.fill('Product Roadmap');
+  await page.getByRole('button', { name: 'Save' }).click();
+
+  await expect(page).toHaveTitle('Mori - Product Roadmap');
+
+  // The name is persisted and survives a reload.
+  await page.reload();
+  await expect(page).toHaveTitle('Mori - Product Roadmap');
+  await page.getByRole('button', { name: 'Menu' }).click();
+  await page.getByRole('menuitem', { name: 'Rename' }).click();
+  await expect(page.getByLabel('Drawing name')).toHaveValue('Product Roadmap');
+});
+
+test('keyboard shortcut opens the new drawing dialog', async ({ page }) => {
+  await page.goto('/?as=shortcut-new');
+  await expect(page.getByRole('button', { name: 'Menu' })).toBeVisible();
+  // Browser-level Cmd/Ctrl+N is often reserved, so dispatch the key event the
+  // app listens for directly.
+  await page.evaluate(() => {
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'n', ctrlKey: true, bubbles: true }));
+  });
+  await expect(page.getByRole('heading', { name: 'New drawing' })).toBeVisible();
+  await expect(page.getByLabel('Drawing name')).toHaveValue('Untitled');
+});

@@ -22,7 +22,7 @@ flowchart LR
 
 The trait exposes coarse operations such as:
 
-- `create_board(owner_id, title)`, `get_board(board_id, user_id)` (with an access check), `save_board(board, revision)`, `list_boards(user_id)`
+- `create_board(owner_id, title)`, `rename_board(board_id, owner_id, title)`, `get_board(board_id, user_id)` (with an access check), `save_board(board, revision)`, `list_boards(user_id)`
 - `board_owner(board_id)`, `add_collaborator(board_id, user_id, role)`
 - `invite_epoch(board_id)` / `bump_invite_epoch(board_id)` — board-wide invite revocation
 - `create_api_token` / `list_api_tokens` / `revoke_api_token` / `find_api_token` / `touch_api_token`
