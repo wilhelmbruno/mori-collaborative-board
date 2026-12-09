@@ -1,4 +1,4 @@
-import { Download, Link as LinkIcon, LogOut, Menu } from 'lucide-react';
+import { Bot, Download, Link as LinkIcon, LogOut, Menu } from 'lucide-react';
 
 import { Button } from '@/components/ui/button';
 import {
@@ -15,9 +15,16 @@ interface AppMenuProps {
   authMode: 'dev' | 'oidc';
   onExport: () => void;
   onInvite: () => void;
+  onAgentToken: () => void;
 }
 
-export function AppMenu({ displayName, authMode, onExport, onInvite }: AppMenuProps) {
+export function AppMenu({
+  displayName,
+  authMode,
+  onExport,
+  onInvite,
+  onAgentToken,
+}: AppMenuProps) {
   const signOut = () => {
     window.location.assign('/auth/logout');
   };
@@ -40,6 +47,10 @@ export function AppMenu({ displayName, authMode, onExport, onInvite }: AppMenuPr
           <DropdownMenuItem onSelect={onInvite}>
             <LinkIcon className="h-4 w-4" />
             Invite link
+          </DropdownMenuItem>
+          <DropdownMenuItem onSelect={onAgentToken}>
+            <Bot className="h-4 w-4" />
+            Agent token
           </DropdownMenuItem>
           {authMode === 'oidc' && (
             <>

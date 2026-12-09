@@ -16,12 +16,12 @@ use std::sync::Arc;
 use axum::async_trait;
 use axum::extract::FromRequestParts;
 use axum::http::request::Parts;
-use axum::http::StatusCode;
+use axum::http::{header, HeaderMap, StatusCode};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use chrono::Utc;
 use hmac::{Hmac, Mac};
 use serde::{Deserialize, Serialize};
-use sha2::Sha256;
+use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use crate::app::AppState;
@@ -35,10 +35,22 @@ pub enum AuthMode {
     Oidc,
 }
 
+/// How the current request proved its identity.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Credential {
+    /// Browser session cookie (OIDC) or the fixed dev identity.
+    Session,
+    /// User-scoped API token (agents, scripts, the MCP adapter).
+    ApiToken,
+}
+
 #[derive(Debug, Clone)]
 pub struct Principal {
     pub user_id: Uuid,
     pub display_name: String,
+    pub credential: Credential,
+    /// A board-scoped API token may only touch this board.
+    pub board_scope: Option<Uuid>,
 }
 
 /// Auth configuration held in application state.
@@ -57,7 +69,7 @@ pub const SESSION_COOKIE: &str = "mori_session";
 pub const OIDC_STATE_COOKIE: &str = "mori_oidc_state";
 
 /// Read a cookie value from request headers.
-pub fn cookie_value(headers: &axum::http::HeaderMap, name: &str) -> Option<String> {
+pub fn cookie_value(headers: &HeaderMap, name: &str) -> Option<String> {
     let raw = headers.get(axum::http::header::COOKIE)?.to_str().ok()?;
     for part in raw.split(';') {
         let mut kv = part.trim().splitn(2, '=');
@@ -97,6 +109,10 @@ impl FromRequestParts<Arc<AppState>> for CurrentUser {
         parts: &mut Parts,
         state: &Arc<AppState>,
     ) -> Result<Self, Self::Rejection> {
+        if let Some(token) = bearer_token(&parts.headers) {
+            return resolve_api_token(state, &token).await.map(CurrentUser);
+        }
+
         let principal = match state.auth.mode {
             AuthMode::Dev => resolve_dev(state, parts).await?,
             AuthMode::Oidc => {
@@ -113,11 +129,65 @@ impl FromRequestParts<Arc<AppState>> for CurrentUser {
                 Principal {
                     user_id: payload.user_id,
                     display_name: payload.display_name,
+                    credential: Credential::Session,
+                    board_scope: None,
                 }
             }
         };
         Ok(CurrentUser(principal))
     }
+}
+
+/// Generate a new user-scoped API token. The secret is only returned at creation.
+pub fn generate_api_token() -> String {
+    let mut bytes = Vec::with_capacity(32);
+    bytes.extend_from_slice(Uuid::new_v4().as_bytes());
+    bytes.extend_from_slice(Uuid::new_v4().as_bytes());
+    format!("mori_pat_{}", URL_SAFE_NO_PAD.encode(bytes))
+}
+
+/// Hash a token for storage/lookup (the plaintext is never stored).
+pub fn hash_api_token(token: &str) -> String {
+    URL_SAFE_NO_PAD.encode(Sha256::digest(token.as_bytes()))
+}
+
+fn bearer_token(headers: &HeaderMap) -> Option<String> {
+    let value = headers.get(header::AUTHORIZATION)?.to_str().ok()?;
+    let (scheme, token) = value.split_once(' ')?;
+    if !scheme.eq_ignore_ascii_case("bearer") {
+        return None;
+    }
+    let token = token.trim();
+    (!token.is_empty()).then(|| token.to_string())
+}
+
+async fn resolve_api_token(state: &Arc<AppState>, token: &str) -> Result<Principal, StatusCode> {
+    let hash = hash_api_token(token);
+    let record = state
+        .storage
+        .find_api_token(&hash)
+        .await
+        .map_err(|err| {
+            tracing::error!(error = %err, "failed to resolve API token");
+            StatusCode::INTERNAL_SERVER_ERROR
+        })?
+        .ok_or(StatusCode::UNAUTHORIZED)?;
+
+    if let Some(expires_at) = record.expires_at {
+        if expires_at <= Utc::now() {
+            return Err(StatusCode::UNAUTHORIZED);
+        }
+    }
+
+    // Best-effort usage tracking; never fail the request for it.
+    let _ = state.storage.touch_api_token(record.id).await;
+
+    Ok(Principal {
+        user_id: record.user_id,
+        display_name: record.display_name,
+        credential: Credential::ApiToken,
+        board_scope: record.board_id,
+    })
 }
 
 /* ------------------------------- OIDC ---------------------------------- */
@@ -348,6 +418,8 @@ async fn resolve_dev(state: &Arc<AppState>, parts: &Parts) -> Result<Principal, 
     Ok(Principal {
         user_id,
         display_name,
+        credential: Credential::Session,
+        board_scope: None,
     })
 }
 
@@ -409,5 +481,15 @@ mod tests {
         assert!(signer.verify(&format!("{token}x")).is_none(), "tampered");
         let expired = signer.issue(id, "Alice", -10);
         assert!(signer.verify(&expired).is_none(), "expired");
+    }
+
+    #[test]
+    fn api_tokens_are_random_and_hashed() {
+        let first = generate_api_token();
+        let second = generate_api_token();
+        assert!(first.starts_with("mori_pat_"));
+        assert_ne!(first, second);
+        assert_ne!(hash_api_token(&first), hash_api_token(&second));
+        assert_eq!(hash_api_token(&first), hash_api_token(&first));
     }
 }

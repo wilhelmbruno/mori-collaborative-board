@@ -48,6 +48,30 @@ pub struct StoredBoard {
     pub revision: i64,
 }
 
+/// Metadata for a user-scoped API token (never includes the secret or hash).
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ApiTokenSummary {
+    pub id: Uuid,
+    pub name: String,
+    pub prefix: String,
+    pub board_id: Option<Uuid>,
+    pub created_at: DateTime<Utc>,
+    pub last_used_at: Option<DateTime<Utc>>,
+    pub expires_at: Option<DateTime<Utc>>,
+    pub revoked_at: Option<DateTime<Utc>>,
+}
+
+/// The record resolved from a bearer token during authentication.
+#[derive(Debug, Clone)]
+pub struct ApiTokenRecord {
+    pub id: Uuid,
+    pub user_id: Uuid,
+    pub display_name: String,
+    pub board_id: Option<Uuid>,
+    pub expires_at: Option<DateTime<Utc>>,
+}
+
 /// The serialized payload stored in the `snapshot` column.
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 struct BoardBody {
@@ -94,6 +118,32 @@ pub trait Storage: Send + Sync {
 
     /// Invalidate all previously minted invites by incrementing the epoch.
     async fn bump_invite_epoch(&self, board_id: Uuid) -> Result<i64, StorageError>;
+
+    /// Create a user-scoped API token. `token_hash` is stored; the secret is not.
+    async fn create_api_token(
+        &self,
+        user_id: Uuid,
+        name: &str,
+        token_hash: &str,
+        prefix: &str,
+        board_id: Option<Uuid>,
+        expires_at: Option<DateTime<Utc>>,
+    ) -> Result<ApiTokenSummary, StorageError>;
+
+    /// List a user's tokens (metadata only).
+    async fn list_api_tokens(&self, user_id: Uuid) -> Result<Vec<ApiTokenSummary>, StorageError>;
+
+    /// Revoke one of the user's tokens. Returns false if not found/owned.
+    async fn revoke_api_token(&self, token_id: Uuid, user_id: Uuid) -> Result<bool, StorageError>;
+
+    /// Resolve a token hash to its user and scope (valid, unrevoked tokens only).
+    async fn find_api_token(
+        &self,
+        token_hash: &str,
+    ) -> Result<Option<ApiTokenRecord>, StorageError>;
+
+    /// Update a token's last-used timestamp.
+    async fn touch_api_token(&self, token_id: Uuid) -> Result<(), StorageError>;
 }
 
 /// SQLite-backed storage.
@@ -156,6 +206,19 @@ impl SqliteStorage {
                 board_id TEXT PRIMARY KEY,
                 epoch    INTEGER NOT NULL DEFAULT 0
             )",
+            "CREATE TABLE IF NOT EXISTS api_tokens (
+                id           TEXT PRIMARY KEY,
+                user_id      TEXT NOT NULL,
+                name         TEXT NOT NULL,
+                token_hash   TEXT NOT NULL UNIQUE,
+                prefix       TEXT NOT NULL,
+                board_id     TEXT,
+                created_at   TEXT NOT NULL,
+                last_used_at TEXT,
+                expires_at   TEXT,
+                revoked_at   TEXT
+            )",
+            "CREATE INDEX IF NOT EXISTS api_tokens_user_idx ON api_tokens (user_id)",
         ];
         for sql in statements {
             sqlx::query(sql).execute(&self.pool).await?;
@@ -349,6 +412,131 @@ impl Storage for SqliteStorage {
         .await?;
         self.invite_epoch(board_id).await
     }
+
+    async fn create_api_token(
+        &self,
+        user_id: Uuid,
+        name: &str,
+        token_hash: &str,
+        prefix: &str,
+        board_id: Option<Uuid>,
+        expires_at: Option<DateTime<Utc>>,
+    ) -> Result<ApiTokenSummary, StorageError> {
+        let id = Uuid::new_v4();
+        let now = Utc::now();
+        sqlx::query(
+            "INSERT INTO api_tokens
+                (id, user_id, name, token_hash, prefix, board_id, created_at, expires_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        )
+        .bind(id.to_string())
+        .bind(user_id.to_string())
+        .bind(name)
+        .bind(token_hash)
+        .bind(prefix)
+        .bind(board_id.map(|value| value.to_string()))
+        .bind(now.to_rfc3339())
+        .bind(expires_at.map(|value| value.to_rfc3339()))
+        .execute(&self.pool)
+        .await?;
+
+        Ok(ApiTokenSummary {
+            id,
+            name: name.to_string(),
+            prefix: prefix.to_string(),
+            board_id,
+            created_at: now,
+            last_used_at: None,
+            expires_at,
+            revoked_at: None,
+        })
+    }
+
+    async fn list_api_tokens(&self, user_id: Uuid) -> Result<Vec<ApiTokenSummary>, StorageError> {
+        let rows = sqlx::query(
+            "SELECT id, name, prefix, board_id, created_at, last_used_at, expires_at, revoked_at
+               FROM api_tokens
+              WHERE user_id = ?
+              ORDER BY created_at DESC",
+        )
+        .bind(user_id.to_string())
+        .fetch_all(&self.pool)
+        .await?;
+
+        Ok(rows
+            .into_iter()
+            .map(|row| ApiTokenSummary {
+                id: parse_uuid(row.get("id")),
+                name: row.get("name"),
+                prefix: row.get("prefix"),
+                board_id: row
+                    .get::<Option<String>, _>("board_id")
+                    .and_then(|id| Uuid::parse_str(&id).ok()),
+                created_at: parse_ts(&row.get::<String, _>("created_at")),
+                last_used_at: parse_opt_ts(row.get("last_used_at")),
+                expires_at: parse_opt_ts(row.get("expires_at")),
+                revoked_at: parse_opt_ts(row.get("revoked_at")),
+            })
+            .collect())
+    }
+
+    async fn revoke_api_token(&self, token_id: Uuid, user_id: Uuid) -> Result<bool, StorageError> {
+        let result = sqlx::query(
+            "UPDATE api_tokens
+                SET revoked_at = ?
+              WHERE id = ? AND user_id = ? AND revoked_at IS NULL",
+        )
+        .bind(Utc::now().to_rfc3339())
+        .bind(token_id.to_string())
+        .bind(user_id.to_string())
+        .execute(&self.pool)
+        .await?;
+        Ok(result.rows_affected() > 0)
+    }
+
+    async fn find_api_token(
+        &self,
+        token_hash: &str,
+    ) -> Result<Option<ApiTokenRecord>, StorageError> {
+        let row = sqlx::query(
+            "SELECT t.id, t.user_id, t.board_id, t.expires_at, t.revoked_at, u.display_name
+               FROM api_tokens t
+               JOIN users u ON u.id = t.user_id
+              WHERE t.token_hash = ?",
+        )
+        .bind(token_hash)
+        .fetch_optional(&self.pool)
+        .await?;
+
+        let Some(row) = row else { return Ok(None) };
+        let revoked_at: Option<String> = row.get("revoked_at");
+        if revoked_at.is_some() {
+            return Ok(None);
+        }
+        let expires_at = parse_opt_ts(row.get("expires_at"));
+        if expires_at.is_some_and(|value| value <= Utc::now()) {
+            return Ok(None);
+        }
+
+        Ok(Some(ApiTokenRecord {
+            id: parse_uuid(row.get("id")),
+            user_id: parse_uuid(row.get("user_id")),
+            display_name: row.get("display_name"),
+            board_id: row
+                .get::<Option<String>, _>("board_id")
+                .and_then(|id| Uuid::parse_str(&id).ok()),
+            expires_at,
+        }))
+    }
+
+    async fn touch_api_token(&self, token_id: Uuid) -> Result<(), StorageError> {
+        sqlx::query("UPDATE api_tokens SET last_used_at = ? WHERE id = ?")
+            .bind(Utc::now().to_rfc3339())
+            .bind(token_id.to_string())
+            .execute(&self.pool)
+            .await?;
+        Ok(())
+    }
 }
 
 fn default_schema() -> String {
@@ -359,6 +547,18 @@ fn parse_ts(value: &str) -> DateTime<Utc> {
     DateTime::parse_from_rfc3339(value)
         .map(|dt| dt.with_timezone(&Utc))
         .unwrap_or_else(|_| Utc::now())
+}
+
+fn parse_opt_ts(value: Option<String>) -> Option<DateTime<Utc>> {
+    value.and_then(|raw| {
+        DateTime::parse_from_rfc3339(&raw)
+            .map(|dt| dt.with_timezone(&Utc))
+            .ok()
+    })
+}
+
+fn parse_uuid(value: String) -> Uuid {
+    Uuid::parse_str(&value).unwrap_or_else(|_| Uuid::nil())
 }
 
 #[cfg(test)]
@@ -448,5 +648,57 @@ mod tests {
         assert_eq!(storage.bump_invite_epoch(board.id).await.unwrap(), 1);
         assert_eq!(storage.bump_invite_epoch(board.id).await.unwrap(), 2);
         assert_eq!(storage.invite_epoch(board.id).await.unwrap(), 2);
+    }
+
+    #[tokio::test]
+    async fn api_token_lifecycle() {
+        let storage = SqliteStorage::in_memory().await.unwrap();
+        let user = dev_user(&storage).await;
+        let board = storage.create_board(user, "Agent").await.unwrap();
+
+        let token = storage
+            .create_api_token(
+                user,
+                "agent",
+                "hash-1",
+                "mori_pat_abcd",
+                Some(board.id),
+                None,
+            )
+            .await
+            .unwrap();
+
+        let list = storage.list_api_tokens(user).await.unwrap();
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].id, token.id);
+
+        let record = storage.find_api_token("hash-1").await.unwrap().unwrap();
+        assert_eq!(record.user_id, user);
+        assert_eq!(record.display_name, "Dev User");
+        assert_eq!(record.board_id, Some(board.id));
+
+        assert!(storage.find_api_token("missing").await.unwrap().is_none());
+        assert!(storage.revoke_api_token(token.id, user).await.unwrap());
+        assert!(storage.find_api_token("hash-1").await.unwrap().is_none());
+        assert!(!storage.revoke_api_token(token.id, user).await.unwrap());
+    }
+
+    #[tokio::test]
+    async fn expired_api_token_is_not_resolved() {
+        let storage = SqliteStorage::in_memory().await.unwrap();
+        let user = dev_user(&storage).await;
+        storage
+            .create_api_token(
+                user,
+                "old",
+                "hash-old",
+                "mori_pat_old",
+                None,
+                Some(Utc::now() - chrono::Duration::hours(1)),
+            )
+            .await
+            .unwrap();
+
+        assert!(storage.find_api_token("hash-old").await.unwrap().is_none());
     }
 }

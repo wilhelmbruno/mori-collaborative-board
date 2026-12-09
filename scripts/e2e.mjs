@@ -144,6 +144,70 @@ async function main() {
     });
     assert(bobRevoke.status === 403, 'collaborators cannot revoke invites');
 
+    // API tokens: board-scoped bearer auth for non-browser clients (agents).
+    const tokenRes = await fetch(`${BASE}/api/tokens`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ name: 'e2e-agent', boardId: created.id, expiresInDays: 1 }),
+    });
+    assert(tokenRes.status === 200, 'a session can create an API token');
+    const createdToken = await tokenRes.json();
+    assert(createdToken.token.startsWith('mori_pat_'), 'token has the expected prefix');
+    assert(createdToken.boardId === created.id, 'token is board-scoped');
+    assert(createdToken.expiresAt, 'token has an expiry');
+
+    const tokenHeaders = { authorization: `Bearer ${createdToken.token}` };
+    const tokenMe = await fetch(`${BASE}/api/me`, { headers: tokenHeaders });
+    assert(tokenMe.status === 200, 'bearer token authenticates REST requests');
+
+    const tokenBoards = await (
+      await fetch(`${BASE}/api/boards`, { headers: tokenHeaders })
+    ).json();
+    assert(
+      tokenBoards.length === 1 && tokenBoards[0].id === created.id,
+      'a board-scoped token lists only its board',
+    );
+
+    const tokenBoard = await fetch(`${BASE}/api/boards/${created.id}`, { headers: tokenHeaders });
+    assert(tokenBoard.ok, 'a board-scoped token can read its board');
+
+    const otherBoard = await fetch(
+      `${BASE}/api/boards/00000000-0000-0000-0000-000000000000`,
+      { headers: tokenHeaders },
+    );
+    assert(otherBoard.status === 403, 'a board-scoped token cannot read another board');
+
+    const tokenCreateBoard = await fetch(`${BASE}/api/boards`, {
+      method: 'POST',
+      headers: { ...tokenHeaders, 'content-type': 'application/json' },
+      body: JSON.stringify({ title: 'nope' }),
+    });
+    assert(tokenCreateBoard.status === 403, 'a board-scoped token cannot create boards');
+
+    const tokenCreateToken = await fetch(`${BASE}/api/tokens`, {
+      method: 'POST',
+      headers: { ...tokenHeaders, 'content-type': 'application/json' },
+      body: '{}',
+    });
+    assert(tokenCreateToken.status === 403, 'API tokens cannot mint other tokens');
+
+    const tokenInvite = await fetch(`${BASE}/api/boards/${created.id}/invites`, {
+      method: 'POST',
+      headers: tokenHeaders,
+    });
+    assert(tokenInvite.status === 403, 'API tokens cannot mint invites');
+
+    const tokensList = await (await fetch(`${BASE}/api/tokens`)).json();
+    assert(
+      tokensList.some((token) => token.id === createdToken.id),
+      'session can list API tokens',
+    );
+
+    const revokeToken = await fetch(`${BASE}/api/tokens/${createdToken.id}`, { method: 'DELETE' });
+    assert(revokeToken.status === 204, 'session can revoke an API token');
+    const afterRevoke = await fetch(`${BASE}/api/me`, { headers: tokenHeaders });
+    assert(afterRevoke.status === 401, 'a revoked token is rejected');
+
     // Drive the WebSocket: HELLO -> WELCOME -> EDIT -> APPLY.
     const ws = new WebSocket(`ws://127.0.0.1:3999/ws?board=${created.id}`);
     ws.binaryType = 'arraybuffer';
@@ -358,7 +422,7 @@ async function main() {
     assert(asAlice.ok, 'alice can see her own board');
 
     console.log(
-      'E2E PASS: ... -> persisted; invites; shared presence; cursor relay; dev-identity isolation',
+      'E2E PASS: ... -> persisted; invites; presence; cursor relay; API tokens; identity isolation',
     );
   } finally {
     server.kill('SIGTERM');

@@ -46,18 +46,19 @@ flowchart LR
 | Tool | Effect | Needs protocol support |
 |---|---|---|
 | `list_boards` | List boards the user can access | REST (`GET /api/boards`) |
-| `get_board` | Read a board snapshot | `WELCOME` / REST get |
-| `create_board` | Create a board | REST (`POST /api/boards`) |
-| `add_rectangle`, `add_ellipse` | Add a shape | `Edit::UpsertElement` |
-| `add_line` | Add a connector (optional arrowheads) | `Edit::UpsertElement` |
-| `add_text` | Add a text element | `Edit::UpsertElement` |
+| `create_board` | Create a board and select it | REST (`POST /api/boards`) |
+| `use_board` | Select the board subsequent calls operate on | REST get |
+| `get_board` | Read a board snapshot | REST get (or `WELCOME`) |
+| `add_rectangle`, `add_ellipse` | Add a shape (optional centered label) | `Edit::UpsertElement` |
+| `add_line` | Add a connector (optional arrowheads + label) | `Edit::UpsertElement` |
+| `add_text` | Add a standalone text element | `Edit::UpsertElement` |
 | `update_element` | Replace an element by id | `Edit::UpsertElement` |
 | `delete_element` | Remove an element | `Edit::DeleteElement` |
-| `move_element` | Change geometry | `Edit::UpsertElement` (client-side delta) |
+| `move_element` | Move by delta or to an absolute position (connectors included) | `Edit::UpsertElement` |
 | `bring_to_front` / `send_to_back` | Reorder z-index | `Edit::Reorder` |
-| `group` / `ungroup` | Group elements | `Edit::SetGroup` |
+| `group_elements` / `ungroup_elements` | Group / ungroup elements | `Edit::SetGroup` |
 
-> Tools that only mutate existing fields map onto the existing `upsert_element`/`delete_element` ops. Z-order (array reordering) and group creation currently have **no dedicated edit op** — adding them is a small, additive protocol extension (see "Protocol additions").
+> All mutations map onto existing edit ops; no separate agent-only protocol path exists.
 
 ### Resources (reads)
 
@@ -72,11 +73,12 @@ flowchart LR
 
 The agent acts **as the user**, never as a separate privileged principal:
 
-- The adapter authenticates with a **user-scoped API token** (a personal access token / PAT), *not* the browser session cookie. See the token model in `../auth/oidc.md`.
-- The server applies the **same access rules** to the token as to a browser session: the agent can only see and edit boards the user owns or collaborates on. Personal-by-default is preserved.
-- Tokens are user-revocable and optionally board-scoped and/or expiring.
+- The adapter authenticates with a **user-scoped API token** (personal access token / PAT), *not* the browser session cookie. Tokens are minted in the web UI (**menu → Agent token**) or via `POST /api/tokens`.
+- Tokens are stored **hashed** (SHA-256); the plaintext is shown once. They are **revocable**, **optionally expiring** (default 30 days), and **optionally board-scoped**.
+- The server applies the **same access rules** to the token as to a browser session: the agent can only see and edit boards the user owns or collaborates on. A board-scoped token can only touch its board, cannot create boards, and cannot mint more tokens or invites.
 - Agent actions are **attributable** (token id + user) for audit and debugging.
-- Optional future control: a per-board "allow agent access" flag, defaulting to the owner's choice.
+
+See `../auth/oidc.md` for the token model and endpoints.
 
 ## Concurrency & consistency
 
@@ -88,8 +90,38 @@ The agent acts **as the user**, never as a separate privileged principal:
 
 ## Transports
 
-- **stdio** (start here): the agent host launches the `mori-mcp` binary; the adapter reads MCP JSON-RPC on stdin/stdout and connects to Mori over WebSocket. Configured via env (`MORI_URL`, `MORI_API_TOKEN`).
-- **Remote MCP (later)**: a Streamable-HTTP MCP endpoint so hosted agents can attach without a local install. Larger security surface (token handling, egress); defer until needed.
+- **stdio (implemented):** the agent host launches `mori-mcp`; the adapter reads MCP JSON-RPC on stdin/stdout and talks to Mori over REST + WebSocket.
+- **Remote MCP (later):** a Streamable-HTTP MCP endpoint so hosted agents can attach without a local install. Larger security surface (token handling, egress); defer until needed.
+
+### Running the adapter
+
+```sh
+cd mcp
+npm ci
+npm run build
+node dist/index.js
+```
+
+Configuration (environment):
+
+| Variable | Meaning |
+|---|---|
+| `MORI_URL` | Server base URL, e.g. `http://localhost:3000` (default `http://127.0.0.1:3000`) |
+| `MORI_API_TOKEN` | User-scoped token from **menu → Agent token** (required) |
+| `MORI_BOARD_ID` | Default board id (optional; tools also accept `boardId`, and `use_board` selects one) |
+| `MORI_MCP_DEBUG` | Set to `1` for transport diagnostics on stderr |
+
+See `mcp/README.md` for Zed/Claude configuration snippets.
+
+### Board selection
+
+The adapter resolves the target board from, in order:
+
+1. a tool's explicit `boardId` argument;
+2. the board selected by `use_board` or `create_board` during the session;
+3. `MORI_BOARD_ID`.
+
+If none is available, tools return a clear error. A **board-scoped token** makes `list_boards` return exactly one board, which the adapter auto-selects.
 
 ## Structural edits (implemented)
 
@@ -114,7 +146,7 @@ Both are additive variants on the existing `op`-tagged `Edit` enum and require n
 
 ## Open questions
 
-- Token issuance UX (web settings page) and scoping granularity (account-wide vs per-board).
-- Whether to offer the remote MCP endpoint in the initial phase.
 - How aggressively to batch agent edits (a tool call may produce many elements) into one frame.
-- Audit log storage and retention.
+- Audit log storage and retention (token id is recorded on creation; per-edit attribution is next).
+- Whether to offer the remote MCP endpoint in the initial phase.
+- Rate-limiting policy for agent tokens.

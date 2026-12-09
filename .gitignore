@@ -16,6 +16,7 @@
 node_modules/
 .npm-cache/
 client/dist/
+mcp/dist/
 client/.vite/
 client/test-results/
 client/playwright-report/

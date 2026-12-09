@@ -10,6 +10,7 @@ import { ToolsBar } from './ToolsBar';
 import { ColorMenu } from './ColorMenu';
 import { InviteDialog } from './InviteDialog';
 import { PresenceBar } from './PresenceBar';
+import { TokenDialog } from './TokenDialog';
 
 interface UiRootProps {
   controller: ToolController;
@@ -23,6 +24,7 @@ export function UiRoot({ controller, presence, boardId, me, onExport }: UiRootPr
   const [tool, setTool] = useState<Tool>(controller.current);
   const [participants, setParticipants] = useState<Participant[]>(presence.current);
   const [inviteOpen, setInviteOpen] = useState(false);
+  const [tokenOpen, setTokenOpen] = useState(false);
 
   useEffect(() => controller.subscribe(setTool), [controller]);
   useEffect(() => presence.subscribe(setParticipants), [presence]);
@@ -34,12 +36,14 @@ export function UiRoot({ controller, presence, boardId, me, onExport }: UiRootPr
         authMode={me.authMode}
         onExport={onExport}
         onInvite={() => setInviteOpen(true)}
+        onAgentToken={() => setTokenOpen(true)}
       />
       <PresenceBar participants={participants} currentUserId={me.id} />
       <ToolsBar tool={tool} onChange={(next) => controller.set(next)} />
       <ColorMenu />
 
       <InviteDialog open={inviteOpen} onOpenChange={setInviteOpen} boardId={boardId} />
+      <TokenDialog open={tokenOpen} onOpenChange={setTokenOpen} boardId={boardId} />
     </TooltipProvider>
   );
 }

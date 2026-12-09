@@ -19,6 +19,8 @@ Ship Mori as a **single container image** that contains both the server (Rust/ax
 └─────────────────────────────────────────┘
 ```
 
+**Not in the image:** the **MCP adapter** (`mcp/`) is a separate local Node/TypeScript package launched by the agent host (stdio). It is not deployed with the server image; it authenticates to the server with a user-scoped API token. See `../architecture/agent-integration.md`.
+
 ## Rationale
 
 - **Simplicity.** One process, one port, one deployment unit. No separate frontend service or cross-origin configuration in the initial phase.

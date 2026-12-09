@@ -60,7 +60,7 @@ Mori does not store passwords. It delegates authentication to an OpenID Connect 
 
 ### Agent integration (MCP)
 
-A user can attach their own **AI agent** to help draw. This is done via a separate **MCP server adapter** that speaks MCP to the agent host and Mori's native WebSocket protocol to the server, authenticating with a user-scoped API token. The agent then contributes through the same authoritative edit path as a human collaborator. See `agent-integration.md`.
+A user can attach their own **AI agent** to help draw. This is done via a separate **MCP server adapter** (`mcp/`) that speaks MCP to the agent host and Mori's native WebSocket protocol to the server, authenticating with a user-scoped API token. The agent then contributes through the same authoritative edit path as a human collaborator. See `agent-integration.md`.
 
 ### Persistence
 

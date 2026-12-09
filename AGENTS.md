@@ -41,7 +41,8 @@ mori/
 │       └── (adr files here)
 ├── server/                   # Rust/axum/tokio backend (partially built)
 ├── client/                   # TypeScript SPA (vanilla Canvas 2D + React/shadcn UI chrome)
-└── scripts/                  # Dev tooling (e2e smoke test)
+├── mcp/                      # Node/TypeScript MCP (stdio) adapter for agents
+└── scripts/                  # Dev tooling (e2e smoke tests)
 ```
 
 ## Working conventions
@@ -60,6 +61,8 @@ mori/
 - **Server tests:** `cd server && cargo test`.
 - **Client typecheck/build:** `cd client && npm run typecheck`.
 - **End-to-end smoke test:** `node scripts/e2e.mjs` (build the server first; needs loopback sockets).
+- **Build the MCP adapter:** `cd mcp && npm ci && npm run build` → `mcp/dist`.
+- **MCP end-to-end:** `node scripts/mcp-e2e.mjs` (build the server and `mcp/dist` first). Run locally with `MORI_URL`/`MORI_API_TOKEN`/`MORI_BOARD_ID`; see `mcp/README.md`.
 - **Playwright UI tests:** `cd client && npx playwright install chromium` (once), then `npm run e2e`. The server runs in dev auth against a temp DB via `scripts/serve-test.mjs`; identities are simulated with `?as=<name>` (dev mode only).
 - **Inspect the database:** `cd server && cargo run --bin mori-db` (summary of users/boards/collaborators) or `cargo run --bin mori-db -- <board-id>` (dump one board's JSON).
 
@@ -76,7 +79,7 @@ mori/
 - **Wire protocol details:** `docs/architecture/protocol.md`
 - **Data layer / persistence:** `docs/architecture/data-layer.md`
 - **Board JSON format:** `docs/architecture/board-format.md`
-- **Agent integration (MCP):** `docs/architecture/agent-integration.md`
+- **Agent integration (MCP):** `docs/architecture/agent-integration.md` (adapter usage: `mcp/README.md`)
 - **Deployment / OpenShift:** `docs/deployment/openshift.md`
 - **Container image strategy:** `docs/deployment/image.md`
 - **CI/CD & testing:** `docs/deployment/ci-cd.md`

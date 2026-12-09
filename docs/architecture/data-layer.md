@@ -29,6 +29,7 @@ The trait exposes coarse operations such as:
 - `get_collaborators` / `put_collaborator` / `remove_collaborator`
 - `board_owner(board_id)`, `add_collaborator(board_id, user_id, role)`
 - `invite_epoch(board_id)` / `bump_invite_epoch(board_id)` — board-wide invite revocation
+- `create_api_token` / `list_api_tokens` / `revoke_api_token` / `find_api_token` / `touch_api_token`
 
 ## Recommended starting backend: PostgreSQL
 
@@ -88,6 +89,21 @@ CREATE TABLE board_invite_state (
     board_id UUID PRIMARY KEY REFERENCES boards(id) ON DELETE CASCADE,
     epoch    BIGINT NOT NULL DEFAULT 0
 );
+
+-- User-scoped API tokens (agents/scripts). Only the hash is stored.
+CREATE TABLE api_tokens (
+    id           UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id      UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    name         TEXT NOT NULL,
+    token_hash   TEXT NOT NULL UNIQUE,
+    prefix       TEXT NOT NULL,
+    board_id     UUID REFERENCES boards(id) ON DELETE CASCADE, -- optional scope
+    created_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+    last_used_at TIMESTAMPTZ,
+    expires_at   TIMESTAMPTZ,
+    revoked_at   TIMESTAMPTZ
+);
+CREATE INDEX api_tokens_user_idx ON api_tokens (user_id);
 ```
 
 > `users.issuer` + `users.subject` is the stable external identity that survives email/name changes (see `../auth/oidc.md`).

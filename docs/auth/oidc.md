@@ -69,10 +69,14 @@ Notes:
 
 OIDC session cookies only work in a browser. Non-browser clients — notably the **MCP agent adapter** (see `../architecture/agent-integration.md`) and scripts — authenticate with a **user-scoped API token** (personal access token / PAT):
 
-- The user generates a token from an authenticated web settings page. Tokens are prefixed, **hashed at rest**, **revocable**, and optionally **expiring** and/or **board-scoped**.
-- The client presents the token (e.g. `Authorization: Bearer <token>`) on HTTP requests and on the WebSocket upgrade.
-- The server resolves the token to the **same internal user id** the OIDC session would, then applies **identical access rules**. A token never grants more access than the user has.
-- Agent/token actions are attributable (token id + user) for audit and rate-limiting.
+- Tokens are minted from an authenticated browser session (**menu → Agent token**, or `POST /api/tokens`). Management endpoints are **session-only**: an API token cannot mint or list other tokens, mint invites, accept invites, or create boards outside its scope.
+- Format `mori_pat_<random>`; only a **SHA-256 hash** is stored. The plaintext is returned once, at creation. Listings show a short prefix.
+- Optional controls: **board scope** (a token may touch only that board) and **expiry** (default 30 days; `expiresInDays: 0` means no expiry).
+- Endpoints: `POST /api/tokens` `{ name?, boardId?, expiresInDays? }`, `GET /api/tokens`, `DELETE /api/tokens/:id`.
+- The client presents the token as `Authorization: Bearer <token>` on HTTP requests and on the WebSocket upgrade. The server resolves it to the **same internal user id** the session would, then applies **identical access rules**; a board-scoped token is additionally checked against the requested board.
+- Revocation is immediate for new requests (existing WebSocket sessions close when their connection ends; reconnects re-authenticate).
+- Token usage updates `lastUsedAt`; actions are attributable to the token id + user for audit and rate-limiting.
+- Tokens work in **both** `dev` and `oidc` modes, which keeps agent tooling testable.
 
 > This is the single identity boundary OIDC and tokens share: "resolve bearer → internal user → authorize". OIDC is one resolver; tokens are another.
 

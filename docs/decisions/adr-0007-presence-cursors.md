@@ -1,4 +1,4 @@
-# ADR-0007: Live Cursors via Ephemeral PRESENCE Fanout
+# ADR-0007: Live Presence and Cursors via Ephemeral Fanout
 
 - **Status:** Accepted (roster + live cursors implemented)
 - **Date:** 2026-12-08

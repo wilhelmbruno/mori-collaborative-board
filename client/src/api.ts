@@ -26,6 +26,21 @@ export interface AcceptedInvite {
   role: string;
 }
 
+export interface ApiTokenSummary {
+  id: string;
+  name: string;
+  prefix: string;
+  boardId: string | null;
+  createdAt: string;
+  lastUsedAt: string | null;
+  expiresAt: string | null;
+  revokedAt: string | null;
+}
+
+export interface CreatedApiToken extends ApiTokenSummary {
+  token: string;
+}
+
 /** Thrown when the request was rejected as unauthenticated (HTTP 401). */
 export class UnauthorizedError extends Error {
   constructor() {
@@ -115,6 +130,33 @@ export async function acceptInvite(token: string): Promise<AcceptedInvite> {
 async function errorMessage(res: Response, fallback: string): Promise<string> {
   const body = (await res.text().catch(() => '')).trim();
   return body || `${fallback} (${res.status})`;
+}
+
+export async function listTokens(): Promise<ApiTokenSummary[]> {
+  const res = await apiFetch('/api/tokens');
+  if (!res.ok) throw new Error(await errorMessage(res, 'Could not load API tokens'));
+  return (await res.json()) as ApiTokenSummary[];
+}
+
+export async function createToken(input: {
+  name?: string;
+  boardId?: string;
+  expiresInDays?: number;
+}): Promise<CreatedApiToken> {
+  const res = await apiFetch('/api/tokens', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(input),
+  });
+  if (!res.ok) throw new Error(await errorMessage(res, 'Could not create an API token'));
+  return (await res.json()) as CreatedApiToken;
+}
+
+export async function revokeToken(id: string): Promise<void> {
+  const res = await apiFetch(`/api/tokens/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  if (!res.ok && res.status !== 204) {
+    throw new Error(await errorMessage(res, 'Could not revoke the token'));
+  }
 }
 
 /** Return the first existing board, creating one if the user has none. */

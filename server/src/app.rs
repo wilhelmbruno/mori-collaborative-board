@@ -7,20 +7,23 @@ use axum::extract::ws::WebSocketUpgrade;
 use axum::extract::{Path, Query, State};
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::IntoResponse;
-use axum::routing::{get, post};
+use axum::routing::{delete, get, post};
 use axum::{Json, Router};
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, Duration, Utc};
 use serde::{Deserialize, Serialize};
 use tower_http::services::{ServeDir, ServeFile};
 use tower_http::trace::TraceLayer;
 use uuid::Uuid;
 
-use crate::auth::{AuthConfig, CurrentUser, OidcProvider, SessionSigner};
+use crate::auth::{
+    generate_api_token, hash_api_token, AuthConfig, Credential, CurrentUser, OidcProvider,
+    Principal, SessionSigner,
+};
 use crate::invite;
 use crate::model::Board;
 use crate::oidc;
 use crate::rooms::Rooms;
-use crate::storage::{BoardSummary, Storage};
+use crate::storage::{ApiTokenSummary, BoardSummary, Storage};
 use crate::ws;
 
 /// Shared application state.
@@ -53,6 +56,8 @@ pub fn router(state: Arc<AppState>, static_dir: &str) -> Router {
             post(create_invite).delete(revoke_invites),
         )
         .route("/api/invites/accept", post(accept_invite))
+        .route("/api/tokens", get(list_tokens).post(create_token))
+        .route("/api/tokens/:id", delete(revoke_token))
         .route("/api/me", get(me))
         .route("/ws", get(ws_handler))
         .fallback_service(serve_dir)
@@ -79,6 +84,30 @@ type ApiError = (StatusCode, String);
 
 fn internal<E: std::fmt::Display>(err: E) -> ApiError {
     (StatusCode::INTERNAL_SERVER_ERROR, err.to_string())
+}
+
+/// Token management and invitation management require a browser session; an
+/// API token must not be able to mint more tokens or invites.
+fn require_session(principal: &Principal) -> Result<(), ApiError> {
+    if principal.credential == Credential::Session {
+        Ok(())
+    } else {
+        Err((
+            StatusCode::FORBIDDEN,
+            "this action requires a browser session".to_string(),
+        ))
+    }
+}
+
+/// A board-scoped token may only touch its own board.
+fn ensure_board_scope(principal: &Principal, board_id: Uuid) -> Result<(), ApiError> {
+    match principal.board_scope {
+        Some(scope) if scope != board_id => Err((
+            StatusCode::FORBIDDEN,
+            "this API token is scoped to another board".to_string(),
+        )),
+        _ => Ok(()),
+    }
 }
 
 #[derive(Serialize)]
@@ -109,11 +138,14 @@ async fn list_boards(
     State(state): State<Arc<AppState>>,
     CurrentUser(principal): CurrentUser,
 ) -> Result<Json<Vec<BoardSummary>>, ApiError> {
-    let boards = state
+    let mut boards = state
         .storage
         .list_boards(principal.user_id)
         .await
         .map_err(internal)?;
+    if let Some(scope) = principal.board_scope {
+        boards.retain(|board| board.id == scope);
+    }
     Ok(Json(boards))
 }
 
@@ -122,6 +154,12 @@ async fn create_board(
     CurrentUser(principal): CurrentUser,
     Json(body): Json<CreateBoard>,
 ) -> Result<Json<Board>, ApiError> {
+    if principal.board_scope.is_some() {
+        return Err((
+            StatusCode::FORBIDDEN,
+            "a board-scoped API token cannot create boards".to_string(),
+        ));
+    }
     let title = body.title.unwrap_or_else(|| "Untitled".to_string());
     let board = state
         .storage
@@ -138,6 +176,7 @@ async fn get_board(
 ) -> Result<Json<Board>, ApiError> {
     let board_id = Uuid::parse_str(&id)
         .map_err(|_| (StatusCode::BAD_REQUEST, "invalid board id".to_string()))?;
+    ensure_board_scope(&principal, board_id)?;
     match state.storage.get_board(board_id, principal.user_id).await {
         Ok(Some(stored)) => Ok(Json(stored.board)),
         Ok(None) => Err((StatusCode::NOT_FOUND, "board not found".to_string())),
@@ -219,6 +258,7 @@ async fn create_invite(
     Path(id): Path<String>,
     headers: HeaderMap,
 ) -> Result<Json<InviteLinkResponse>, ApiError> {
+    require_session(&principal)?;
     let board_id = parse_board_id(&id)?;
     require_owner(&state, board_id, principal.user_id).await?;
 
@@ -247,6 +287,7 @@ async fn revoke_invites(
     CurrentUser(principal): CurrentUser,
     Path(id): Path<String>,
 ) -> Result<StatusCode, ApiError> {
+    require_session(&principal)?;
     let board_id = parse_board_id(&id)?;
     require_owner(&state, board_id, principal.user_id).await?;
     let epoch = state
@@ -263,6 +304,7 @@ async fn accept_invite(
     CurrentUser(principal): CurrentUser,
     Json(body): Json<AcceptInvite>,
 ) -> Result<Json<AcceptInviteResponse>, ApiError> {
+    require_session(&principal)?;
     let now = Utc::now().timestamp();
     let payload = invite::verify(&state.invite_signer, &body.token, now).ok_or((
         StatusCode::BAD_REQUEST,
@@ -320,6 +362,130 @@ async fn accept_invite(
     }))
 }
 
+/* ------------------------------- API tokens ------------------------------ */
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CreateTokenRequest {
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
+    board_id: Option<Uuid>,
+    /// 0 = never expires; omitted = 30 days.
+    #[serde(default)]
+    expires_in_days: Option<i64>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct CreatedTokenResponse {
+    id: Uuid,
+    name: String,
+    prefix: String,
+    board_id: Option<Uuid>,
+    created_at: DateTime<Utc>,
+    expires_at: Option<DateTime<Utc>>,
+    /// The plaintext token. Returned exactly once, at creation.
+    token: String,
+}
+
+async fn list_tokens(
+    State(state): State<Arc<AppState>>,
+    CurrentUser(principal): CurrentUser,
+) -> Result<Json<Vec<ApiTokenSummary>>, ApiError> {
+    require_session(&principal)?;
+    let tokens = state
+        .storage
+        .list_api_tokens(principal.user_id)
+        .await
+        .map_err(internal)?;
+    Ok(Json(tokens))
+}
+
+async fn create_token(
+    State(state): State<Arc<AppState>>,
+    CurrentUser(principal): CurrentUser,
+    Json(body): Json<CreateTokenRequest>,
+) -> Result<Json<CreatedTokenResponse>, ApiError> {
+    require_session(&principal)?;
+
+    if let Some(board_id) = body.board_id {
+        let stored = state
+            .storage
+            .get_board(board_id, principal.user_id)
+            .await
+            .map_err(internal)?;
+        if stored.is_none() {
+            return Err((StatusCode::NOT_FOUND, "board not found".to_string()));
+        }
+    }
+
+    let expires_at = match body.expires_in_days {
+        Some(0) => None,
+        Some(days) if (1..=3650).contains(&days) => Some(Utc::now() + Duration::days(days)),
+        Some(_) => {
+            return Err((
+                StatusCode::BAD_REQUEST,
+                "expiresInDays must be 0 (never) or between 1 and 3650".to_string(),
+            ))
+        }
+        None => Some(Utc::now() + Duration::days(30)),
+    };
+
+    let name = body
+        .name
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| "Agent token".to_string());
+
+    let token = generate_api_token();
+    let hash = hash_api_token(&token);
+    let prefix: String = token.chars().take(20).collect();
+    let summary = state
+        .storage
+        .create_api_token(
+            principal.user_id,
+            &name,
+            &hash,
+            &prefix,
+            body.board_id,
+            expires_at,
+        )
+        .await
+        .map_err(internal)?;
+
+    tracing::info!(token_id = %summary.id, board_id = ?summary.board_id, "API token created");
+    Ok(Json(CreatedTokenResponse {
+        id: summary.id,
+        name: summary.name,
+        prefix: summary.prefix,
+        board_id: summary.board_id,
+        created_at: summary.created_at,
+        expires_at: summary.expires_at,
+        token,
+    }))
+}
+
+async fn revoke_token(
+    State(state): State<Arc<AppState>>,
+    CurrentUser(principal): CurrentUser,
+    Path(id): Path<String>,
+) -> Result<StatusCode, ApiError> {
+    require_session(&principal)?;
+    let token_id = Uuid::parse_str(&id)
+        .map_err(|_| (StatusCode::BAD_REQUEST, "invalid token id".to_string()))?;
+    let revoked = state
+        .storage
+        .revoke_api_token(token_id, principal.user_id)
+        .await
+        .map_err(internal)?;
+    if revoked {
+        Ok(StatusCode::NO_CONTENT)
+    } else {
+        Err((StatusCode::NOT_FOUND, "token not found".to_string()))
+    }
+}
+
 async fn ws_handler(
     State(state): State<Arc<AppState>>,
     CurrentUser(principal): CurrentUser,
@@ -330,5 +496,8 @@ async fn ws_handler(
         Ok(id) => id,
         Err(_) => return (StatusCode::BAD_REQUEST, "invalid board id").into_response(),
     };
+    if let Err((status, message)) = ensure_board_scope(&principal, board_id) {
+        return (status, message).into_response();
+    }
     ws.on_upgrade(move |socket| ws::handle_socket(socket, board_id, principal, state))
 }

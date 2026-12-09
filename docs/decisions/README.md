@@ -10,9 +10,9 @@ Design decisions are logged here as lightweight ADRs, each in its own file. New 
 | 0002 | [Data Layer — PostgreSQL via a Storage Adapter](adr-0002-data-layer.md) | Accepted |
 | 0003 | [Wire Protocol — JSON over WebSocket](adr-0003-wire-protocol.md) | Accepted |
 | 0004 | [Build Kickoff — Vertical Slice First](adr-0004-build-kickoff.md) | Accepted |
-| 0005 | [Agent Integration via an MCP Adapter](adr-0005-agent-integration.md) | Proposed |
+| 0005 | [Agent Integration via an MCP Adapter](adr-0005-agent-integration.md) | Accepted |
 | 0006 | [React + Tailwind + shadcn/ui for UI Chrome](adr-0006-ui-framework-react-shadcn.md) | Accepted |
-| 0007 | [Live Cursors via Ephemeral PRESENCE Fanout](adr-0007-presence-cursors.md) | Accepted |
+| 0007 | [Live Presence and Cursors via Ephemeral Fanout](adr-0007-presence-cursors.md) | Accepted |
 | 0008 | [Testing-Friendly Authentication (Auth Modes + Identity Boundary)](adr-0008-testing-friendly-auth.md) | Accepted |
 | 0009 | [Invitation Links as Signed, Expiring Capabilities](adr-0009-invite-links.md) | Accepted |
 

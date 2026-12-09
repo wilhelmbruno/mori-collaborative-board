@@ -54,6 +54,17 @@ test('owner can open an invite link from the menu', async ({ page }) => {
   await expect(input).toHaveValue(/\/invite\/.+/);
 });
 
+test('owner can create an agent token from the menu', async ({ page }) => {
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Menu' }).click();
+  await page.getByRole('menuitem', { name: 'Agent token' }).click();
+  await page.getByRole('button', { name: 'Create' }).click();
+
+  const created = page.getByTestId('created-token');
+  await expect(created).toBeVisible();
+  await expect(created).toHaveValue(/^mori_pat_/);
+});
+
 test('an invited user joins the board and appears in presence', async ({ browser }) => {
   const aliceContext = await browser.newContext();
   const alice = await aliceContext.newPage();
