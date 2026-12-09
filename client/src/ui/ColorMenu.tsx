@@ -15,6 +15,23 @@ const PALETTE = [
   '#0c8599',
 ];
 
+/**
+ * The same ten hues as `PALETTE`, tinted for shape backgrounds. Labels are
+ * drawn in black, so fills stay light enough to keep text readable.
+ */
+const FILL_PALETTE = [
+  '#e9ecef',
+  '#ced4da',
+  '#ffc9c9',
+  '#ffd8a8',
+  '#fff3bf',
+  '#b2f2bb',
+  '#a5d8ff',
+  '#d0bfff',
+  '#fcc2d7',
+  '#99e9f2',
+];
+
 type Target = 'stroke' | 'fill';
 
 /**
@@ -90,10 +107,11 @@ function PaletteRow({
   includeNone: boolean;
   onPick: (target: Target, color: string) => void;
 }) {
+  const colors = target === 'fill' ? FILL_PALETTE : PALETTE;
   return (
-    <div className="flex items-center gap-1">
+    <div className="flex items-center gap-1" data-testid={`${target}-palette`}>
       <span className="w-14 shrink-0 text-xs text-muted-foreground">{label}</span>
-      {PALETTE.map((color) => (
+      {colors.map((color) => (
         <button
           key={color}
           type="button"

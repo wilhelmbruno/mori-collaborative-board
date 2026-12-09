@@ -10,6 +10,7 @@ interface BoardElement {
   width?: number;
   height?: number;
   points?: { x: number; y: number }[];
+  fill?: { color?: string };
 }
 
 /** Read the persisted elements of the current user's board via the REST API. */
@@ -372,4 +373,38 @@ test('keyboard shortcut opens the new drawing dialog', async ({ page }) => {
   });
   await expect(page.getByRole('heading', { name: 'New drawing' })).toBeVisible();
   await expect(page.getByLabel('Drawing name')).toHaveValue('Untitled');
+});
+
+test('fill palette offers light tints of the same outline colors', async ({ page }) => {
+  await page.goto('/?as=fill-palette');
+  await page.getByRole('button', { name: 'Rectangle' }).click();
+
+  const box = await canvasBox(page);
+  const x = box.x + 220;
+  const y = box.y + 200;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x + 180, y + 110, { steps: 5 });
+  await page.mouse.up();
+
+  // Right-click selects the shape and opens the palette.
+  await page.mouse.click(x + 90, y + 55, { button: 'right' });
+  await expect(page.getByRole('menu')).toBeVisible();
+
+  const outline = page.getByTestId('stroke-palette');
+  const fill = page.getByTestId('fill-palette');
+  await expect(outline.getByRole('button')).toHaveCount(10);
+  // Fill has the ten tints plus the existing "No fill" swatch.
+  await expect(fill.getByRole('button')).toHaveCount(11);
+  await expect(outline.getByRole('button').first()).toHaveAttribute('title', '#1e1e1e');
+  await expect(fill.getByRole('button').first()).toHaveAttribute('title', '#e9ecef');
+
+  // Pick the light red tint and verify it lands on the shape's fill.
+  await page.getByTitle('#ffc9c9').click();
+  await expect
+    .poll(async () => {
+      const rect = (await boardElements(page)).find((el) => el.type === 'rectangle');
+      return rect?.fill?.color;
+    })
+    .toBe('#ffc9c9');
 });
