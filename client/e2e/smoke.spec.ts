@@ -1,8 +1,36 @@
-import { test, expect } from '@playwright/test';
+import { test, expect, type Page } from '@playwright/test';
 
 // Smoke tests for the dev-auth test harness. The server runs in `dev` auth mode
 // against a throwaway DB (see scripts/serve-test.mjs), so no identity provider
 // is needed.
+
+interface BoardElement {
+  type: string;
+  text?: string;
+  width?: number;
+  height?: number;
+  points?: { x: number; y: number }[];
+}
+
+/** Read the persisted elements of the current user's board via the REST API. */
+async function boardElements(page: Page): Promise<BoardElement[]> {
+  return page.evaluate(async () => {
+    const as = new URLSearchParams(location.search).get('as');
+    const q = as ? `?as=${encodeURIComponent(as)}` : '';
+    const boards = (await (await fetch(`/api/boards${q}`)).json()) as { id: string }[];
+    if (boards.length === 0) return [];
+    const board = (await (await fetch(`/api/boards/${boards[0].id}${q}`)).json()) as {
+      elements: BoardElement[];
+    };
+    return board.elements;
+  });
+}
+
+async function canvasBox(page: Page): Promise<{ x: number; y: number }> {
+  const box = await page.locator('canvas').boundingBox();
+  if (!box) throw new Error('canvas has no bounding box');
+  return box;
+}
 
 test('loads and shows the tool bar in dev auth', async ({ page }) => {
   await page.goto('/');
@@ -94,4 +122,79 @@ test('an invited user joins the board and appears in presence', async ({ browser
 
   await aliceContext.close();
   await bobContext.close();
+});
+
+test('text tool creates a text element and returns to select', async ({ page }) => {
+  await page.goto('/?as=text-tool');
+  await page.getByRole('button', { name: 'Text' }).click();
+  await expect(page.getByRole('button', { name: 'Text' })).toHaveAttribute('aria-pressed', 'true');
+
+  const box = await canvasBox(page);
+  await page.mouse.click(box.x + 160, box.y + 140);
+
+  const editor = page.locator('textarea');
+  await expect(editor).toBeVisible();
+  await expect(editor).toBeFocused();
+
+  await editor.fill('Hello Mori');
+  await editor.press('Enter');
+  await expect(editor).toHaveCount(0);
+
+  // Drawing a text element switches back to the select tool.
+  await expect(page.getByRole('button', { name: 'Select' })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
+
+  await expect
+    .poll(async () => (await boardElements(page)).find((el) => el.type === 'text')?.text)
+    .toBe('Hello Mori');
+});
+
+test('shift constrains rectangles to squares and returns to select', async ({ page }) => {
+  await page.goto('/?as=shift-box');
+  await page.getByRole('button', { name: 'Rectangle' }).click();
+
+  const box = await canvasBox(page);
+  await page.keyboard.down('Shift');
+  await page.mouse.move(box.x + 200, box.y + 200);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 280, box.y + 230, { steps: 5 });
+  await page.mouse.up();
+  await page.keyboard.up('Shift');
+
+  await expect(page.getByRole('button', { name: 'Select' })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
+
+  await expect
+    .poll(async () => {
+      const rect = (await boardElements(page)).find((el) => el.type === 'rectangle');
+      if (!rect || rect.width === undefined || rect.height === undefined) return null;
+      return Math.round(Math.abs(rect.width) - Math.abs(rect.height));
+    })
+    .toBe(0);
+});
+
+test('shift snaps line angles to 45 degree increments', async ({ page }) => {
+  await page.goto('/?as=shift-line');
+  await page.getByRole('button', { name: 'Line' }).click();
+
+  const box = await canvasBox(page);
+  await page.keyboard.down('Shift');
+  await page.mouse.move(box.x + 200, box.y + 300);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 280, box.y + 330, { steps: 5 });
+  await page.mouse.up();
+  await page.keyboard.up('Shift');
+
+  await expect
+    .poll(async () => {
+      const line = (await boardElements(page)).find((el) => el.type === 'line');
+      if (!line || !line.points || line.points.length < 2) return null;
+      // A ~20° drag snaps to horizontal, so both endpoints share a y value.
+      return Math.round(Math.abs(line.points[1].y - line.points[0].y));
+    })
+    .toBe(0);
 });

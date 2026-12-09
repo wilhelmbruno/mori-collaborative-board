@@ -78,6 +78,8 @@ export interface CanvasHandlers {
   onContextMenu: (request: { x: number; y: number; ids: string[] }) => void;
   /** Pointer moved over the board, in board coordinates (ephemeral presence). */
   onCursorMove?: (point: Point) => void;
+  /** The canvas requests a different active tool (e.g. back to select after drawing). */
+  onToolChange?: (tool: Tool) => void;
 }
 
 type Mode = 'idle' | 'draw' | 'move' | 'marquee' | 'resize';
@@ -725,6 +727,7 @@ export class BoardCanvas {
       left: at.x - 2,
       top: at.y - 2,
       onCommit: (value) => {
+        this.handlers.onToolChange?.('select');
         if (value === '') return;
         this.handlers.onCreate({ kind: 'text', at, text: value });
       },
@@ -883,8 +886,14 @@ export class BoardCanvas {
     });
     editor.addEventListener('blur', () => finish(true));
 
-    editor.focus();
-    if (initial) editor.select();
+    // Focus on the next frame: the originating mousedown's default focus
+    // handling would otherwise steal focus straight back and blur the editor,
+    // committing it immediately (with an empty value for new text).
+    requestAnimationFrame(() => {
+      if (this.inlineEditor !== editor) return;
+      editor.focus();
+      if (initial) editor.select();
+    });
   }
 
   private onDown = (event: MouseEvent): void => {
@@ -896,6 +905,9 @@ export class BoardCanvas {
         this.onSelectDown(event, point);
         return;
       case 'text':
+        // Prevent the mousedown default action from moving focus away from the
+        // inline editor we are about to create.
+        event.preventDefault();
         this.beginNewText(point);
         return;
       case 'eraser': {
@@ -906,8 +918,28 @@ export class BoardCanvas {
       default:
         this.mode = 'draw';
         this.start = point;
-        this.current = point;
+        this.current = this.constrainDraw(point, point, this.tool, event.shiftKey);
     }
+  };
+
+  /** Apply Shift constraints: squares/circles for boxes, 45° snapping for lines. */
+  private constrainDraw(from: Point, to: Point, tool: Tool, shift: boolean): Point {
+    if (!shift) return to;
+    const dx = to.x - from.x;
+    const dy = to.y - from.y;
+    if (tool === 'rectangle' || tool === 'ellipse') {
+      const size = Math.max(Math.abs(dx), Math.abs(dy));
+      const signX = dx < 0 ? -1 : 1;
+      const signY = dy < 0 ? -1 : 1;
+      return { x: from.x + signX * size, y: from.y + signY * size };
+    }
+    if (tool === 'line' || tool === 'arrow') {
+      const step = Math.PI / 4;
+      const snapped = Math.round(Math.atan2(dy, dx) / step) * step;
+      const length = Math.hypot(dx, dy);
+      return { x: from.x + Math.cos(snapped) * length, y: from.y + Math.sin(snapped) * length };
+    }
+    return to;
   };
 
   private onSelectDown(event: MouseEvent, point: Point): void {
@@ -980,7 +1012,11 @@ export class BoardCanvas {
       if (this.tool === 'select') this.updateCursor(point);
       return;
     }
-    this.current = point;
+    if (this.mode === 'draw' && this.start) {
+      this.current = this.constrainDraw(this.start, point, this.tool, event.shiftKey);
+    } else {
+      this.current = point;
+    }
     if (this.mode === 'move') this.applyMove(point);
     else if (this.mode === 'resize') this.applyResize(point);
     this.render();
@@ -1012,10 +1048,12 @@ export class BoardCanvas {
       const rect = normalize(from, to);
       if (rect.width >= 2 && rect.height >= 2) {
         this.handlers.onCreate({ kind: 'box', shape: this.tool, rect });
+        this.handlers.onToolChange?.('select');
       }
     } else if (this.tool === 'line' || this.tool === 'arrow') {
       if (distance(from, to) >= 2) {
         this.handlers.onCreate({ kind: 'line', from, to, arrow: this.tool === 'arrow' });
+        this.handlers.onToolChange?.('select');
       }
     }
   }

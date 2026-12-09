@@ -270,6 +270,7 @@ async function main(): Promise<void> {
         for (const element of changed) send({ op: 'upsert_element', element });
       });
     },
+    onToolChange: (tool) => tools.set(tool),
   });
 
   const applyEdit = (edit: Edit): void => {
