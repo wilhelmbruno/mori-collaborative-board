@@ -126,6 +126,39 @@ impl FromRequestParts<Arc<AppState>> for CurrentUser {
                     .session
                     .verify(&token)
                     .ok_or(StatusCode::UNAUTHORIZED)?;
+
+                // A session can outlive its users row (DB reset/restore). Recreate it
+                // lazily when the session carries a stable provider identity.
+                let exists = state
+                    .storage
+                    .user_exists(payload.user_id)
+                    .await
+                    .map_err(|err| {
+                        tracing::error!(error = %err, "failed to check session user");
+                        StatusCode::INTERNAL_SERVER_ERROR
+                    })?;
+                if !exists {
+                    let (Some(issuer), Some(subject)) =
+                        (payload.issuer.as_deref(), payload.subject.as_deref())
+                    else {
+                        // Older sessions predate issuer/subject; force a fresh login.
+                        return Err(StatusCode::UNAUTHORIZED);
+                    };
+                    state
+                        .storage
+                        .upsert_user(&User {
+                            id: payload.user_id,
+                            issuer: issuer.to_string(),
+                            subject: subject.to_string(),
+                            display_name: payload.display_name.clone(),
+                        })
+                        .await
+                        .map_err(|err| {
+                            tracing::error!(error = %err, "failed to recreate session user");
+                            StatusCode::INTERNAL_SERVER_ERROR
+                        })?;
+                }
+
                 Principal {
                     user_id: payload.user_id,
                     display_name: payload.display_name,
@@ -311,6 +344,11 @@ pub struct SessionPayload {
     pub user_id: Uuid,
     pub display_name: String,
     pub exp: i64,
+    /// Stable provider identity, so a missing users row can be recreated.
+    #[serde(default)]
+    pub issuer: Option<String>,
+    #[serde(default)]
+    pub subject: Option<String>,
 }
 
 impl OidcProvider {
@@ -358,11 +396,20 @@ impl SessionSigner {
         URL_SAFE_NO_PAD.decode(body).ok()
     }
 
-    pub fn issue(&self, user_id: Uuid, display_name: &str, ttl_secs: i64) -> String {
+    pub fn issue(
+        &self,
+        user_id: Uuid,
+        display_name: &str,
+        issuer: &str,
+        subject: &str,
+        ttl_secs: i64,
+    ) -> String {
         let payload = SessionPayload {
             user_id,
             display_name: display_name.to_string(),
             exp: Utc::now().timestamp() + ttl_secs,
+            issuer: Some(issuer.to_string()),
+            subject: Some(subject.to_string()),
         };
         let json = serde_json::to_vec(&payload).expect("serialize session payload");
         self.sign_bytes(&json)
@@ -480,14 +527,16 @@ mod tests {
     fn session_roundtrip_and_tamper() {
         let signer = SessionSigner::new("secret");
         let id = Uuid::new_v4();
-        let token = signer.issue(id, "Alice", 60);
+        let token = signer.issue(id, "Alice", "issuer", "subject", 60);
 
         let payload = signer.verify(&token).expect("valid token");
         assert_eq!(payload.user_id, id);
         assert_eq!(payload.display_name, "Alice");
+        assert_eq!(payload.issuer.as_deref(), Some("issuer"));
+        assert_eq!(payload.subject.as_deref(), Some("subject"));
 
         assert!(signer.verify(&format!("{token}x")).is_none(), "tampered");
-        let expired = signer.issue(id, "Alice", -10);
+        let expired = signer.issue(id, "Alice", "issuer", "subject", -10);
         assert!(signer.verify(&expired).is_none(), "expired");
     }
 

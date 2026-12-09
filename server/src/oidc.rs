@@ -126,10 +126,11 @@ pub async fn callback(
     }
 
     match complete_login(&state, provider, &code, &auth_state).await {
-        Ok((user_id, display_name)) => {
-            let session = provider
-                .session
-                .issue(user_id, &display_name, SESSION_TTL_SECS);
+        Ok((user_id, display_name, issuer, subject)) => {
+            let session =
+                provider
+                    .session
+                    .issue(user_id, &display_name, &issuer, &subject, SESSION_TTL_SECS);
             let target = auth_state.return_to.as_deref().unwrap_or("/");
             let mut res = Redirect::to(target).into_response();
             append_cookie(
@@ -216,7 +217,7 @@ async fn complete_login(
     provider: &OidcProvider,
     code: &str,
     auth_state: &AuthState,
-) -> Result<(Uuid, String), String> {
+) -> Result<(Uuid, String, String, String), String> {
     let redirect_uri = redirect_uri(provider);
     let form = [
         ("grant_type", "authorization_code"),
@@ -264,7 +265,7 @@ async fn complete_login(
         .await
         .map_err(|err| format!("storage error: {err}"))?;
 
-    Ok((user_id, display_name))
+    Ok((user_id, display_name, claims.iss, claims.sub))
 }
 
 async fn verify_id_token(

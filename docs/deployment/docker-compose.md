@@ -146,5 +146,8 @@ schema changes to explicit migrations (a later step).
 - The server is a single writer for now. Run **one** `mori` replica; use Postgres
   for durability. Horizontal scale-out needs a shared fanout/sticky sessions
   (see `openshift.md`).
+- `docker compose down -v` wipes Postgres. Valid browser session cookies then
+  have no user row; current sessions are rejected and you must log in again
+  (new sessions can lazily recreate the user row).
 - The client is served from the same origin as the API/WebSocket, so no CORS
   configuration is needed.

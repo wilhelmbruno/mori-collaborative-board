@@ -55,6 +55,7 @@ Notes:
 - After a successful login the server issues a **session cookie** (secure, `HttpOnly`, `SameSite=Lax`, signed with a server secret).
 - The WebSocket upgrade validates this session; the connection is then bound to the authenticated user identity.
 - Session secret comes from `MORI_SESSION_SECRET` and must be stable across restarts (store in a Secret) so cookies remain valid.
+- Sessions carry the provider `issuer`/`subject`. On each authenticated request the server checks the internal user row exists; if it is missing (DB reset/restore) and the session has the identity, the row is **recreated lazily**. Older sessions without issuer/subject are rejected with `401`, forcing one fresh login.
 - `GET /auth/login` starts the flow; `GET /auth/logout` clears the cookie (and is provider-agnostic — it does not yet perform RP-initiated logout at the IdP).
 
 ### Client behavior

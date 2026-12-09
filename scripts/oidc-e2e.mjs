@@ -231,6 +231,14 @@ async function main() {
     const sessionCookie = cookieValue(callback.headers.getSetCookie(), 'mori_session');
     assert(sessionCookie, 'callback sets the session cookie');
 
+    // The session carries the stable provider identity so a missing users row
+    // (e.g. after a database restore) can be recreated lazily.
+    const sessionPayload = JSON.parse(
+      Buffer.from(sessionCookie.split('.')[0], 'base64url').toString('utf8'),
+    );
+    assert(sessionPayload.issuer === ISSUER, 'session carries the issuer');
+    assert(sessionPayload.subject === 'user-1', 'session carries the subject');
+
     // Session authorizes the API.
     const boards = await fetch(`${MORI}/api/boards`, {
       headers: { cookie: `mori_session=${sessionCookie}` },

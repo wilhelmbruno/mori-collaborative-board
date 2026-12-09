@@ -385,6 +385,14 @@ impl Storage for PostgresStorage {
         sqlx::query("SELECT 1").execute(&self.pool).await?;
         Ok(())
     }
+
+    async fn user_exists(&self, user_id: Uuid) -> Result<bool, StorageError> {
+        let exists: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM users WHERE id = $1)")
+            .bind(user_id)
+            .fetch_one(&self.pool)
+            .await?;
+        Ok(exists)
+    }
 }
 
 #[cfg(test)]

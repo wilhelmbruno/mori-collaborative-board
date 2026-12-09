@@ -147,6 +147,9 @@ pub trait Storage: Send + Sync {
 
     /// Readiness probe: confirm the backing store is reachable.
     async fn health(&self) -> Result<(), StorageError>;
+
+    /// Whether an internal user record exists for this id.
+    async fn user_exists(&self, user_id: Uuid) -> Result<bool, StorageError>;
 }
 
 /// SQLite-backed storage.
@@ -545,6 +548,14 @@ impl Storage for SqliteStorage {
         sqlx::query("SELECT 1").execute(&self.pool).await?;
         Ok(())
     }
+
+    async fn user_exists(&self, user_id: Uuid) -> Result<bool, StorageError> {
+        let exists: Option<i64> = sqlx::query_scalar("SELECT 1 FROM users WHERE id = ?")
+            .bind(user_id.to_string())
+            .fetch_optional(&self.pool)
+            .await?;
+        Ok(exists.is_some())
+    }
 }
 
 pub(crate) fn default_schema() -> String {
@@ -591,6 +602,8 @@ mod tests {
 
         let mut board = storage.create_board(user_id, "Untitled").await.unwrap();
         assert!(storage.list_boards(user_id).await.unwrap().len() == 1);
+        assert!(storage.user_exists(user_id).await.unwrap());
+        assert!(!storage.user_exists(Uuid::new_v4()).await.unwrap());
 
         board
             .elements
