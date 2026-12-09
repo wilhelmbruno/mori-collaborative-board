@@ -22,5 +22,8 @@ client/test-results/
 client/playwright-report/
 client/.playwright/
 
+# Packed npm artifacts
+*.tgz
+
 # OS
 .DS_Store

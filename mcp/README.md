@@ -14,7 +14,9 @@ In the Mori web UI: **menu (top-left) → Agent token → Create**. Prefer a
 
 The token looks like `mori_pat_…` and acts as you, so treat it like a password.
 
-## 2. Build
+## 2. Get the adapter
+
+From this repo (source):
 
 ```sh
 cd mcp
@@ -22,7 +24,7 @@ npm ci
 npm run build
 ```
 
-This emits `mcp/dist/index.js`.
+This emits `mcp/dist/index.js`. Alternatively, install the published package (public npm, a private registry, or a tarball — see **`PUBLISHING.md`**) and use `npx`/the `mori-mcp` binary.
 
 ## 3. Configure the agent host
 
@@ -56,6 +58,26 @@ Add a context server in Zed settings (**Settings → AI → MCP Servers → Add 
 ```
 
 Zed surfaces MCP **tools**; `mori://` **resources** are available to hosts that support them. Check the indicator dot under Settings → AI → MCP Servers to confirm the server is active.
+
+If you publish the package, the config is just:
+
+```json
+{
+  "context_servers": {
+    "mori": {
+      "command": "npx",
+      "args": ["-y", "mori-mcp@0.1.0"],
+      "env": {
+        "MORI_URL": "http://localhost:3000",
+        "MORI_API_TOKEN": "mori_pat_...",
+        "MORI_BOARD_ID": "<board-id>"
+      }
+    }
+  }
+}
+```
+
+For a private registry or a self-hosted tarball, see **`PUBLISHING.md`**.
 
 ### Claude Desktop
 

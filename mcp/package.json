@@ -1,16 +1,33 @@
 {
   "name": "mori-mcp",
   "version": "0.1.0",
-  "private": true,
   "type": "module",
   "description": "MCP (stdio) adapter for Mori boards",
+  "license": "UNLICENSED",
+  "keywords": [
+    "mcp",
+    "model-context-protocol",
+    "mori",
+    "whiteboard",
+    "drawing",
+    "ai",
+    "agent"
+  ],
   "bin": {
     "mori-mcp": "dist/index.js"
+  },
+  "files": [
+    "dist",
+    "PUBLISHING.md"
+  ],
+  "engines": {
+    "node": ">=20"
   },
   "scripts": {
     "build": "tsc",
     "typecheck": "tsc --noEmit",
-    "start": "node dist/index.js"
+    "start": "node dist/index.js",
+    "prepack": "npm run build"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",

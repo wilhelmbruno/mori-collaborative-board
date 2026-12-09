@@ -76,6 +76,7 @@ This describes how changes are validated automatically and shipped as the single
 | `cd mcp && npm ci` | Install MCP adapter deps (lockfile-exact) |
 | `cd mcp && npm run build` | Build `mcp/dist` |
 | `node scripts/mcp-e2e.mjs` | MCP adapter end-to-end (stdio → tools → edits → resources) |
+| `cd mcp && npm pack` | Build and produce `mori-mcp-<version>.tgz` for distribution |
 | `cd client && npx playwright install chromium` | Install the browser (cache this) |
 | `cd client && npm run e2e` | Playwright UI tests |
 
@@ -89,6 +90,15 @@ This describes how changes are validated automatically and shipped as the single
 
 - **On every PR:** fmt, typecheck, `cargo test`, client build, `scripts/e2e.mjs`, `scripts/oidc-e2e.mjs`, MCP build, `scripts/mcp-e2e.mjs`, Playwright.
 - **On main / release:** additionally build & push the image; deploy to staging.
+
+### Publishing the MCP package (optional)
+
+The adapter is distributed separately from the server image (see `../../mcp/PUBLISHING.md`):
+
+- On every PR/main build, run `cd mcp && npm pack` and keep the `.tgz` as a CI artifact.
+- On release tags, publish to your registry (`npm publish --registry <private>`) or upload the tarball to your artifact store.
+- Keep registry credentials in CI secrets; never bake them into the package.
+- Public npm requires a chosen license and a unique/scoped package name.
 
 ## Example workflow (GitHub Actions)
 

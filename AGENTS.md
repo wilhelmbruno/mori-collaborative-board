@@ -79,7 +79,7 @@ mori/
 - **Wire protocol details:** `docs/architecture/protocol.md`
 - **Data layer / persistence:** `docs/architecture/data-layer.md`
 - **Board JSON format:** `docs/architecture/board-format.md`
-- **Agent integration (MCP):** `docs/architecture/agent-integration.md` (adapter usage: `mcp/README.md`)
+- **Agent integration (MCP):** `docs/architecture/agent-integration.md` (adapter usage: `mcp/README.md`; distribution: `mcp/PUBLISHING.md`)
 - **Deployment / OpenShift:** `docs/deployment/openshift.md`
 - **Container image strategy:** `docs/deployment/image.md`
 - **CI/CD & testing:** `docs/deployment/ci-cd.md`
