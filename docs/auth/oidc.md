@@ -96,6 +96,28 @@ OIDC session cookies only work in a browser. Non-browser clients — notably the
 - The issuer URL is typically `https://login.microsoftonline.com/<tenant-id>/v2.0`.
 - Claims of interest: `sub` (stable user id), `preferred_username` or `email`, `name`, and `oid` (Entra's object id — a good stable external identity to key users on).
 
+## Local development
+
+`MORI_PUBLIC_URL` determines the callback the server sends to the provider, so it must match the **origin the browser is actually using**, and that exact URL must be registered as a redirect URI:
+
+| Setup | Browser origin | `MORI_PUBLIC_URL` | Registered redirect URI |
+|---|---|---|---|
+| Single origin (recommended) | `http://localhost:3000` | `http://localhost:3000` | `http://localhost:3000/auth/callback` |
+| Vite dev server | `http://localhost:5173` | `http://localhost:5173` | `http://localhost:5173/auth/callback` |
+
+- **Single origin:** `npm run build` in `client/`, then run the server on `:3000` and browse `http://localhost:3000`.
+- **Vite dev:** run the server on `:3000` and `npm run dev` in `client/`. The Vite proxy forwards `/api`, `/auth`, and `/ws` to the server. (If `/auth` is not proxied, `/auth/login` falls through to Vite's SPA fallback and returns a blank `200` page.)
+- Entra ID allows `http://localhost` redirect URIs during development (the localhost exception); production must use HTTPS.
+- Rust does **not** load `.env` automatically. Export the variables in your shell (or use a tool like `direnv`); `.env-example` is a template only.
+
+**Quick diagnostic:**
+
+```sh
+curl -i http://localhost:3000/auth/login
+```
+
+Expect a redirect (`303`) whose `location` points at your provider (e.g. `https://login.microsoftonline.com/.../oauth2/v2.0/authorize`). A `200` with `text/html` means the request never reached the auth route — you are hitting the client dev server or a stale server binary. Rebuild the server (`cd server && cargo run`) and, under Vite, make sure `/auth` is proxied.
+
 ## Mapping provider identity to Mori users
 
 - Use a **stable, provider-scoped identifier** (Entra `oid`, or the OIDC `sub`) as the canonical external user key.

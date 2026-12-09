@@ -55,7 +55,7 @@ mori/
 ## Development commands
 
 - **Run the server:** `cd server && cargo run` (listens on `:3000`, SQLite at `server/mori.db`). Env: `MORI_AUTH_MODE` (`dev`/`oidc`), `MORI_ENV` (`production` guards dev auth), `MORI_DATABASE_URL`, `MORI_BIND`, `MORI_STATIC_DIR`, `MORI_DEV_USER_ID`, `MORI_DEV_USER_NAME`.
-- **Run the client (dev, hot reload):** `cd client && npm run dev` (proxies `/api` and `/ws` to `:3000`).
+- **Run the client (dev, hot reload):** `cd client && npm run dev` (proxies `/api`, `/auth`, and `/ws` to `:3000`). For OIDC in dev, set `MORI_PUBLIC_URL` to the origin you browse (see `docs/auth/oidc.md`).
 - **Build the client:** `cd client && npm run build` (emits `client/dist`, served by the server).
 - **Server tests:** `cd server && cargo test`.
 - **Client typecheck/build:** `cd client && npm run typecheck`.

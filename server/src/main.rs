@@ -65,6 +65,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 tracing::info!(
                     issuer = %provider.metadata.issuer,
                     authorization_endpoint = %provider.metadata.authorization_endpoint,
+                    public_url = %provider.config.public_url,
                     "OIDC provider discovered"
                 );
                 Some(Arc::new(provider))
