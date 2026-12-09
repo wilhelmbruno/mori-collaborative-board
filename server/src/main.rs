@@ -7,7 +7,7 @@ use tokio::net::TcpListener;
 use uuid::Uuid;
 
 use mori_server::app::{self, AppState};
-use mori_server::auth::{AuthConfig, AuthMode};
+use mori_server::auth::{discover, AuthConfig, AuthMode, OidcConfig};
 use mori_server::rooms::Rooms;
 use mori_server::storage::{SqliteStorage, Storage, User};
 
@@ -54,6 +54,33 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         env::var("MORI_DATABASE_URL").unwrap_or_else(|_| "sqlite://mori.db".to_string());
     let static_dir = env::var("MORI_STATIC_DIR").unwrap_or_else(|_| "../client/dist".to_string());
 
+    // In OIDC mode, discover and validate the provider before serving.
+    let oidc = if auth_mode == AuthMode::Oidc {
+        let config = match OidcConfig::from_env() {
+            Ok(config) => config,
+            Err(err) => {
+                eprintln!("OIDC configuration error: {err}");
+                std::process::exit(2);
+            }
+        };
+        match discover(config).await {
+            Ok(provider) => {
+                tracing::info!(
+                    issuer = %provider.metadata.issuer,
+                    authorization_endpoint = %provider.metadata.authorization_endpoint,
+                    "OIDC provider discovered"
+                );
+                Some(Arc::new(provider))
+            }
+            Err(err) => {
+                eprintln!("OIDC discovery failed: {err}");
+                std::process::exit(2);
+            }
+        }
+    } else {
+        None
+    };
+
     let default_user_id = env::var("MORI_DEV_USER_ID")
         .ok()
         .and_then(|s| Uuid::parse_str(&s).ok())
@@ -79,6 +106,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             default_user_id,
             default_user_name,
         },
+        oidc,
     });
 
     let app = app::router(state, &static_dir);

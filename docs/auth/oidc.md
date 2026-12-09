@@ -71,10 +71,13 @@ OIDC session cookies only work in a browser. Non-browser clients — notably the
 
 | Setting | Description |
 |---|---|
-| `MORI_OIDC_ISSUER_URL` | Provider issuer; used for OIDC discovery (`/.well-known/openid-configuration`) |
+| `MORI_OIDC_ISSUER_URL` | Provider issuer; used to derive the discovery URL (`<issuer>/.well-known/openid-configuration`) |
+| `MORI_OIDC_WELL_KNOWN_URL` | Optional: full discovery URL, overrides deriving it from the issuer |
 | `MORI_OIDC_CLIENT_ID` | Client ID from the IdP app registration |
 | `MORI_OIDC_CLIENT_SECRET` | Client secret (confidential flow) |
-| `MORI_PUBLIC_URL` | Public base URL; drives the callback/redirect URL |
+| `MORI_OIDC_SCOPES` | Optional scopes (default `openid profile email`) |
+| `MORI_PUBLIC_URL` | Public base URL; drives the callback/redirect URL (`<public>/auth/callback`) |
+| `MORI_SESSION_SECRET` | Secret used to sign/validate the session cookie (required in OIDC mode) |
 | `MORI_AUTH_MODE` | `oidc` (production) or `dev` (dev/test/CI). See Auth modes. |
 | `MORI_ENV` | `production` guards against accidentally enabling dev auth |
 

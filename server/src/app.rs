@@ -14,7 +14,7 @@ use tower_http::services::{ServeDir, ServeFile};
 use tower_http::trace::TraceLayer;
 use uuid::Uuid;
 
-use crate::auth::{AuthConfig, CurrentUser};
+use crate::auth::{AuthConfig, CurrentUser, OidcProvider};
 use crate::model::Board;
 use crate::rooms::Rooms;
 use crate::storage::{BoardSummary, Storage};
@@ -25,6 +25,8 @@ pub struct AppState {
     pub storage: Arc<dyn Storage>,
     pub rooms: Rooms,
     pub auth: AuthConfig,
+    /// Present when `MORI_AUTH_MODE=oidc`; provider discovered at startup.
+    pub oidc: Option<Arc<OidcProvider>>,
 }
 
 /// Build the router.
