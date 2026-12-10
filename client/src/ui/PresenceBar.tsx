@@ -1,4 +1,5 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Bot } from 'lucide-react';
 
 import type { Participant } from '@/protocol';
 import { Badge } from '@/components/ui/badge';
@@ -22,6 +23,7 @@ interface Entry {
   initials: string;
   color: string;
   isCurrent: boolean;
+  kind: 'user' | 'agent';
 }
 
 type Layout = { mode: 'full' | 'compact'; visible: number };
@@ -143,38 +145,50 @@ export function PresenceBar({ participants, currentUserId, appearance }: Presenc
 }
 
 function NameBadge({ entry }: { entry: Entry }) {
+  const isAgent = entry.kind === 'agent';
   return (
     <Badge
-      variant="secondary"
+      variant={isAgent ? 'outline' : 'secondary'}
+      data-kind={entry.kind}
       className={cn(
         'pointer-events-auto shrink-0 gap-1.5 font-normal',
         entry.isCurrent && 'ring-1 ring-foreground/20',
       )}
-      title={entry.isCurrent ? `${entry.name} (you)` : entry.name}
+      title={entryTitle(entry)}
       aria-current={entry.isCurrent ? 'true' : undefined}
     >
-      <UserDot color={entry.color} />
+      {isAgent ? <Bot className="h-3 w-3 shrink-0" aria-hidden /> : <UserDot color={entry.color} />}
       <span className="max-w-[12rem] truncate">{entry.name}</span>
     </Badge>
   );
 }
 
 function InitialsBadge({ entry }: { entry: Entry }) {
+  const isAgent = entry.kind === 'agent';
   return (
     <Badge
-      variant="secondary"
+      variant={isAgent ? 'outline' : 'secondary'}
+      data-kind={entry.kind}
       className={cn(
         'pointer-events-auto shrink-0 gap-1 px-2 font-normal',
         entry.isCurrent && 'ring-1 ring-foreground/20',
       )}
-      title={entry.isCurrent ? `${entry.name} (you)` : entry.name}
-      aria-label={entry.name}
+      title={entryTitle(entry)}
+      aria-label={entryTitle(entry)}
       aria-current={entry.isCurrent ? 'true' : undefined}
     >
-      <UserDot color={entry.color} />
+      {isAgent ? <Bot className="h-3 w-3 shrink-0" aria-hidden /> : <UserDot color={entry.color} />}
       <span>{entry.initials}</span>
     </Badge>
   );
+}
+
+/** Tooltip/accessible name: mark agents, and mark the current user. */
+function entryTitle(entry: Entry): string {
+  const suffix = [entry.kind === 'agent' ? 'agent' : null, entry.isCurrent ? 'you' : null]
+    .filter(Boolean)
+    .join(', ');
+  return suffix ? `${entry.name} (${suffix})` : entry.name;
 }
 
 function UserDot({ color }: { color: string }) {
@@ -205,22 +219,26 @@ function buildEntries(
   currentUserId: string,
   appearance: UserColorTheme,
 ): Entry[] {
-  // One badge per user: several tabs from the same user collapse into one.
-  const byUser = new Map<string, Participant>();
+  // One badge per user per kind: several tabs from the same user collapse into
+  // one, but an agent acting for that user keeps its own badge.
+  const byKey = new Map<string, Participant>();
   for (const participant of participants) {
-    if (!byUser.has(participant.userId)) byUser.set(participant.userId, participant);
+    const key = `${participant.userId}:${participant.kind ?? 'user'}`;
+    if (!byKey.has(key)) byKey.set(key, participant);
   }
 
-  const entries: Entry[] = [...byUser.values()].map((participant) => ({
+  const entries: Entry[] = [...byKey.values()].map((participant) => ({
     userId: participant.userId,
     name: participant.displayName,
     initials: initialsFor(participant.displayName),
     color: userColor(participant.userId, appearance),
     isCurrent: participant.userId === currentUserId,
+    kind: participant.kind ?? 'user',
   }));
 
   entries.sort((a, b) => {
     if (a.isCurrent !== b.isCurrent) return a.isCurrent ? -1 : 1;
+    if (a.kind !== b.kind) return a.kind === 'user' ? -1 : 1;
     return a.name.localeCompare(b.name);
   });
   return entries;

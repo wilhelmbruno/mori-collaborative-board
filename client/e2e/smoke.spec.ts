@@ -75,6 +75,23 @@ test('shows the current user in the presence bar', async ({ page }) => {
   await expect(presence.locator('[aria-current="true"]')).toHaveCount(1);
 });
 
+test('an agent connection brings its own presence badge', async ({ page }) => {
+  await page.goto('/?as=presence-agent');
+  const presence = page.getByTestId('presence-visible');
+  await expect(presence.locator('[data-kind="user"]')).toHaveCount(1);
+  await expect(presence.locator('[data-kind="agent"]')).toHaveCount(0);
+
+  const agent = await connectAgent(page);
+  try {
+    // The agent acts for the same user, but keeps a distinct badge.
+    await expect(presence.locator('[data-kind="agent"]')).toHaveCount(1);
+    await expect(presence.locator('[data-kind="user"]')).toHaveCount(1);
+  } finally {
+    agent.close();
+  }
+  await expect(presence.locator('[data-kind="agent"]')).toHaveCount(0);
+});
+
 test('collapses presence badges to initials when space is tight', async ({ page }) => {
   await page.setViewportSize({ width: 420, height: 700 });
   await page.goto('/?as=Alexandria-Cassandra-Montgomery');
