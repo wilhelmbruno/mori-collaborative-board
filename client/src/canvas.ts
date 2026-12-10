@@ -8,6 +8,7 @@ import type {
   Fill,
   Point,
   Rectangle,
+  Text,
   TextStyle,
 } from './model/board';
 import type { Tool, BuiltInTool } from './tools';
@@ -32,6 +33,9 @@ const MIN_SIZE = 4;
 const LABEL_MIN_FONT = 6;
 const LABEL_LINE_HEIGHT = 1.2;
 const LABEL_PADDING = 6;
+
+/** Line spacing for explicit `\n` breaks in standalone text. */
+const TEXT_LINE_HEIGHT = 1.2;
 
 /** Offscreen context used for text measurement. */
 let measureCtx: CanvasRenderingContext2D | null = null;
@@ -74,6 +78,29 @@ interface LabelLayout {
   size: number;
   lines: string[];
   lineHeight: number;
+}
+
+/** Measured extent of a standalone text element, including explicit newlines. */
+function textMetrics(element: Text): { width: number; height: number; lineHeight: number } {
+  const size = element.fontSize ?? 20;
+  const lineHeight = size * TEXT_LINE_HEIGHT;
+  const lines = element.text.split('\n');
+  let width = 0;
+  let ascent = size * 0.8;
+  let descent = size * 0.2;
+  for (let i = 0; i < lines.length; i++) {
+    const extent = measureText({ ...element, text: lines[i] ?? '' });
+    width = Math.max(width, extent.width);
+    if (i === 0) {
+      ascent = extent.ascent;
+      descent = extent.descent;
+    }
+  }
+  return {
+    width,
+    height: Math.max(1, lines.length - 1) * lineHeight + ascent + descent,
+    lineHeight,
+  };
 }
 
 /**
@@ -274,12 +301,12 @@ function elementBounds(element: Element): DragRect {
     case 'line':
       return bbox(element.points);
     case 'text': {
-      const extent = measureText(element);
+      const extent = textMetrics(element);
       return {
         x: element.x,
         y: element.y,
         width: element.width ?? extent.width,
-        height: element.height ?? extent.ascent + extent.descent,
+        height: element.height ?? extent.height,
       };
     }
     case 'freehand':
@@ -365,9 +392,9 @@ function scaleElement(element: Element, from: DragRect, to: DragRect): Element {
     }
     case 'text': {
       const size = element.fontSize ?? 20;
-      const extent = measureText(element);
+      const extent = textMetrics(element);
       const baseWidth = element.width ?? extent.width;
-      const baseHeight = element.height ?? extent.ascent + extent.descent;
+      const baseHeight = element.height ?? extent.height;
       return {
         ...element,
         x: mx(element.x),
@@ -939,6 +966,7 @@ export class BoardCanvas {
       align: 'left',
       left: at.x - 2,
       top: at.y - 2,
+      multiline: true,
       onCommit: (value) => {
         this.handlers.onToolChange?.('select');
         if (value === '') return;
@@ -961,6 +989,7 @@ export class BoardCanvas {
       align: 'left',
       left: element.x - 2,
       top: element.y - 2,
+      multiline: true,
       hide: { id: element.id, label: false },
       onCommit: (value) => {
         if (value === '') {
@@ -1034,6 +1063,8 @@ export class BoardCanvas {
     center?: Point;
     /** Wrap the editor (and shrink its font) to fit this content area. */
     wrap?: { width: number; height: number };
+    /** Allow explicit `\n` line breaks (standalone text and shape labels). */
+    multiline?: boolean;
     hide?: { id: string; label: boolean };
     onCommit: (value: string) => void;
   }): void {
@@ -1044,24 +1075,35 @@ export class BoardCanvas {
     if (this.editing) this.render();
 
     const { fontSize, fontFamily, initial, wrap } = opts;
+    const multiline = !!opts.multiline || !!wrap;
     const minWidth = 60;
     const initialLayout = wrap
       ? layoutLabel({ text: initial || ' ', fontSize, fontFamily }, wrap.width, wrap.height)
       : null;
     const displaySize = initialLayout?.size ?? fontSize;
+    const initialLines = initial.split('\n');
+    const measureLine = (line: string) =>
+      measureText({ text: line || ' ', fontSize, fontFamily }).width;
     // `+ 10` offsets the 4px horizontal padding and 1px border on each side.
     const width = wrap
       ? Math.max(minWidth, wrap.width + 10)
       : Math.max(
           minWidth,
-          measureText({ text: initial || ' ', fontSize, fontFamily }).width + 16,
+          (multiline
+            ? Math.max(...initialLines.map(measureLine))
+            : measureText({ text: initial || ' ', fontSize, fontFamily }).width) + 16,
         );
     const height = initialLayout
       ? Math.max(
           Math.round(displaySize * 1.5) + 6,
           initialLayout.lines.length * initialLayout.lineHeight + 6,
         )
-      : Math.round(fontSize * 1.5) + 6;
+      : multiline
+        ? Math.max(
+            Math.round(fontSize * 1.5) + 6,
+            initialLines.length * fontSize * TEXT_LINE_HEIGHT + 6,
+          )
+        : Math.round(fontSize * 1.5) + 6;
 
     let left = (opts.left ?? 0) + this.viewport.x;
     let top = (opts.top ?? 0) + this.viewport.y;
@@ -1102,9 +1144,18 @@ export class BoardCanvas {
       }
       const w = Math.max(
         minWidth,
-        measureText({ text: editor.value || ' ', fontSize, fontFamily }).width + 16,
+        (multiline
+          ? Math.max(...editor.value.split('\n').map((line) => measureLine(line)))
+          : measureText({ text: editor.value || ' ', fontSize, fontFamily }).width) + 16,
       );
       editor.style.width = `${w}px`;
+      if (multiline) {
+        const lines = editor.value.split('\n');
+        editor.style.height = `${Math.max(
+          Math.round(fontSize * 1.5) + 6,
+          lines.length * fontSize * TEXT_LINE_HEIGHT + 6,
+        )}px`;
+      }
     };
     editor.addEventListener('input', resize);
     resize();
@@ -1125,6 +1176,13 @@ export class BoardCanvas {
     editor.addEventListener('keydown', (event) => {
       event.stopPropagation();
       if (event.key === 'Enter') {
+        if (event.shiftKey) {
+          // Shape labels and standalone text support explicit newlines;
+          // connector labels are single-line.
+          if (multiline) return;
+          event.preventDefault();
+          return;
+        }
         event.preventDefault();
         finish(true);
       } else if (event.key === 'Escape') {
@@ -1691,10 +1749,15 @@ export class BoardCanvas {
       }
       case 'text': {
         if (this.isHidingText(element.id)) break;
+        const lines = element.text.split('\n');
+        const lineHeight = (element.fontSize ?? 20) * TEXT_LINE_HEIGHT;
+        const firstBaseline = element.y + (element.baseline ?? element.fontSize ?? 20);
         ctx.fillStyle = element.stroke?.color ?? '#1e1e1e';
         ctx.font = fontSpec(element.fontWeight, element.fontSize, element.fontFamily);
         ctx.textBaseline = 'alphabetic';
-        ctx.fillText(element.text, element.x, element.y + (element.baseline ?? element.fontSize ?? 20));
+        for (let i = 0; i < lines.length; i++) {
+          ctx.fillText(lines[i] ?? '', element.x, firstBaseline + i * lineHeight);
+        }
         break;
       }
       case 'freehand':

@@ -151,7 +151,7 @@ Text fields:
 
 > Rich text (bold runs, inline styling) is explicitly out of scope for v1; plain single-style text keeps the client, protocol, and exporters simple.
 >
-> **Embedded labels auto-fit their container.** A label on a rectangle/ellipse wraps to the shape's interior and the rendered font size shrinks (to a floor) as the text grows. `fontSize` records the preferred/maximum size; the fitted size is derived at render time and is not serialized, so the text grows back if the container is enlarged. Connector labels remain single-line, centered on the line.
+> **Embedded labels auto-fit their container.** A label on a rectangle/ellipse wraps to the shape's interior and the rendered font size shrinks (to a floor) as the text grows. `fontSize` records the preferred/maximum size; the fitted size is derived at render time and is not serialized, so the text grows back if the container is enlarged. Standalone text elements preserve explicit `\n` line breaks; connector labels remain single-line, centered on the line.
 
 ### `freehand` (deferred)
 

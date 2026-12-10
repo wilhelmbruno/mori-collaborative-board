@@ -156,6 +156,27 @@ test('text tool creates a text element and returns to select', async ({ page }) 
     .toBe('Hello Mori');
 });
 
+test('standalone text supports explicit newlines', async ({ page }) => {
+  await page.goto('/?as=text-newline');
+  await page.getByRole('button', { name: 'Text' }).click();
+
+  const box = await canvasBox(page);
+  await page.mouse.click(box.x + 180, box.y + 160);
+  const editor = page.locator('textarea');
+  await expect(editor).toBeVisible();
+
+  await editor.fill('First line');
+  await editor.press('Shift+Enter');
+  await editor.pressSequentially('Second line');
+  await expect(editor).toHaveValue('First line\nSecond line');
+
+  await editor.press('Enter');
+  await expect(editor).toHaveCount(0);
+  await expect
+    .poll(async () => (await boardElements(page)).find((el) => el.type === 'text')?.text)
+    .toBe('First line\nSecond line');
+});
+
 test('shift constrains rectangles to squares and returns to select', async ({ page }) => {
   await page.goto('/?as=shift-box');
   await page.getByRole('button', { name: 'Rectangle' }).click();
@@ -324,6 +345,36 @@ test('labels wrap and shrink to fit inside a small rectangle', async ({ page }) 
   );
   expect(reopenedSize).toBe(metrics.fontSize);
   await reopened.press('Escape');
+});
+
+test('shift+enter inserts a line break in shape labels', async ({ page }) => {
+  await page.goto('/?as=label-newline');
+  await page.getByRole('button', { name: 'Rectangle' }).click();
+
+  const box = await canvasBox(page);
+  const x = box.x + 200;
+  const y = box.y + 200;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x + 180, y + 120, { steps: 5 });
+  await page.mouse.up();
+
+  await page.mouse.dblclick(x + 90, y + 60);
+  const editor = page.locator('textarea');
+  await expect(editor).toBeVisible();
+  await editor.fill('First line');
+  await editor.press('Shift+Enter');
+  await editor.pressSequentially('Second line');
+  await expect(editor).toHaveValue('First line\nSecond line');
+
+  await editor.press('Enter');
+  await expect(editor).toHaveCount(0);
+  await expect
+    .poll(async () => {
+      const label = (await boardElements(page)).find((el) => el.type === 'rectangle')?.text;
+      return typeof label === 'string' ? label : label?.text;
+    })
+    .toBe('First line\nSecond line');
 });
 
 test('browser tab shows the drawing title', async ({ page }) => {
