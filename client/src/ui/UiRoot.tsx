@@ -17,6 +17,7 @@ import { ColorMenu } from './ColorMenu';
 import { ConnectionStatus } from './ConnectionStatus';
 import { InviteDialog } from './InviteDialog';
 import { PresenceBar } from './PresenceBar';
+import { ShortcutsDialog } from './ShortcutsDialog';
 import { TokenDialog } from './TokenDialog';
 
 interface UiRootProps {
@@ -56,6 +57,7 @@ export function UiRoot({
   const [renameInitial, setRenameInitial] = useState('');
   const [exportOpen, setExportOpen] = useState(false);
   const [appearanceOpen, setAppearanceOpen] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [themeState, setThemeState] = useState(() => ({
     app: theme.appPreference,
     canvas: theme.canvasPreference,
@@ -92,6 +94,25 @@ export function UiRoot({
     return () => window.removeEventListener('keydown', onKey);
   }, [newOpen, renameOpen]);
 
+  // "?" opens the shortcut list, unless a dialog already has focus.
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== '?' || event.metaKey || event.ctrlKey || event.altKey) return;
+      const target = event.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)
+      ) {
+        return;
+      }
+      if (document.querySelector('[role="dialog"]')) return;
+      event.preventDefault();
+      setShortcutsOpen(true);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
   return (
     <TooltipProvider delayDuration={200}>
       <AppMenu
@@ -106,6 +127,7 @@ export function UiRoot({
         onInvite={() => setInviteOpen(true)}
         onAgentToken={() => setTokenOpen(true)}
         onAppearance={() => setAppearanceOpen(true)}
+        onShortcuts={() => setShortcutsOpen(true)}
       />
       <PresenceBar
         participants={participants}
@@ -124,6 +146,11 @@ export function UiRoot({
       <InviteDialog open={inviteOpen} onOpenChange={setInviteOpen} boardId={boardId} />
       <TokenDialog open={tokenOpen} onOpenChange={setTokenOpen} boardId={boardId} />
       <ExportDialog open={exportOpen} onOpenChange={setExportOpen} onExport={onExport} />
+      <ShortcutsDialog
+        open={shortcutsOpen}
+        onOpenChange={setShortcutsOpen}
+        tools={controller.tools}
+      />
       <AppearanceDialog
         open={appearanceOpen}
         onOpenChange={setAppearanceOpen}

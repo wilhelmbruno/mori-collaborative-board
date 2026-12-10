@@ -1,4 +1,4 @@
-import { Bot, Download, FilePlus, Link as LinkIcon, LogOut, Menu, Palette, Pencil } from 'lucide-react';
+import { Bot, Download, FilePlus, Keyboard, Link as LinkIcon, LogOut, Menu, Palette, Pencil } from 'lucide-react';
 
 import { Button } from '@/components/ui/button';
 import { menuItems } from '@/extensions/registry';
@@ -20,6 +20,7 @@ interface AppMenuProps {
   onInvite: () => void;
   onAgentToken: () => void;
   onAppearance: () => void;
+  onShortcuts: () => void;
 }
 
 export function AppMenu({
@@ -31,6 +32,7 @@ export function AppMenu({
   onInvite,
   onAgentToken,
   onAppearance,
+  onShortcuts,
 }: AppMenuProps) {
   const signOut = () => {
     window.location.assign('/auth/logout');
@@ -72,6 +74,11 @@ export function AppMenu({
           <DropdownMenuItem onSelect={onAppearance}>
             <Palette className="h-4 w-4" />
             Appearance
+          </DropdownMenuItem>
+          <DropdownMenuItem onSelect={onShortcuts}>
+            <Keyboard className="h-4 w-4" />
+            Shortcuts
+            <span className="ml-auto pl-4 text-xs tracking-widest text-muted-foreground">?</span>
           </DropdownMenuItem>
           {menuItems.length > 0 && (
             <>

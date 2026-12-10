@@ -587,6 +587,28 @@ test('per-user presence colors adapt to the app theme', async ({ page }) => {
     .not.toBe(light);
 });
 
+test('shortcuts dialog lists every keybinding and opens with "?"', async ({ page }) => {
+  await page.goto('/?as=shortcuts-help');
+  await page.getByRole('button', { name: 'Menu' }).click();
+  await page.getByRole('menuitem', { name: 'Shortcuts' }).click();
+
+  const dialog = page.getByTestId('shortcuts-dialog');
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByText('Group / ungroup')).toBeVisible();
+  await expect(dialog.getByText('Bring to front')).toBeVisible();
+  await expect(dialog.getByText('Send to back')).toBeVisible();
+  await expect(dialog.getByText('Undo')).toBeVisible();
+  // Tools come from the toolbar registry, so they are listed here too.
+  await expect(dialog.getByText('Rectangle')).toBeVisible();
+  await expect(dialog.getByText('Arrow')).toBeVisible();
+
+  await dialog.getByRole('button', { name: 'Done' }).click();
+  await expect(page.getByTestId('shortcuts-dialog')).toHaveCount(0);
+
+  await page.keyboard.press('Shift+Slash');
+  await expect(page.getByTestId('shortcuts-dialog')).toBeVisible();
+});
+
 test('fill palette offers light tints of the same outline colors', async ({ page }) => {
   await page.goto('/?as=fill-palette');
   await page.getByRole('button', { name: 'Rectangle' }).click();

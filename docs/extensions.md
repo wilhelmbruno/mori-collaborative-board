@@ -134,7 +134,8 @@ See `client/src/extensions/plugins/example.css.example` for a copyable example.
 ### Custom tools
 
 A tool gets a toolbar button, hotkey, cursor, and pointer hooks. While active,
-the canvas delegates gestures to it.
+the canvas delegates gestures to it. Extension tools are also listed in the
+in-app **Shortcuts** dialog, next to the built-ins.
 
 ```tsx
 import { Stamp } from 'lucide-react';
