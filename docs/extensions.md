@@ -119,13 +119,14 @@ instead:
 ```
 
 - The renderer, the inline text editor, and the draw.io export all use the
-  resolved family; leaving the property unset keeps the bundled **Patrick Hand**.
+  resolved family; leaving the property unset keeps the bundled **Comic Relief**.
 - To ship a typeface, add an `@font-face` rule in the same stylesheet and bundle
   the `.woff2` next to it (Vite fingerprints the URL). Do not reference a CDN —
   the image must work without external network access.
-- The stored board JSON keeps the logical default (`"Patrick Hand"`), so the
+- The stored board JSON keeps the logical default (`"Comic Relief"`), so the
   override is a view/branding concern and stays reversible. Elements with an
-  explicit per-element family still win.
+  explicit per-element family still win. Documents saved by earlier releases
+  (`"Patrick Hand"`) follow the current default.
 - The value is read once at startup; rebuild the client after changing it.
 
 See `client/src/extensions/plugins/example.css.example` for a copyable example.

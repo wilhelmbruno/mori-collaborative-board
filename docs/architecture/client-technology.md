@@ -65,7 +65,7 @@ flowchart TB
 - **Board store:** an observable scene graph. Local edits mutate it optimistically; server echoes reconcile it.
 - **Renderer:** a `requestAnimationFrame` loop that draws dirty objects; dirty-rect or full redraw is acceptable at target scale.
 - **UI chrome (React):** a top-left **hamburger menu** (Export, Invite link, Agent token) and a horizontal, **icon-based tool bar** with tooltips that show the hotkey — rendered by React + shadcn/ui (DropdownMenu, Tooltip, Dialog), fed by the imperative `ToolController` and the dialog bridge. Kept off the per-frame path. **Export opens a dialog** for native JSON, a 2× PNG raster, or editable draw.io XML; the invite dialog mints/copies/resets a signed collaboration link (see ADR-0009); the Agent token dialog mints/revokes API tokens for the MCP adapter.
-- **Fonts:** drawing text (and shape labels) uses **Patrick Hand**, self-hosted via `@fontsource/patrick-hand` so the single container image stays self-contained (no runtime CDN dependency). The canvas redraws once the webfont is loaded.
+- **Fonts:** drawing text (and shape labels) uses **Comic Relief**, self-hosted via `@fontsource/comic-relief` so the single container image stays self-contained (no runtime CDN dependency). The canvas redraws once the webfont is loaded. The family is resolved from `--mori-drawing-font`, so a customer stylesheet can rebrand it; text saved by earlier releases with `Patrick Hand` follows the current default.
 
 ## Theming and appearance
 

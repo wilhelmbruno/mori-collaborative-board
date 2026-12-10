@@ -1,5 +1,5 @@
 import './index.css';
-import '@fontsource/patrick-hand/latin-400.css';
+import '@fontsource/comic-relief/latin-400.css';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 

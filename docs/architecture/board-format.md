@@ -139,7 +139,7 @@ Text fields:
 | `width`, `height` | number | no | Bounding-box size (measured when laid out) |
 | `baseline` | number | no | Offset (px) from the box top to the first baseline |
 | `text` | string | yes | Plain text content |
-| `fontFamily` | string | no | Default `"sans-serif"` |
+| `fontFamily` | string | no | Family name; the client default is `"Comic Relief"` (`"Patrick Hand"` from earlier releases resolves to the default) |
 | `fontSize` | number | no | Pixel size, default `20` |
 | `fontWeight` | string | no | `"normal"` (default) or `"bold"` |
 | `horizontalAlign` | string | no | `"left"` (default), `"center"`, `"right"` |

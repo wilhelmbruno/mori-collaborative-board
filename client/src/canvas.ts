@@ -1032,8 +1032,7 @@ export class BoardCanvas {
   private editTextElement(element: Element): void {
     if (element.type !== 'text') return;
     const size = element.fontSize ?? 20;
-    const family =
-      element.fontFamily && element.fontFamily !== 'sans-serif' ? element.fontFamily : DRAWING_FONT;
+    const family = element.fontFamily ?? DRAWING_FONT;
     this.startInlineEdit({
       initial: element.text,
       fontSize: size,

@@ -169,7 +169,11 @@ test('drawing text uses the bundled font by default', async ({ page }) => {
   const editor = page.locator('textarea');
   await expect(editor).toBeVisible();
   const family = await editor.evaluate((el) => getComputedStyle(el).fontFamily);
-  expect(family).toContain('Patrick Hand');
+  expect(family).toContain('Comic Relief');
+  // The bundled webfont is actually loaded, not just named in the stylesheet.
+  await expect
+    .poll(async () => page.evaluate(() => document.fonts.check('20px "Comic Relief"')))
+    .toBe(true);
 });
 
 test('standalone text supports explicit newlines', async ({ page }) => {

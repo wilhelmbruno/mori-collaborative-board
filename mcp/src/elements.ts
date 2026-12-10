@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto';
 
 import type { ElementRecord } from './moriClient.js';
 
-export const DRAWING_FONT = 'Patrick Hand';
+export const DRAWING_FONT = 'Comic Relief';
 
 const DEFAULT_STROKE = { color: '#1e1e1e', width: 2, opacity: 1 };
 const DEFAULT_FILL = { color: 'transparent', opacity: 1 };

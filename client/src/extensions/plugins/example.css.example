@@ -11,7 +11,7 @@
  * set `--mori-drawing-font` to a CSS `font-family` list: the renderer, the
  * inline text editor, and the draw.io export all follow it.
  *
- * Uncomment to try it. Leaving it unset keeps the bundled Patrick Hand font.
+ * Uncomment to try it. Leaving it unset keeps the bundled Comic Relief font.
  *
  * :root {
  *   --mori-drawing-font: 'Inter', 'Helvetica Neue', Arial, sans-serif;
@@ -34,8 +34,9 @@
  *
  * Notes:
  * - New and existing drawings both follow the override. Elements saved with the
- *   default family ("Patrick Hand") resolve at render time; the board JSON keeps
- *   the default, so documents stay portable and the change is reversible.
+ *   default family ("Comic Relief", or "Patrick Hand" from earlier releases)
+ *   resolve at render time; the board JSON keeps its stored value, so documents
+ *   stay portable and the change is reversible.
  * - The client waits for the resolved family to load, then redraws, so a
  *   `@font-face` swap does not leave text in a fallback face.
  * - The value is read once at startup; rebuild the client after changing it.

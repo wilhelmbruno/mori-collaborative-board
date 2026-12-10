@@ -1,8 +1,8 @@
 /**
  * Drawing text font resolution.
  *
- * The bundled default is **Patrick Hand** (self-hosted via
- * `@fontsource/patrick-hand`, loaded in `main.tsx`). A customer stylesheet can
+ * The bundled default is **Comic Relief** (self-hosted via
+ * `@fontsource/comic-relief`, loaded in `main.tsx`). A customer stylesheet can
  * rebrand the board font by setting the `--mori-drawing-font` custom property to
  * any CSS family list — no core code has to change. See
  * `extensions/plugins/example.css.example` and `docs/extensions.md`.
@@ -11,10 +11,16 @@
  * stays canonical in the same way stored colors do: the family is resolved when
  * rendering and when exporting.
  */
-export const DRAWING_FONT = 'Patrick Hand';
+export const DRAWING_FONT = 'Comic Relief';
 
 /** CSS custom property that overrides the drawing font family. */
 export const DRAWING_FONT_VARIABLE = '--mori-drawing-font';
+
+/**
+ * Families earlier releases wrote for their default text. Documents that still
+ * carry these are drawn with the current default instead of an unavailable face.
+ */
+const LEGACY_DRAWING_FONTS = new Set(['Patrick Hand', 'sans-serif']);
 
 let resolved: string | null = null;
 
@@ -42,11 +48,14 @@ export function drawingFont(): string {
 /**
  * Map a stored element family to the family to render/export.
  *
- * Elements that use the logical default (or the legacy `sans-serif` fallback)
- * follow the customer override; an explicit per-element family still wins.
+ * Elements that use the logical default (or a legacy default such as
+ * `sans-serif` / `Patrick Hand`) follow the customer override; an explicit
+ * per-element family still wins.
  */
 export function resolveDrawingFont(family: string | undefined): string {
-  if (!family || family === 'sans-serif' || family === DRAWING_FONT) return drawingFont();
+  if (!family || family === DRAWING_FONT || LEGACY_DRAWING_FONTS.has(family)) {
+    return drawingFont();
+  }
   // An explicit list (or an already quoted name) is used verbatim; a bare
   // multi-word face name is quoted so it survives the CSS font shorthand.
   if (family.includes(',') || /['"]/.test(family)) return family;
