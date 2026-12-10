@@ -10,8 +10,21 @@ patch releases are additive or fixes.
 
 ## [Unreleased]
 
+## [0.3.0] — 2026-12-10
+
+Agents become first-class collaborators: their edits are attributed, visible in
+presence, and undoable; diagrams can be regenerated in place.
+
 ### Added
 
+- **Agent edits are undoable.** `APPLY` now carries `origin` (`user` or `agent`)
+  and `PRESENCE` entries carry `kind`. A human's Cmd+Z takes back agent edits
+  that arrived after their own last action (newest first), then steps through
+  their own history; redo replays them in the same order. The Playwright suite
+  drives a real API-token socket to cover this end to end.
+- **Agent presence.** Connections authenticated with an API token get their own
+  presence badge (robot glyph, outlined) even when they act for the same user, so
+  it is visible who is collaborating by agent.
 - **Idempotent diagrams.** `add_diagram` and `import_mermaid` return a
   `diagramId` (also stored as the group id of their elements); pass it back to
   regenerate the diagram in place instead of stacking a duplicate below it.
@@ -22,15 +35,16 @@ patch releases are additive or fixes.
 - **`get_board` summary mode.** `summary: true` returns
   `{ id, type, label, bounds }` per element — much cheaper to read than full JSON
   when an agent only needs to find things.
-
-- **Agent presence.** Connections authenticated with an API token get their own
-  presence badge (robot glyph, outlined) even when they act for the same user, so
-  it is visible who is collaborating by agent.
-- **Agent edits are undoable.** `APPLY` now carries `origin` (`user` or `agent`)
-  and `PRESENCE` entries carry `kind`. A human's Cmd+Z takes back agent edits
-  that arrived after their own last action (newest first), then steps through
-  their own history; redo replays them in the same order. The Playwright suite
-  drives a real API-token socket to cover this end to end.
+- **`add_diagram`** — give the adapter nodes and edges, get a laid-out diagram
+  (`right` or `down`), with connectors attached to the facing edges. Placed below
+  existing content unless an origin is given.
+- **`import_mermaid`** — import a Mermaid flowchart (nodes, labels, arrows and
+  `|edge labels|`; `subgraph`/styles skipped) as editable shapes with attached
+  connectors.
+- **`add_elements`** — add several elements in one call, with connectors able to
+  reference shapes created in the same batch.
+- **Continuous anchors on `add_line`** — `fromAnchor` / `toAnchor` pin an endpoint
+  to a normalized spot on the target, for parallel edges and precise routing.
 
 ### Fixed
 
@@ -42,16 +56,11 @@ patch releases are additive or fixes.
   step. Covered by a Playwright test that deletes an element from an agent socket
   halfway through a drag.
 
-- **`add_diagram`** — give the adapter nodes and edges, get a laid-out diagram
-  (`right` or `down`), with connectors attached to the facing edges. Placed below
-  existing content unless an origin is given.
-- **`import_mermaid`** — import a Mermaid flowchart (nodes, labels, arrows and
-  `|edge labels|`; `subgraph`/styles skipped) as editable shapes with attached
-  connectors.
-- **`add_elements`** — add several elements in one call, with connectors able to
-  reference shapes created in the same batch.
-- **Continuous anchors on `add_line`** — `fromAnchor` / `toAnchor` pin an endpoint
-  to a normalized spot on the target, for parallel edges and precise routing.
+### Upgrading
+
+- Deploy the server before the clients. `APPLY.origin` and `Participant.kind` are
+  additive and default to `user`; an older server loses agent attribution (agent
+  edits are applied but not undoable) rather than breaking.
 
 ## [0.2.0] — 2026-12-10
 
