@@ -151,6 +151,10 @@ pub enum Edit {
         #[serde(rename = "groupId")]
         group_id: Option<String>,
     },
+    /// Place the listed elements into the given relative order. Each one keeps
+    /// the z-order slot it already occupies, so unlisted ids stay where they are
+    /// (used to restore order after an undo).
+    SetOrder { ids: Vec<String> },
 }
 
 /// Which end of the z-order to move elements to.
@@ -279,5 +283,12 @@ mod tests {
         };
         let json = serde_json::to_value(&cleared).unwrap();
         assert!(json["groupId"].is_null());
+
+        let order = Edit::SetOrder {
+            ids: vec!["a".to_string(), "b".to_string()],
+        };
+        let json = serde_json::to_value(&order).unwrap();
+        assert_eq!(json["op"], "set_order");
+        assert_eq!(json["ids"][1], "b");
     }
 }

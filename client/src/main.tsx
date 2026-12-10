@@ -22,6 +22,7 @@ import { PresenceController } from './presence';
 import { ConnectionController } from './connection';
 import { RemoteCursors } from './remoteCursors';
 import { ThemeController } from './theme/controller';
+import { planUndo } from './undo';
 import { UiRoot } from './ui/UiRoot';
 import { openColorMenu } from './ui/bridge';
 import {
@@ -250,18 +251,31 @@ async function main(): Promise<void> {
     onCreate: (intent) => {
       const element = buildElement(intent);
       if (!element) return;
+      canvas.checkpoint();
       canvas.upsert(element); // optimistic local application
       send({ op: 'upsert_element', element });
+      canvas.commitCheckpoint();
     },
     onDelete: (ids) => {
+      if (ids.length === 0) return;
+      canvas.checkpoint();
       for (const id of ids) {
         canvas.remove(id);
         send({ op: 'delete_element', id });
       }
+      canvas.commitCheckpoint();
     },
     onUpdate: (elements) => {
       // The canvas already applied the move/resize locally; persist each element.
       for (const element of elements) send({ op: 'upsert_element', element });
+    },
+    onUndo: () => {
+      const entry = canvas.takeUndo();
+      if (!entry) return;
+      const plan = planUndo(canvas.getBoard(), entry);
+      canvas.applyUndo(entry, plan.order);
+      // Replay the inverse through the authoritative path so peers agree.
+      for (const edit of plan.edits) send(edit);
     },
     onCursorMove: sendCursor,
     onGroup: (ids, groupId) => {
@@ -273,7 +287,9 @@ async function main(): Promise<void> {
     onContextMenu: ({ x, y, ids }) => {
       void openColorMenu({ x, y }).then((choice) => {
         if (!choice) return;
+        canvas.checkpoint();
         const changed = canvas.applyColor(ids, choice.target, choice.color);
+        canvas.commitCheckpoint();
         for (const element of changed) send({ op: 'upsert_element', element });
       });
     },
@@ -291,6 +307,9 @@ async function main(): Promise<void> {
         break;
       case 'reorder':
         canvas.reorder(edit.ids, edit.position);
+        break;
+      case 'set_order':
+        canvas.setOrder(edit.ids);
         break;
       case 'set_group':
         canvas.setGroup(edit.ids, edit.groupId);

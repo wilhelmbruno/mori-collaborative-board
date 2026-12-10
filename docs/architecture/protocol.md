@@ -82,6 +82,18 @@ Frames are binary for compactness and unambiguous parsing. The outer frame is:
 - Clients apply `APPLY` frames in sequence-number order.
 - An `EDIT` that fails policy (e.g. unauthorized, malformed) is answered with a `NACK` carrying the sequence context, so the client can revert its optimistic change.
 
+Edit operations (JSON payloads, discriminated by `op`):
+
+| `op` | Payload | Effect |
+|---|---|---|
+| `upsert_element` | `element` | Insert, or replace by element id (idempotent). |
+| `delete_element` | `id` | Remove by id (idempotent). |
+| `reorder` | `ids`, `position` (`front`/`back`) | Move the ids to the end or start of the z-order. |
+| `set_order` | `ids` | Order the ids as given, each keeping a slot the listed ids already occupy. Unlisted ids (e.g. added by a peer) keep their position and relative order. Used by undo to restore stacking without a full document replace. |
+| `set_group` | `ids`, `groupId` (`null` clears) | Set or clear the group of the ids. |
+
+Every operation is idempotent so an echoed edit can be re-applied safely, and each is small enough to batch (§ Compactness notes).
+
 ## Presence (cursors)
 
 Live cursors/presence are **ephemeral and fan-out-only**, deliberately separate from the authoritative edit path:

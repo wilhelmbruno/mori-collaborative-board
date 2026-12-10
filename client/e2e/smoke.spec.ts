@@ -6,6 +6,7 @@ import { readFile } from 'node:fs/promises';
 // is needed.
 
 interface BoardElement {
+  id?: string;
   type: string;
   text?: string | { text: string };
   x?: number;
@@ -756,4 +757,138 @@ test('center drawing centers the view on the content bounds', async ({ page }) =
       return rect ? { x: rect.x, y: rect.y } : null;
     })
     .toEqual({ x: 300, y: 200 });
+});
+
+/**
+ * Undo (Cmd/Ctrl+Z) reverts the newest local action through the authoritative
+ * edit path. Each test uses its own identity so boards stay isolated.
+ */
+async function drawRect(
+  page: Page,
+  box: { x: number; y: number },
+  at: { x: number; y: number },
+  size = { width: 120, height: 80 },
+): Promise<void> {
+  await page.getByRole('button', { name: 'Rectangle' }).click();
+  await page.mouse.move(box.x + at.x, box.y + at.y);
+  await page.mouse.down();
+  await page.mouse.move(box.x + at.x + size.width, box.y + at.y + size.height, { steps: 5 });
+  await page.mouse.up();
+}
+
+test('undo removes the shape that was just drawn', async ({ page }) => {
+  await page.goto('/?as=undo-create');
+  const box = await canvasBox(page);
+  await drawRect(page, box, { x: 200, y: 200 });
+
+  await expect.poll(async () => (await boardElements(page)).length).toBe(1);
+  await page.keyboard.press('Control+z');
+  await expect.poll(async () => (await boardElements(page)).length).toBe(0);
+});
+
+test('undo restores the position of a moved shape', async ({ page }) => {
+  await page.goto('/?as=undo-move');
+  const box = await canvasBox(page);
+  await drawRect(page, box, { x: 200, y: 200 });
+  await expect.poll(async () => (await boardElements(page)).length).toBe(1);
+
+  await page.mouse.move(box.x + 260, box.y + 240);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 320, box.y + 280, { steps: 5 });
+  await page.mouse.up();
+
+  const position = async () => {
+    const rect = (await boardElements(page)).find((el) => el.type === 'rectangle');
+    return rect ? { x: rect.x, y: rect.y } : null;
+  };
+  await expect.poll(position).toEqual({ x: 260, y: 240 });
+
+  await page.keyboard.press('Control+z');
+  await expect.poll(position).toEqual({ x: 200, y: 200 });
+});
+
+test('undo restores a deleted shape and its z-order', async ({ page }) => {
+  await page.goto('/?as=undo-delete');
+  const box = await canvasBox(page);
+  await drawRect(page, box, { x: 200, y: 200 });
+  await drawRect(page, box, { x: 260, y: 240 });
+  await expect.poll(async () => (await boardElements(page)).length).toBe(2);
+
+  const ids = async () => (await boardElements(page)).map((el) => el.id);
+  const before = await ids();
+
+  // The second (top) rectangle covers the point below.
+  await page.mouse.click(box.x + 300, box.y + 260);
+  await page.keyboard.press('Delete');
+  await expect.poll(async () => (await boardElements(page)).length).toBe(1);
+
+  await page.keyboard.press('Control+z');
+  await expect.poll(async () => (await boardElements(page)).length).toBe(2);
+  // The element came back in its old stacking position, not on top.
+  await expect.poll(ids).toEqual(before);
+});
+
+test('undo restores the z-order after bring-to-front', async ({ page }) => {
+  await page.goto('/?as=undo-reorder');
+  const box = await canvasBox(page);
+  await drawRect(page, box, { x: 200, y: 200 });
+  await drawRect(page, box, { x: 260, y: 240 });
+  await expect.poll(async () => (await boardElements(page)).length).toBe(2);
+
+  const ids = async () => (await boardElements(page)).map((el) => el.id);
+  const [bottom, top] = await ids();
+
+  // Select the bottom rectangle where the top one does not cover it.
+  await page.mouse.click(box.x + 210, box.y + 210);
+  await page.keyboard.press('Equal'); // '+'
+  await expect.poll(ids).toEqual([top, bottom]);
+
+  await page.keyboard.press('Control+z');
+  await expect.poll(ids).toEqual([bottom, top]);
+});
+
+test('undo steps back one action at a time with no length limit', async ({ page }) => {
+  await page.goto('/?as=undo-many');
+  const box = await canvasBox(page);
+  for (let index = 0; index < 4; index += 1) {
+    await drawRect(page, box, { x: 150 + index * 90, y: 150 + index * 60 }, { width: 60, height: 40 });
+    await expect.poll(async () => (await boardElements(page)).length).toBe(index + 1);
+  }
+
+  for (let remaining = 3; remaining >= 0; remaining -= 1) {
+    await page.keyboard.press('Control+z');
+    await expect.poll(async () => (await boardElements(page)).length).toBe(remaining);
+  }
+
+  // An empty history is a no-op rather than an error.
+  await page.keyboard.press('Control+z');
+  await expect.poll(async () => (await boardElements(page)).length).toBe(0);
+});
+
+test('undo reverts an inline text edit', async ({ page }) => {
+  await page.goto('/?as=undo-text');
+  const box = await canvasBox(page);
+  await page.getByRole('button', { name: 'Text' }).click();
+  await page.mouse.click(box.x + 200, box.y + 160);
+
+  const editor = page.locator('textarea');
+  await expect(editor).toBeVisible();
+  await editor.fill('One');
+  await editor.press('Enter');
+
+  const text = async () => {
+    const element = (await boardElements(page)).find((el) => el.type === 'text');
+    return element?.text;
+  };
+  await expect.poll(text).toBe('One');
+
+  // Double-click the text to edit it again.
+  await page.mouse.dblclick(box.x + 210, box.y + 170);
+  await expect(editor).toBeVisible();
+  await editor.fill('Two');
+  await editor.press('Enter');
+  await expect.poll(text).toBe('Two');
+
+  await page.keyboard.press('Control+z');
+  await expect.poll(text).toBe('One');
 });

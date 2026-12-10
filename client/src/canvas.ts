@@ -27,6 +27,13 @@ import {
   type CanvasTheme,
 } from './theme/colors';
 import { DRAWING_FONT, resolveDrawingFont } from './fonts';
+import {
+  boardUnchanged,
+  buildUndoEntry,
+  snapshotBoard,
+  type BoardSnapshot,
+  type UndoEntry,
+} from './undo';
 
 /**
  * The board is drawn on an explicit "paper" surface. Its appearance is a
@@ -229,6 +236,8 @@ export interface CanvasHandlers {
   onReorder: (ids: string[], position: 'front' | 'back') => void;
   /** Right-click (or long-press) requested a context menu for the selection. */
   onContextMenu: (request: { x: number; y: number; ids: string[] }) => void;
+  /** Cmd/Ctrl+Z: revert the newest local action. */
+  onUndo?: () => void;
   /** Pointer moved over the board, in board coordinates (ephemeral presence). */
   onCursorMove?: (point: Point) => void;
   /** The canvas requests a different active tool (e.g. back to select after drawing). */
@@ -650,6 +659,10 @@ export class BoardCanvas {
   private inlineEditor: HTMLTextAreaElement | null = null;
   /** The element whose text/label is currently hidden while editing inline. */
   private editing: { id: string; label: boolean } | null = null;
+  /** Reverse patches for local actions, newest last. Deliberately unbounded. */
+  private history: UndoEntry[] = [];
+  /** Board before the action in progress, if one has been checkpointed. */
+  private pendingCheckpoint: BoardSnapshot | null = null;
 
   private resizeKind: 'box' | 'line' | null = null;
   private resizeHandle: Handle | null = null;
@@ -765,6 +778,9 @@ export class BoardCanvas {
 
   setBoard(board: Board): void {
     this.board = board;
+    // A fresh authoritative snapshot: older reverse patches may no longer fit.
+    this.history = [];
+    this.pendingCheckpoint = null;
     const ids = new Set(board.elements.map((e) => e.id));
     for (const id of this.selected) if (!ids.has(id)) this.selected.delete(id);
     this.render();
@@ -782,6 +798,81 @@ export class BoardCanvas {
     this.render();
   }
 
+  /**
+   * Capture the board before a local action so the action can be undone. Pair
+   * every checkpoint with `commitCheckpoint`; a no-op action records nothing.
+   */
+  checkpoint(): void {
+    if (this.pendingCheckpoint) return;
+    this.pendingCheckpoint = snapshotBoard(this.board);
+  }
+
+  /** Finish a checkpointed action, keeping its reverse patch if it changed anything. */
+  commitCheckpoint(): void {
+    const before = this.pendingCheckpoint;
+    this.pendingCheckpoint = null;
+    if (!before || boardUnchanged(before, this.board)) return;
+    const entry = buildUndoEntry(before, this.board);
+    if (entry) this.history.push(entry);
+  }
+
+  /** Pop the newest reverse patch; the caller decides what to send to the server. */
+  takeUndo(): UndoEntry | null {
+    this.pendingCheckpoint = null;
+    return this.history.pop() ?? null;
+  }
+
+  /** Apply a reverse patch locally (`order` is the one returned by `planUndo`). */
+  applyUndo(entry: UndoEntry, order: string[] | null): void {
+    if (entry.created.length > 0) {
+      const created = new Set(entry.created);
+      this.board.elements = this.board.elements.filter((e) => !created.has(e.id));
+    }
+    for (const element of entry.restore) {
+      const index = this.board.elements.findIndex((e) => e.id === element.id);
+      if (index >= 0) this.board.elements[index] = element;
+      else this.board.elements.push(element);
+    }
+    if (order) this.setOrder(order);
+    this.syncGroups();
+    const ids = new Set(this.board.elements.map((e) => e.id));
+    for (const id of this.selected) if (!ids.has(id)) this.selected.delete(id);
+    this.render();
+  }
+
+  /**
+   * Order the listed elements as given, leaving each in one of the slots the
+   * listed elements already occupy. Unlisted (e.g. newly added) elements keep
+   * their position and relative order.
+   */
+  setOrder(ids: string[]): void {
+    const rank = new Map(ids.map((id, index) => [id, index]));
+    const listed = this.board.elements
+      .filter((element) => rank.has(element.id))
+      .sort((a, b) => (rank.get(a.id) ?? 0) - (rank.get(b.id) ?? 0));
+    let next = 0;
+    for (let index = 0; index < this.board.elements.length; index += 1) {
+      const element = this.board.elements[index];
+      if (element && rank.has(element.id)) {
+        this.board.elements[index] = listed[next] ?? element;
+        next += 1;
+      }
+    }
+    this.render();
+  }
+
+  /** Keep group definitions in step with the elements that use them. */
+  private syncGroups(): void {
+    const used = new Set(
+      this.board.elements.map((e) => e.groupId).filter((g): g is string => !!g),
+    );
+    const groups = (this.board.groups ?? []).filter((group) => used.has(group.id));
+    for (const id of used) {
+      if (!groups.some((group) => group.id === id)) groups.push({ id });
+    }
+    this.board.groups = groups;
+  }
+
   remove(id: string): void {
     this.board.elements = this.board.elements.filter((e) => e.id !== id);
     this.selected.delete(id);
@@ -791,20 +882,17 @@ export class BoardCanvas {
   /** Set (or clear) the group id of the given elements. */
   setGroup(ids: string[], groupId: string | null): void {
     const idSet = new Set(ids);
-    for (const element of this.board.elements) {
-      if (idSet.has(element.id)) element.groupId = groupId ?? undefined;
+    for (let index = 0; index < this.board.elements.length; index += 1) {
+      const element = this.board.elements[index];
+      if (!element || !idSet.has(element.id)) continue;
+      // Replace rather than mutate so undo snapshots keep their value.
+      const next = { ...element };
+      if (groupId) next.groupId = groupId;
+      else delete next.groupId;
+      this.board.elements[index] = next;
     }
     if (!this.board.groups) this.board.groups = [];
-    if (groupId) {
-      if (!this.board.groups.some((g) => g.id === groupId)) {
-        this.board.groups.push({ id: groupId });
-      }
-    } else {
-      const used = new Set(
-        this.board.elements.map((e) => e.groupId).filter((g): g is string => !!g),
-      );
-      this.board.groups = this.board.groups.filter((g) => used.has(g.id));
-    }
+    this.syncGroups();
     this.render();
   }
 
@@ -868,7 +956,13 @@ export class BoardCanvas {
     if (event.metaKey || event.ctrlKey || event.altKey) {
       const key = event.key.toLowerCase();
       if ((event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey) {
-        if (key === 'c' && this.selected.size > 0) {
+        if (key === 'z') {
+          // Skip while a gesture is live; the inline editor has its own undo.
+          if (this.mode === 'idle' && !this.pendingCheckpoint) {
+            event.preventDefault();
+            this.handlers.onUndo?.();
+          }
+        } else if (key === 'c' && this.selected.size > 0) {
           event.preventDefault();
           this.copySelection();
         } else if (key === 'x' && this.selected.size > 0) {
@@ -906,15 +1000,19 @@ export class BoardCanvas {
       if (this.selected.size > 0) {
         event.preventDefault();
         const ids = [...this.selected];
+        this.checkpoint();
         this.reorder(ids, 'front');
         this.handlers.onReorder(ids, 'front');
+        this.commitCheckpoint();
       }
     } else if (event.key === '-' || event.key === '_') {
       if (this.selected.size > 0) {
         event.preventDefault();
         const ids = [...this.selected];
+        this.checkpoint();
         this.reorder(ids, 'back');
         this.handlers.onReorder(ids, 'back');
+        this.commitCheckpoint();
       }
     }
   };
@@ -926,8 +1024,10 @@ export class BoardCanvas {
     const groupId = elements[0]?.groupId;
     const allSameGroup = !!groupId && elements.every((e) => e.groupId === groupId);
     const next = allSameGroup ? null : crypto.randomUUID();
+    this.checkpoint();
     this.setGroup(ids, next);
     this.handlers.onGroup(ids, next);
+    this.commitCheckpoint();
   }
 
   private copySelection(): void {
@@ -948,6 +1048,7 @@ export class BoardCanvas {
   private paste(): void {
     if (this.clipboard.length === 0) return;
     this.pasteCount += 1;
+    this.checkpoint();
     const offset = 12 * this.pasteCount;
     const groupMap = new Map<string, string>();
     const pasted: Element[] = [];
@@ -977,6 +1078,7 @@ export class BoardCanvas {
     this.selected = new Set(pasted.map((e) => e.id));
     this.render();
     this.handlers.onUpdate(pasted);
+    this.commitCheckpoint();
   }
 
   private onDoubleClick = (event: MouseEvent): void => {
@@ -1049,8 +1151,10 @@ export class BoardCanvas {
           return;
         }
         const updated: Element = { ...element, text: value, width: undefined, height: undefined };
+        this.checkpoint();
         this.upsert(updated);
         this.handlers.onUpdate([updated]);
+        this.commitCheckpoint();
       },
     });
   }
@@ -1097,8 +1201,10 @@ export class BoardCanvas {
                   verticalAlign: 'middle',
                 },
         };
+        this.checkpoint();
         this.upsert(updated);
         this.handlers.onUpdate([updated]);
+        this.commitCheckpoint();
       },
     });
   }
@@ -1343,6 +1449,7 @@ export class BoardCanvas {
     // Resize handles take priority over selecting/moving.
     const handle = this.hitHandle(point);
     if (handle) {
+      this.checkpoint();
       const elements = this.selectedElements();
       const only = elements.length === 1 ? elements[0] : undefined;
       if (only && only.type === 'line') {
@@ -1391,6 +1498,7 @@ export class BoardCanvas {
     }
 
     if (this.selected.has(hit.id)) {
+      this.checkpoint();
       this.mode = 'move';
       this.start = point;
       this.current = point;
@@ -1452,6 +1560,7 @@ export class BoardCanvas {
       );
     }
 
+    this.commitCheckpoint();
     this.mode = 'idle';
     this.start = null;
     this.current = null;
@@ -1577,12 +1686,16 @@ export class BoardCanvas {
       getBoard: () => this.board,
       newId: () => crypto.randomUUID(),
       upsert: (element) => {
+        this.checkpoint();
         this.upsert(element);
         this.handlers.onUpdate([element]);
+        this.commitCheckpoint();
       },
       remove: (id) => {
+        this.checkpoint();
         this.remove(id);
         this.handlers.onDelete([id]);
+        this.commitCheckpoint();
       },
       setTool: (tool) => this.handlers.onToolChange?.(tool),
       requestRender: () => this.render(),

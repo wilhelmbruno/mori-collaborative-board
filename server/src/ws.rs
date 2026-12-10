@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use axum::extract::ws::{Message, WebSocket};
 use chrono::Utc;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use uuid::Uuid;
 
 use crate::app::AppState;
@@ -81,6 +81,31 @@ pub fn apply_edit(board: &mut Board, edit: &Edit) {
                 }
                 None => {
                     prune_groups(board);
+                }
+            }
+        }
+        Edit::SetOrder { ids } => {
+            // Reorder the listed elements among the slots they already occupy,
+            // leaving unlisted (e.g. peer-added) elements where they are.
+            let rank: HashMap<&str, usize> = ids
+                .iter()
+                .enumerate()
+                .map(|(index, id)| (id.as_str(), index))
+                .collect();
+            let mut listed: Vec<Element> = board
+                .elements
+                .iter()
+                .filter(|element| rank.contains_key(element.id()))
+                .cloned()
+                .collect();
+            listed.sort_by_key(|element| rank.get(element.id()).copied().unwrap_or(usize::MAX));
+            let mut next = 0;
+            for slot in board.elements.iter_mut() {
+                if rank.contains_key(slot.id()) {
+                    if let Some(element) = listed.get(next) {
+                        *slot = element.clone();
+                        next += 1;
+                    }
                 }
             }
         }
@@ -380,6 +405,29 @@ mod tests {
         );
         let order: Vec<&str> = board.elements.iter().map(|e| e.id()).collect();
         assert_eq!(order, vec!["b", "c", "a"]);
+    }
+
+    #[test]
+    fn set_order_reorders_listed_elements_in_place() {
+        let mut board = empty_board();
+        for id in ["a", "b", "c", "d"] {
+            apply_edit(
+                &mut board,
+                &Edit::UpsertElement {
+                    element: rect(id, None),
+                },
+            );
+        }
+        // Put "a" and "c" back into the relative order "c", "a" without
+        // disturbing "b" and "d", which keep their slots.
+        apply_edit(
+            &mut board,
+            &Edit::SetOrder {
+                ids: vec!["c".to_string(), "a".to_string()],
+            },
+        );
+        let order: Vec<&str> = board.elements.iter().map(|e| e.id()).collect();
+        assert_eq!(order, vec!["c", "b", "a", "d"]);
     }
 
     #[test]

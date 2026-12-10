@@ -62,6 +62,11 @@ export type Edit =
   | { op: 'upsert_element'; element: import('./model/board').Element }
   | { op: 'delete_element'; id: string }
   | { op: 'reorder'; ids: string[]; position: 'front' | 'back' }
+  /**
+   * Order the listed elements as given. Elements keep the slots they already
+   * occupy, so ids absent from the list (e.g. added by a peer) stay put.
+   */
+  | { op: 'set_order'; ids: string[] }
   | { op: 'set_group'; ids: string[]; groupId: string | null };
 
 /** Server → client: an authoritative edit with its sequence number. */
