@@ -7,7 +7,9 @@ import type { ConnectionController, ConnectionState } from '@/connection';
 import type { Participant } from '@/protocol';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import type { ExportFormat } from '@/export';
+import type { ThemeController } from '@/theme/controller';
 import { AppMenu } from './AppMenu';
+import { AppearanceDialog } from './AppearanceDialog';
 import { BoardNameDialog, DEFAULT_BOARD_TITLE } from './BoardNameDialog';
 import { ExportDialog } from './ExportDialog';
 import { ToolsBar } from './ToolsBar';
@@ -21,6 +23,7 @@ interface UiRootProps {
   controller: ToolController;
   presence: PresenceController;
   connection: ConnectionController;
+  theme: ThemeController;
   boardId: string;
   me: Me;
   getTitle: () => string;
@@ -34,6 +37,7 @@ export function UiRoot({
   controller,
   presence,
   connection,
+  theme,
   boardId,
   me,
   getTitle,
@@ -51,10 +55,29 @@ export function UiRoot({
   const [renameOpen, setRenameOpen] = useState(false);
   const [renameInitial, setRenameInitial] = useState('');
   const [exportOpen, setExportOpen] = useState(false);
+  const [appearanceOpen, setAppearanceOpen] = useState(false);
+  const [themeState, setThemeState] = useState(() => ({
+    app: theme.appPreference,
+    canvas: theme.canvasPreference,
+    resolvedApp: theme.app,
+    resolvedCanvas: theme.canvas,
+  }));
 
   useEffect(() => controller.subscribe(setTool), [controller]);
   useEffect(() => presence.subscribe(setParticipants), [presence]);
   useEffect(() => connection.subscribe(setConnectionState), [connection]);
+  useEffect(
+    () =>
+      theme.subscribe(() => {
+        setThemeState({
+          app: theme.appPreference,
+          canvas: theme.canvasPreference,
+          resolvedApp: theme.app,
+          resolvedCanvas: theme.canvas,
+        });
+      }),
+    [theme],
+  );
 
   // Cmd/Ctrl+N opens the new-drawing dialog while no other dialog is showing.
   useEffect(() => {
@@ -82,8 +105,13 @@ export function UiRoot({
         onExport={() => setExportOpen(true)}
         onInvite={() => setInviteOpen(true)}
         onAgentToken={() => setTokenOpen(true)}
+        onAppearance={() => setAppearanceOpen(true)}
       />
-      <PresenceBar participants={participants} currentUserId={me.id} />
+      <PresenceBar
+        participants={participants}
+        currentUserId={me.id}
+        appearance={themeState.resolvedApp}
+      />
       <ConnectionStatus state={connectionState} />
       <ToolsBar
         tool={tool}
@@ -91,11 +119,19 @@ export function UiRoot({
         onChange={(next) => controller.set(next)}
         onCenterView={onCenterView}
       />
-      <ColorMenu />
+      <ColorMenu canvasTheme={themeState.resolvedCanvas} />
 
       <InviteDialog open={inviteOpen} onOpenChange={setInviteOpen} boardId={boardId} />
       <TokenDialog open={tokenOpen} onOpenChange={setTokenOpen} boardId={boardId} />
       <ExportDialog open={exportOpen} onOpenChange={setExportOpen} onExport={onExport} />
+      <AppearanceDialog
+        open={appearanceOpen}
+        onOpenChange={setAppearanceOpen}
+        appTheme={themeState.app}
+        canvasTheme={themeState.canvas}
+        onAppThemeChange={(preference) => theme.setAppPreference(preference)}
+        onCanvasThemeChange={(preference) => theme.setCanvasPreference(preference)}
+      />
       <BoardNameDialog
         open={newOpen}
         onOpenChange={setNewOpen}

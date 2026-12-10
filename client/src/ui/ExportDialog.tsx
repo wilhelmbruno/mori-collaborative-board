@@ -22,7 +22,7 @@ const FORMATS = [
   {
     id: 'png',
     label: 'PNG image',
-    description: 'Raster snapshot (up to 2×) with a white background.',
+    description: 'Raster snapshot (up to 2×) of the current canvas appearance.',
     icon: ImageIcon,
   },
   {

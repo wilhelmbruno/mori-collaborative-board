@@ -42,7 +42,9 @@ export async function exportBoard(
   }
 
   if (format === 'drawio') {
-    const blob = new Blob([boardToDrawio(board)], { type: 'application/xml' });
+    const blob = new Blob([boardToDrawio(board, canvas.getCanvasTheme())], {
+      type: 'application/xml',
+    });
     download(blob, `${name}.drawio`);
     return;
   }

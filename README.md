@@ -8,6 +8,7 @@ Boards are **personal by default**: only the owner sees a drawing until they exp
 
 ## Highlights
 
+- **Dark mode** — separate app-theme and canvas-appearance settings (each System / Light / Dark), persisted between sessions and defaulting to the OS preference.
 - **Export** — native JSON, a PNG image (up to 2×), or editable draw.io (`.drawio`) XML from one dialog.
 
 - **Canvas-first editor** — select, move, resize, multi-select, group, z-order, copy/cut/paste, eraser, and inline text/labels.

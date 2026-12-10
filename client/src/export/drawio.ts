@@ -16,6 +16,13 @@ import type {
   Text,
   TextStyle,
 } from '../model/board';
+import {
+  CANVAS_BACKGROUND,
+  TEXT_COLOR,
+  transformFill,
+  transformStroke,
+  type CanvasTheme,
+} from '../theme/colors';
 
 const XML_ESCAPES: Record<string, string> = {
   '&': '&amp;',
@@ -34,14 +41,14 @@ function htmlValue(text: string): string {
   return esc(text).replace(/\n/g, '&lt;br&gt;');
 }
 
-function strokeColor(element: Element): string {
+function strokeColor(element: Element, theme: CanvasTheme): string {
   const color = element.stroke?.color;
-  return color && color !== 'transparent' ? color : 'none';
+  return color && color !== 'transparent' ? transformStroke(color, theme) : 'none';
 }
 
-function fillColor(element: Element): string {
+function fillColor(element: Element, theme: CanvasTheme): string {
   const color = element.fill?.color;
-  return color && color !== 'transparent' ? color : 'none';
+  return color && color !== 'transparent' ? transformFill(color, theme) : 'none';
 }
 
 function opacityStyles(element: Element): string[] {
@@ -55,28 +62,32 @@ function opacityStyles(element: Element): string[] {
   return parts;
 }
 
-function labelStyles(text: TextStyle | undefined): string[] {
+function labelStyles(text: TextStyle | undefined, theme: CanvasTheme): string[] {
   if (!text) return [];
   return [
     `fontSize=${text.fontSize ?? 20}`,
     `fontFamily=${text.fontFamily ?? 'Patrick Hand'}`,
-    'fontColor=#1e1e1e',
+    `fontColor=${TEXT_COLOR[theme]}`,
   ];
 }
 
-function shapeStyle(element: Rectangle | Ellipse, kind: 'rectangle' | 'ellipse'): string {
+function shapeStyle(
+  element: Rectangle | Ellipse,
+  kind: 'rectangle' | 'ellipse',
+  theme: CanvasTheme,
+): string {
   return (
     [
       kind === 'ellipse' ? 'ellipse' : 'rounded=0',
       'whiteSpace=wrap',
       'html=1',
-      `fillColor=${fillColor(element)}`,
-      `strokeColor=${strokeColor(element)}`,
+      `fillColor=${fillColor(element, theme)}`,
+      `strokeColor=${strokeColor(element, theme)}`,
       `strokeWidth=${element.stroke?.width ?? 2}`,
       'align=center',
       'verticalAlign=middle',
       ...opacityStyles(element),
-      ...labelStyles(element.text),
+      ...labelStyles(element.text, theme),
     ].join(';') + ';'
   );
 }
@@ -96,27 +107,27 @@ function arrowStyle(arrow: Arrowhead | undefined): string {
   }
 }
 
-function lineStyle(line: Line): string {
+function lineStyle(line: Line, theme: CanvasTheme): string {
   return (
     [
       `startArrow=${arrowStyle(line.startArrowhead)}`,
       `endArrow=${arrowStyle(line.endArrowhead)}`,
       `startFill=${line.startArrowhead === 'open' ? 0 : 1}`,
       `endFill=${line.endArrowhead === 'open' ? 0 : 1}`,
-      `strokeColor=${strokeColor(line)}`,
+      `strokeColor=${strokeColor(line, theme)}`,
       `strokeWidth=${line.stroke?.width ?? 2}`,
       'rounded=0',
       'html=1',
-      'labelBackgroundColor=#ffffff',
-      ...labelStyles(line.text),
+      `labelBackgroundColor=${CANVAS_BACKGROUND[theme]}`,
+      ...labelStyles(line.text, theme),
     ].join(';') + ';'
   );
 }
 
-function textStyle(text: Text): string {
-  const color = text.stroke?.color && text.stroke.color !== 'transparent'
-    ? text.stroke.color
-    : '#1e1e1e';
+function textStyle(text: Text, theme: CanvasTheme): string {
+  const color = text.stroke?.color
+    ? transformStroke(text.stroke.color, theme)
+    : TEXT_COLOR[theme];
   return (
     [
       'text',
@@ -158,7 +169,7 @@ function textSize(text: Text): { width: number; height: number } {
 }
 
 /** Serialize a board as a `.drawio` XML document. */
-export function boardToDrawio(board: Board): string {
+export function boardToDrawio(board: Board, theme: CanvasTheme = 'light'): string {
   const cells: string[] = ['<mxCell id="0"/>', '<mxCell id="1" parent="0"/>'];
 
   for (const element of board.elements) {
@@ -169,7 +180,7 @@ export function boardToDrawio(board: Board): string {
           vertexCell(
             id,
             element.text?.text ?? '',
-            shapeStyle(element, 'rectangle'),
+            shapeStyle(element, 'rectangle', theme),
             element.x,
             element.y,
             element.width,
@@ -182,7 +193,7 @@ export function boardToDrawio(board: Board): string {
           vertexCell(
             id,
             element.text?.text ?? '',
-            shapeStyle(element, 'ellipse'),
+            shapeStyle(element, 'ellipse', theme),
             element.x,
             element.y,
             element.width,
@@ -191,11 +202,11 @@ export function boardToDrawio(board: Board): string {
         );
         break;
       case 'line':
-        cells.push(edgeCell(id, element.text?.text ?? '', lineStyle(element), element));
+        cells.push(edgeCell(id, element.text?.text ?? '', lineStyle(element, theme), element));
         break;
       case 'text': {
         const { width, height } = textSize(element);
-        cells.push(vertexCell(id, element.text, textStyle(element), element.x, element.y, width, height));
+        cells.push(vertexCell(id, element.text, textStyle(element, theme), element.x, element.y, width, height));
         break;
       }
       case 'freehand':
@@ -208,7 +219,7 @@ export function boardToDrawio(board: Board): string {
     '<?xml version="1.0" encoding="UTF-8"?>\n' +
     `<mxfile host="mori" modified="${new Date().toISOString()}" agent="mori" version="1" type="device">` +
     `<diagram id="${esc(board.id)}" name="${title}">` +
-    '<mxGraphModel dx="1422" dy="794" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="850" pageHeight="1100" math="0" shadow="0">' +
+    `<mxGraphModel dx="1422" dy="794" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="850" pageHeight="1100" background="${CANVAS_BACKGROUND[theme]}" math="0" shadow="0">` +
     `<root>${cells.join('')}</root>` +
     '</mxGraphModel></diagram></mxfile>'
   );

@@ -508,6 +508,65 @@ test('keyboard shortcut opens the new drawing dialog', async ({ page }) => {
   await expect(page.getByLabel('Drawing name')).toHaveValue('Untitled');
 });
 
+test('system dark preference themes app and canvas', async ({ page }) => {
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await page.goto('/?as=theme-system-dark');
+  await expect(page.locator('html')).toHaveClass(/dark/);
+  await expect(page.locator('canvas')).toHaveAttribute('data-canvas-theme', 'dark');
+
+  // Preferences are still `system`, so a live OS change is followed.
+  await page.emulateMedia({ colorScheme: 'light' });
+  await expect(page.locator('html')).not.toHaveClass(/dark/);
+  await expect(page.locator('canvas')).toHaveAttribute('data-canvas-theme', 'light');
+});
+
+test('app and canvas appearance can be overridden and persist', async ({ page }) => {
+  await page.emulateMedia({ colorScheme: 'light' });
+  await page.goto('/?as=theme-override');
+  await expect(page.locator('html')).not.toHaveClass(/dark/);
+  await expect(page.locator('canvas')).toHaveAttribute('data-canvas-theme', 'light');
+
+  await page.getByRole('button', { name: 'Menu' }).click();
+  await page.getByRole('menuitem', { name: 'Appearance' }).click();
+  const dialog = page.getByRole('dialog');
+
+  // The canvas can go dark while the app chrome stays light.
+  await dialog.getByRole('button', { name: 'Canvas: Dark' }).click();
+  await expect(page.locator('canvas')).toHaveAttribute('data-canvas-theme', 'dark');
+  await expect(page.locator('html')).not.toHaveClass(/dark/);
+
+  await dialog.getByRole('button', { name: 'App theme: Dark' }).click();
+  await expect(page.locator('html')).toHaveClass(/dark/);
+  await dialog.getByRole('button', { name: 'Done' }).click();
+
+  // Both choices survive a reload.
+  await page.reload();
+  await expect(page.locator('html')).toHaveClass(/dark/);
+  await expect(page.locator('canvas')).toHaveAttribute('data-canvas-theme', 'dark');
+});
+
+test('per-user presence colors adapt to the app theme', async ({ page }) => {
+  await page.emulateMedia({ colorScheme: 'light' });
+  await page.goto('/?as=theme-presence');
+
+  // The colored dot is the first span inside the current user's badge.
+  const dot = page
+    .getByTestId('presence-visible')
+    .locator('[aria-current="true"] span')
+    .first();
+  const light = await dot.evaluate((el) => getComputedStyle(el).backgroundColor);
+
+  await page.getByRole('button', { name: 'Menu' }).click();
+  await page.getByRole('menuitem', { name: 'Appearance' }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('button', { name: 'App theme: Dark' }).click();
+  await dialog.getByRole('button', { name: 'Done' }).click();
+
+  await expect
+    .poll(async () => dot.evaluate((el) => getComputedStyle(el).backgroundColor))
+    .not.toBe(light);
+});
+
 test('fill palette offers light tints of the same outline colors', async ({ page }) => {
   await page.goto('/?as=fill-palette');
   await page.getByRole('button', { name: 'Rectangle' }).click();

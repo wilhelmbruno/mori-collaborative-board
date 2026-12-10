@@ -9,13 +9,17 @@
 
 import type { Point } from './model/board';
 import type { CursorPresence } from './protocol';
-import { userColor } from './userColor';
+import type { CanvasTheme } from './theme/colors';
+import { userColor, userColorText } from './userColor';
 
 const TTL_MS = 8000;
 const FADE_MS = 2000;
 
 interface Entry {
   el: HTMLDivElement;
+  path: SVGPathElement;
+  label: HTMLDivElement;
+  userId: string;
   lastSeen: number;
 }
 
@@ -23,8 +27,10 @@ export class RemoteCursors {
   private readonly container: HTMLDivElement;
   private readonly world: HTMLDivElement;
   private readonly entries = new Map<string, Entry>();
+  private appearance: CanvasTheme;
 
-  constructor() {
+  constructor(appearance: CanvasTheme = 'light') {
+    this.appearance = appearance;
     this.container = document.createElement('div');
     this.container.className = 'pointer-events-none fixed inset-0 z-20 overflow-hidden';
     this.container.setAttribute('aria-hidden', 'true');
@@ -43,13 +49,28 @@ export class RemoteCursors {
     this.world.style.transform = `translate(${offset.x}px, ${offset.y}px)`;
   }
 
+  /** Repaint existing cursors when the canvas appearance changes. */
+  setAppearance(appearance: CanvasTheme): void {
+    if (appearance === this.appearance) return;
+    this.appearance = appearance;
+    for (const entry of this.entries.values()) {
+      paint(entry.path, entry.label, entry.userId, appearance);
+    }
+  }
+
   /** Show or update a peer's cursor. */
   set(cursor: CursorPresence): void {
     let entry = this.entries.get(cursor.connectionId);
     if (!entry) {
-      const el = createCursorElement(cursor);
-      this.world.appendChild(el);
-      entry = { el, lastSeen: 0 };
+      const created = createCursorElement(cursor, this.appearance);
+      this.world.appendChild(created.el);
+      entry = {
+        el: created.el,
+        path: created.path,
+        label: created.label,
+        userId: cursor.userId,
+        lastSeen: 0,
+      };
       this.entries.set(cursor.connectionId, entry);
     }
     entry.lastSeen = performance.now();
@@ -81,9 +102,10 @@ export class RemoteCursors {
   }
 }
 
-function createCursorElement(cursor: CursorPresence): HTMLDivElement {
-  const color = userColor(cursor.userId);
-
+function createCursorElement(
+  cursor: CursorPresence,
+  appearance: CanvasTheme,
+): { el: HTMLDivElement; path: SVGPathElement; label: HTMLDivElement } {
   const el = document.createElement('div');
   el.className = 'absolute left-0 top-0 will-change-transform';
   el.dataset.testid = 'remote-cursor';
@@ -98,18 +120,35 @@ function createCursorElement(cursor: CursorPresence): HTMLDivElement {
 
   const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
   path.setAttribute('d', 'M2 2 L2 19 L7 14.5 L10.5 21.5 L13.5 20 L10 13 L16 12.5 Z');
-  path.setAttribute('fill', color);
-  path.setAttribute('stroke', 'rgba(255,255,255,0.95)');
   path.setAttribute('stroke-width', '1.5');
   path.setAttribute('stroke-linejoin', 'round');
   svg.appendChild(path);
 
   const label = document.createElement('div');
   label.className =
-    'absolute left-[14px] top-[14px] whitespace-nowrap rounded px-1.5 py-0.5 text-xs font-semibold text-white shadow-sm';
-  label.style.backgroundColor = color;
+    'absolute left-[14px] top-[14px] whitespace-nowrap rounded px-1.5 py-0.5 text-xs font-semibold shadow-sm';
   label.textContent = cursor.displayName;
 
   el.append(svg, label);
-  return el;
+
+  // The icon and its label share the user's color; both are themed at once so
+  // they stay visible on the light and dark canvas.
+  paint(path, label, cursor.userId, appearance);
+  return { el, path, label };
+}
+
+function paint(
+  path: SVGPathElement,
+  label: HTMLDivElement,
+  userId: string,
+  appearance: CanvasTheme,
+): void {
+  const color = userColor(userId, appearance);
+  path.setAttribute('fill', color);
+  path.setAttribute(
+    'stroke',
+    appearance === 'dark' ? 'rgba(24,24,27,0.9)' : 'rgba(255,255,255,0.95)',
+  );
+  label.style.backgroundColor = color;
+  label.style.color = userColorText(appearance);
 }

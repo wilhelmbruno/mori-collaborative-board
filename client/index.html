@@ -3,6 +3,20 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <script>
+      (function () {
+        try {
+          var appPref = localStorage.getItem('mori.theme.app');
+          var canvasPref = localStorage.getItem('mori.theme.canvas');
+          var systemDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
+          var appDark = appPref === 'dark' || (appPref !== 'light' && systemDark);
+          var canvasDark = canvasPref === 'dark' || (canvasPref !== 'light' && systemDark);
+          document.documentElement.classList.toggle('dark', appDark);
+          document.documentElement.style.colorScheme = appDark ? 'dark' : 'light';
+          document.documentElement.dataset.canvasTheme = canvasDark ? 'dark' : 'light';
+        } catch (e) {}
+      })();
+    </script>
     <title>Mori</title>
   </head>
   <body>

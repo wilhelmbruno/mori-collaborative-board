@@ -15,16 +15,24 @@ import type { Tool, BuiltInTool } from './tools';
 import { isBuiltInTool } from './tools';
 import type { ToolContext, ToolExtension, ToolPointerEvent } from './extensions/api';
 import { getToolExtension } from './extensions/registry';
+import {
+  CANVAS_BACKGROUND,
+  HANDLE_FILL,
+  PREVIEW_STROKE,
+  SELECTION_COLOR,
+  SELECTION_FILL,
+  TEXT_COLOR,
+  transformFill,
+  transformStroke,
+  type CanvasTheme,
+} from './theme/colors';
 import { DRAWING_FONT } from './fonts';
 
 /**
- * The board has its own background "paper", independent of the app/OS theme.
- * Painting an explicit background keeps element strokes (which are stored with
- * concrete colors) visible regardless of dark or light mode.
+ * The board is drawn on an explicit "paper" surface. Its appearance is a
+ * render-time transform over the stored (light-mode) colors, so the document
+ * stays canonical while dark canvas derives dark fills and light text/strokes.
  */
-const BOARD_BACKGROUND = '#ffffff';
-const PREVIEW_STROKE = '#9aa0a6';
-const SELECTION_COLOR = '#3b82f6';
 const HANDLE_SIZE = 8;
 const HANDLE_HIT = 7;
 const MIN_SIZE = 4;
@@ -631,6 +639,7 @@ export class BoardCanvas {
   private panOrigin: Point = { x: 0, y: 0 };
   /** Non-null when the active tool is supplied by an extension. */
   private customTool: ToolExtension | null = null;
+  private canvasTheme: CanvasTheme = 'light';
   private start: Point | null = null;
   private current: Point | null = null;
   private additive = false;
@@ -737,6 +746,21 @@ export class BoardCanvas {
       this.ctx = previousCtx;
       this.editing = previousEditing;
     }
+  }
+
+  setCanvasTheme(theme: CanvasTheme): void {
+    this.canvas.dataset.canvasTheme = theme;
+    if (theme === this.canvasTheme) return;
+    this.canvasTheme = theme;
+    this.render();
+  }
+
+  getCanvasTheme(): CanvasTheme {
+    return this.canvasTheme;
+  }
+
+  getBackgroundColor(): string {
+    return CANVAS_BACKGROUND[this.canvasTheme];
   }
 
   setBoard(board: Board): void {
@@ -1144,10 +1168,12 @@ export class BoardCanvas {
     const editor = document.createElement('textarea');
     editor.value = initial;
     editor.wrap = wrap ? 'soft' : 'off';
+    const editorColor = transformStroke(opts.color, this.canvasTheme);
+    const editorBackground = CANVAS_BACKGROUND[this.canvasTheme];
     editor.style.cssText =
       `position:fixed;left:${left}px;top:${top}px;width:${width}px;height:${height}px;` +
-      `font:${displaySize}px "${fontFamily}";color:${opts.color};text-align:${opts.align};` +
-      'background:#ffffff;border:1px solid #3b82f6;border-radius:2px;padding:2px 4px;margin:0;' +
+      `font:${displaySize}px "${fontFamily}";color:${editorColor};text-align:${opts.align};` +
+      `background:${editorBackground};border:1px solid #3b82f6;border-radius:2px;padding:2px 4px;margin:0;` +
       `outline:none;resize:none;overflow:hidden;line-height:${LABEL_LINE_HEIGHT};z-index:1000;box-sizing:border-box;` +
       (wrap ? 'white-space:pre-wrap;overflow-wrap:break-word;' : 'white-space:pre;');
     document.body.appendChild(editor);
@@ -1632,7 +1658,7 @@ export class BoardCanvas {
 
   private render(): void {
     const { ctx } = this;
-    ctx.fillStyle = BOARD_BACKGROUND;
+    ctx.fillStyle = CANVAS_BACKGROUND[this.canvasTheme];
     ctx.fillRect(0, 0, this.canvas.width, this.canvas.height);
     ctx.save();
     ctx.translate(this.viewport.x, this.viewport.y);
@@ -1653,7 +1679,7 @@ export class BoardCanvas {
     if (elements.length === 1 && elements[0]?.type === 'line') return;
     const { ctx } = this;
     ctx.save();
-    ctx.strokeStyle = SELECTION_COLOR;
+    ctx.strokeStyle = SELECTION_COLOR[this.canvasTheme];
     ctx.lineWidth = 1.5;
     ctx.setLineDash([]);
     for (const element of elements) {
@@ -1668,8 +1694,8 @@ export class BoardCanvas {
     if (specs.length === 0) return;
     const { ctx } = this;
     ctx.save();
-    ctx.fillStyle = '#ffffff';
-    ctx.strokeStyle = SELECTION_COLOR;
+    ctx.fillStyle = HANDLE_FILL[this.canvasTheme];
+    ctx.strokeStyle = SELECTION_COLOR[this.canvasTheme];
     ctx.lineWidth = 1.5;
     for (const spec of specs) {
       const x = spec.position.x - HANDLE_SIZE / 2;
@@ -1689,8 +1715,8 @@ export class BoardCanvas {
     if (this.mode === 'marquee') {
       const r = normalize(from, to);
       ctx.save();
-      ctx.strokeStyle = SELECTION_COLOR;
-      ctx.fillStyle = 'rgba(59, 130, 246, 0.08)';
+      ctx.strokeStyle = SELECTION_COLOR[this.canvasTheme];
+      ctx.fillStyle = SELECTION_FILL[this.canvasTheme];
       ctx.setLineDash([4, 4]);
       ctx.lineWidth = 1;
       ctx.fillRect(r.x, r.y, r.width, r.height);
@@ -1702,7 +1728,7 @@ export class BoardCanvas {
     if (this.mode !== 'draw') return;
 
     ctx.save();
-    ctx.strokeStyle = PREVIEW_STROKE;
+    ctx.strokeStyle = PREVIEW_STROKE[this.canvasTheme];
     ctx.setLineDash([4, 4]);
     ctx.lineWidth = 1;
     if (this.tool === 'rectangle') {
@@ -1720,7 +1746,7 @@ export class BoardCanvas {
       ctx.stroke();
       if (this.tool === 'arrow') {
         ctx.setLineDash([]);
-        drawArrowhead(ctx, from, to, 'solid', PREVIEW_STROKE, 10);
+        drawArrowhead(ctx, from, to, 'solid', PREVIEW_STROKE[this.canvasTheme], 10);
       }
     }
     ctx.restore();
@@ -1733,7 +1759,7 @@ export class BoardCanvas {
       case 'rectangle': {
         this.fillBox(element);
         ctx.lineWidth = element.stroke?.width ?? 2;
-        ctx.strokeStyle = element.stroke?.color ?? '#1e1e1e';
+        ctx.strokeStyle = this.themeStroke(element.stroke?.color);
         ctx.strokeRect(element.x, element.y, element.width, element.height);
         if (element.text && !this.isHidingLabel(element.id)) {
           this.drawLabel(element.text, element);
@@ -1745,13 +1771,13 @@ export class BoardCanvas {
         const ry = Math.abs(element.height / 2);
         ctx.beginPath();
         ctx.ellipse(element.x + element.width / 2, element.y + element.height / 2, rx, ry, 0, 0, Math.PI * 2);
-        const color = fillColor(element.fill);
+        const color = this.themeFill(element.fill);
         if (color) {
           ctx.fillStyle = color;
           ctx.fill();
         }
         ctx.lineWidth = element.stroke?.width ?? 2;
-        ctx.strokeStyle = element.stroke?.color ?? '#1e1e1e';
+        ctx.strokeStyle = this.themeStroke(element.stroke?.color);
         ctx.stroke();
         if (element.text && !this.isHidingLabel(element.id)) {
           this.drawLabel(element.text, element);
@@ -1760,7 +1786,7 @@ export class BoardCanvas {
       }
       case 'line': {
         const [a, b] = element.points;
-        const color = element.stroke?.color ?? '#1e1e1e';
+        const color = this.themeStroke(element.stroke?.color);
         const width = element.stroke?.width ?? 2;
         ctx.beginPath();
         ctx.moveTo(a.x, a.y);
@@ -1781,7 +1807,9 @@ export class BoardCanvas {
         const lines = element.text.split('\n');
         const lineHeight = (element.fontSize ?? 20) * TEXT_LINE_HEIGHT;
         const firstBaseline = element.y + (element.baseline ?? element.fontSize ?? 20);
-        ctx.fillStyle = element.stroke?.color ?? '#1e1e1e';
+        ctx.fillStyle = element.stroke?.color
+          ? transformStroke(element.stroke.color, this.canvasTheme)
+          : TEXT_COLOR[this.canvasTheme];
         ctx.font = fontSpec(element.fontWeight, element.fontSize, element.fontFamily);
         ctx.textBaseline = 'alphabetic';
         for (let i = 0; i < lines.length; i++) {
@@ -1796,11 +1824,20 @@ export class BoardCanvas {
   }
 
   private fillBox(element: { x: number; y: number; width: number; height: number; fill?: Fill }): void {
-    const color = fillColor(element.fill);
+    const color = this.themeFill(element.fill);
     if (color) {
       this.ctx.fillStyle = color;
       this.ctx.fillRect(element.x, element.y, element.width, element.height);
     }
+  }
+
+  private themeFill(fill: Fill | undefined): string | null {
+    const color = fillColor(fill);
+    return color ? transformFill(color, this.canvasTheme) : null;
+  }
+
+  private themeStroke(color: string | undefined): string {
+    return transformStroke(color ?? TEXT_COLOR.light, this.canvasTheme);
   }
 
   private drawConnectorLabel(style: TextStyle, mid: Point): void {
@@ -1813,10 +1850,10 @@ export class BoardCanvas {
     const pad = 3;
     ctx.save();
     // Paper background so the connector line doesn't run through the text.
-    ctx.fillStyle = BOARD_BACKGROUND;
+    ctx.fillStyle = CANVAS_BACKGROUND[this.canvasTheme];
     ctx.fillRect(cx - width / 2 - pad, cy - height / 2 - pad, width + pad * 2, height + pad * 2);
     ctx.font = fontSpec(style.fontWeight, style.fontSize, style.fontFamily);
-    ctx.fillStyle = '#1e1e1e';
+    ctx.fillStyle = TEXT_COLOR[this.canvasTheme];
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText(style.text, cx, cy);
@@ -1856,7 +1893,7 @@ export class BoardCanvas {
     }
     ctx.clip();
 
-    ctx.fillStyle = '#1e1e1e';
+    ctx.fillStyle = TEXT_COLOR[this.canvasTheme];
     ctx.font = fontSpec(style.fontWeight, layout.size, style.fontFamily);
     ctx.textAlign = style.horizontalAlign ?? 'center';
     ctx.textBaseline = 'middle';

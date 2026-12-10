@@ -67,6 +67,26 @@ flowchart TB
 - **UI chrome (React):** a top-left **hamburger menu** (Export, Invite link, Agent token) and a horizontal, **icon-based tool bar** with tooltips that show the hotkey — rendered by React + shadcn/ui (DropdownMenu, Tooltip, Dialog), fed by the imperative `ToolController` and the dialog bridge. Kept off the per-frame path. **Export opens a dialog** for native JSON, a 2× PNG raster, or editable draw.io XML; the invite dialog mints/copies/resets a signed collaboration link (see ADR-0009); the Agent token dialog mints/revokes API tokens for the MCP adapter.
 - **Fonts:** drawing text (and shape labels) uses **Patrick Hand**, self-hosted via `@fontsource/patrick-hand` so the single container image stays self-contained (no runtime CDN dependency). The canvas redraws once the webfont is loaded.
 
+## Theming and appearance
+
+The client has **two independent appearance settings**, both persisted in `localStorage` and both defaulting to **`system`** (i.e. follow `prefers-color-scheme` live):
+
+| Setting | Key | Controls |
+|---|---|---|
+| App theme | `mori.theme.app` | UI chrome: menus, dialogs, tool bar, presence badges (`html.dark` + shadcn CSS variables). |
+| Canvas appearance | `mori.theme.canvas` | The drawing surface: paper color, shape fills/strokes, text, selection chrome, remote cursor colors. |
+
+A user on a dark-mode system therefore gets a dark app **and** a dark canvas with no configuration. Either can be overridden independently from **Menu → Appearance** (System / Light / Dark), which is useful for e.g. a light chrome with a dark board, or for projecting a light board while working in a dark editor. An inline script in `index.html` applies the saved choices before the bundle runs so there is no flash of the wrong theme.
+
+**Design rule:** the stored board format keeps canonical (light) colors. Dark canvas is a *render-time transform* (`client/src/theme/colors.ts`): light fills are darkened (only when HSL lightness indicates a light tint), dark strokes/text are lightened.
+
+Consequences to keep in mind:
+
+- The document is unchanged by appearance. Nothing is migrated; a board looks the same to a collaborator who uses a different appearance.
+- Exports follow the **current canvas appearance**: PNG captures what is rendered, and draw.io output writes the transformed fill/stroke/font colors plus the matching `background=` attribute (convert back to light before publishing if you want canonical colors).
+- Palette swatches in the right-click menu show the *displayed* color for the active canvas appearance, while continuing to store the canonical palette value.
+- Per-user colors (presence dots, remote cursors) are derived from the user id and rendered per surface: darker primaries for app chrome, lighter ones with dark labels on a dark canvas.
+
 ## Build & bundle targets
 
 - Output a static, hashed-asset bundle under a known directory (e.g. `client/dist`) that the server embeds or serves.

@@ -46,6 +46,8 @@ Reusable style objects keep elements compact and make export mapping simpler.
 - `stroke`: stroke color (`#RRGGBB` or `#RRGGBBAA`), `width` (px), `opacity` (0–1). `null` means no stroke.
 - `fill`: fill color, `opacity` (0–1). A `color` of `"transparent"` or `fill: null` means no fill.
 
+> **Colors are canonical, not appearance-dependent.** The stored palette is the light-mode palette and the document is byte-identical regardless of client settings. A dark canvas is a render-time transformation (fills darkened, strokes/text lightened) applied by the client — see `client-technology.md`. Exporters snapshot the current appearance; nothing in the file records which theme was active.
+
 ## Element types
 
 All elements share a base shape:

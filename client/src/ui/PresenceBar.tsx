@@ -3,6 +3,7 @@ import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { Participant } from '@/protocol';
 import { Badge } from '@/components/ui/badge';
 import { cn } from '@/lib/utils';
+import type { UserColorTheme } from '@/userColor';
 import { userColor } from '@/userColor';
 
 /** Matches the `gap-1.5` on the badge rows. */
@@ -11,6 +12,8 @@ const GAP_PX = 6;
 interface PresenceBarProps {
   participants: Participant[];
   currentUserId: string;
+  /** Appearance of the surrounding app chrome, for the per-user dots. */
+  appearance: UserColorTheme;
 }
 
 interface Entry {
@@ -30,10 +33,10 @@ type Layout = { mode: 'full' | 'compact'; visible: number };
  * available width runs out. If even initials overflow, the tail is summarized
  * as a `+N` badge.
  */
-export function PresenceBar({ participants, currentUserId }: PresenceBarProps) {
+export function PresenceBar({ participants, currentUserId, appearance }: PresenceBarProps) {
   const entries = useMemo(
-    () => buildEntries(participants, currentUserId),
-    [participants, currentUserId],
+    () => buildEntries(participants, currentUserId, appearance),
+    [participants, currentUserId, appearance],
   );
 
   const containerRef = useRef<HTMLDivElement>(null);
@@ -197,7 +200,11 @@ function childWidths(row: HTMLElement | null): number[] {
   );
 }
 
-function buildEntries(participants: Participant[], currentUserId: string): Entry[] {
+function buildEntries(
+  participants: Participant[],
+  currentUserId: string,
+  appearance: UserColorTheme,
+): Entry[] {
   // One badge per user: several tabs from the same user collapse into one.
   const byUser = new Map<string, Participant>();
   for (const participant of participants) {
@@ -208,7 +215,7 @@ function buildEntries(participants: Participant[], currentUserId: string): Entry
     userId: participant.userId,
     name: participant.displayName,
     initials: initialsFor(participant.displayName),
-    color: userColor(participant.userId),
+    color: userColor(participant.userId, appearance),
     isCurrent: participant.userId === currentUserId,
   }));
 

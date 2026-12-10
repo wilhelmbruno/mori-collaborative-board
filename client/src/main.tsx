@@ -21,6 +21,7 @@ import { ToolController, allTools } from './tools';
 import { PresenceController } from './presence';
 import { ConnectionController } from './connection';
 import { RemoteCursors } from './remoteCursors';
+import { ThemeController } from './theme/controller';
 import { UiRoot } from './ui/UiRoot';
 import { openColorMenu } from './ui/bridge';
 import {
@@ -156,6 +157,7 @@ async function loadBoard(): Promise<Board> {
 }
 
 async function main(): Promise<void> {
+  const theme = new ThemeController();
   let me;
   try {
     me = await getMe();
@@ -301,8 +303,14 @@ async function main(): Promise<void> {
   tools.subscribe((tool) => canvas.setTool(tool));
 
   const presence = new PresenceController();
-  const cursors = new RemoteCursors();
+  const cursors = new RemoteCursors(theme.canvas);
   const connection = new ConnectionController();
+
+  canvas.setCanvasTheme(theme.canvas);
+  theme.subscribe(() => {
+    canvas.setCanvasTheme(theme.canvas);
+    cursors.setAppearance(theme.canvas);
+  });
 
   // Redraw once the drawing webfont is available so text isn't rendered in a
   // fallback face on first paint.
@@ -318,6 +326,7 @@ async function main(): Promise<void> {
         controller={tools}
         presence={presence}
         connection={connection}
+        theme={theme}
         boardId={board.id}
         me={me}
         getTitle={() => boardTitle}

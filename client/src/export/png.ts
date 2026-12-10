@@ -35,7 +35,7 @@ export async function exportPng(canvas: BoardCanvas): Promise<Blob> {
   const ctx = target.getContext('2d');
   if (!ctx) throw new Error('Could not create the PNG canvas.');
 
-  ctx.fillStyle = '#ffffff';
+  ctx.fillStyle = canvas.getBackgroundColor();
   ctx.fillRect(0, 0, width, height);
   canvas.renderToContext(ctx, {
     scale,
