@@ -24,7 +24,7 @@ interface UiRootProps {
   getTitle: () => string;
   onNewDrawing: (title: string) => Promise<void>;
   onRenameDrawing: (title: string) => Promise<void>;
-  onResetView: () => void;
+  onCenterView: () => void;
   onExport: () => void;
 }
 
@@ -37,7 +37,7 @@ export function UiRoot({
   getTitle,
   onNewDrawing,
   onRenameDrawing,
-  onResetView,
+  onCenterView,
   onExport,
 }: UiRootProps) {
   const [tool, setTool] = useState<Tool>(controller.current);
@@ -85,7 +85,7 @@ export function UiRoot({
       <ToolsBar
         tool={tool}
         onChange={(next) => controller.set(next)}
-        onResetView={onResetView}
+        onCenterView={onCenterView}
       />
       <ColorMenu />
 

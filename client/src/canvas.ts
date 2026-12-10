@@ -650,15 +650,22 @@ export class BoardCanvas {
     this.render();
   }
 
-  /** Return the viewport to the board origin. */
-  resetView(): void {
+  /** Center the viewport on the drawing's bounding box (no zoom). */
+  centerOnContent(): void {
     // Cancel any in-flight gesture so stale pan/draw state cannot undo this.
     this.mode = 'idle';
     this.start = null;
     this.current = null;
     this.panStart = null;
     this.canvas.style.cursor = CURSORS[this.tool];
-    this.viewport = { x: 0, y: 0 };
+
+    const bounds = unionBounds(this.board.elements);
+    this.viewport = bounds
+      ? {
+          x: this.canvas.width / 2 - (bounds.x + bounds.width / 2),
+          y: this.canvas.height / 2 - (bounds.y + bounds.height / 2),
+        }
+      : { x: 0, y: 0 };
     this.handlers.onViewportChange?.(this.viewport);
     this.render();
   }
@@ -783,7 +790,7 @@ export class BoardCanvas {
     }
     if (event.key === '0') {
       event.preventDefault();
-      this.resetView();
+      this.centerOnContent();
       return;
     }
     if (this.tool !== 'select') return;

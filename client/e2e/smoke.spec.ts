@@ -29,7 +29,9 @@ async function boardElements(page: Page): Promise<BoardElement[]> {
   });
 }
 
-async function canvasBox(page: Page): Promise<{ x: number; y: number }> {
+async function canvasBox(
+  page: Page,
+): Promise<{ x: number; y: number; width: number; height: number }> {
   const box = await page.locator('canvas').boundingBox();
   if (!box) throw new Error('canvas has no bounding box');
   return box;
@@ -503,8 +505,8 @@ test('two-finger scroll pans the board without the hand tool', async ({ page }) 
     .toEqual({ x: 250, y: 200 });
 });
 
-test('reset view returns the board to the origin', async ({ page }) => {
-  await page.goto('/?as=reset-view');
+test('center drawing centers the view on the content bounds', async ({ page }) => {
+  await page.goto('/?as=center-view');
   await page.getByRole('button', { name: 'Rectangle' }).click();
 
   const box = await canvasBox(page);
@@ -515,15 +517,15 @@ test('reset view returns the board to the origin', async ({ page }) => {
   await page.mouse.move(x + 160, y + 80, { steps: 5 });
   await page.mouse.up();
 
-  // Pan away, then reset from the toolbar.
+  // Pan away, then center from the toolbar.
   await page.mouse.move(box.x + 500, box.y + 500);
   await page.mouse.wheel(100, 100);
-  await page.getByRole('button', { name: 'Reset view' }).click();
+  await page.getByRole('button', { name: 'Center drawing' }).click();
 
-  // Back at the origin: the shape is at its original screen coordinates.
-  await page.mouse.move(box.x + 250, box.y + 250);
+  // The drawing's center is now at the viewport center; drag from there.
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
   await page.mouse.down();
-  await page.mouse.move(box.x + 300, box.y + 250, { steps: 5 });
+  await page.mouse.move(box.x + box.width / 2 + 50, box.y + box.height / 2, { steps: 5 });
   await page.mouse.up();
   await expect
     .poll(async () => {
@@ -532,14 +534,14 @@ test('reset view returns the board to the origin', async ({ page }) => {
     })
     .toEqual({ x: 250, y: 200 });
 
-  // Pan again and reset with the 0 shortcut.
+  // Pan again and recenter with the 0 shortcut.
   await page.mouse.move(box.x + 500, box.y + 500);
   await page.mouse.wheel(100, 100);
   await page.keyboard.press('0');
 
-  await page.mouse.move(box.x + 300, box.y + 250);
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
   await page.mouse.down();
-  await page.mouse.move(box.x + 350, box.y + 250, { steps: 5 });
+  await page.mouse.move(box.x + box.width / 2 + 50, box.y + box.height / 2, { steps: 5 });
   await page.mouse.up();
   await expect
     .poll(async () => {

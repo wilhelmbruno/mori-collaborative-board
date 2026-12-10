@@ -2,8 +2,8 @@ import {
   ArrowUpRight,
   Circle,
   Eraser,
+  Focus,
   Hand,
-  Home,
   Minus,
   MousePointer2,
   Square,
@@ -29,10 +29,10 @@ const ICONS: Record<Tool, LucideIcon> = {
 interface ToolsBarProps {
   tool: Tool;
   onChange: (tool: Tool) => void;
-  onResetView: () => void;
+  onCenterView: () => void;
 }
 
-export function ToolsBar({ tool, onChange, onResetView }: ToolsBarProps) {
+export function ToolsBar({ tool, onChange, onCenterView }: ToolsBarProps) {
   return (
     <div className="fixed left-1/2 top-3 z-10 flex -translate-x-1/2 gap-1 rounded-lg border bg-background/95 p-1.5 shadow-md backdrop-blur">
       {TOOLS.map((def) => {
@@ -67,14 +67,14 @@ export function ToolsBar({ tool, onChange, onResetView }: ToolsBarProps) {
             type="button"
             variant="ghost"
             size="icon"
-            aria-label="Reset view"
-            onClick={onResetView}
+            aria-label="Center drawing"
+            onClick={onCenterView}
           >
-            <Home className="h-5 w-5" />
+            <Focus className="h-5 w-5" />
           </Button>
         </TooltipTrigger>
         <TooltipContent>
-          <span className="font-medium">Reset view</span>
+          <span className="font-medium">Center drawing</span>
           <span className="ml-2 uppercase opacity-70">0</span>
         </TooltipContent>
       </Tooltip>

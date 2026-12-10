@@ -342,7 +342,7 @@ async function main(): Promise<void> {
           boardTitle = normalizeTitle(updated.title);
           document.title = browserTitle(boardTitle);
         }}
-        onResetView={() => canvas.resetView()}
+        onCenterView={() => canvas.centerOnContent()}
         onExport={() => exportBoard(canvas.getBoard())}
       />
     </StrictMode>,
