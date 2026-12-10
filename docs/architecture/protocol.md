@@ -94,11 +94,18 @@ Edit operations (JSON payloads, discriminated by `op`):
 
 Every operation is idempotent so an echoed edit can be re-applied safely, and each is small enough to batch (§ Compactness notes).
 
+`APPLY` carries `{ seq, edit, origin }`, where `origin` is `user` (a browser
+session) or `agent` (a connection authenticated with an API token — an agent,
+script, or the MCP adapter). Clients use it to treat agent edits as a distinct
+actor: a human's undo walks back agent edits that landed after their own last
+action before touching their own history. `origin` defaults to `user`, so older
+servers are compatible.
+
 ## Presence (cursors)
 
 Live cursors/presence are **ephemeral and fan-out-only**, deliberately separate from the authoritative edit path:
 
-- **Roster (implemented).** The server broadcasts a `PRESENCE` snapshot to every connection on a board whenever someone joins or leaves: `{ participants: [{ connectionId, userId, displayName }] }`. Entries are **per connection** (a user may have several tabs); the UI collapses them to one badge per user. The roster is server-authoritative, so clients never infer departures from timeouts. It is never persisted.
+- **Roster (implemented).** The server broadcasts a `PRESENCE` snapshot to every connection on a board whenever someone joins or leaves: `{ participants: [{ connectionId, userId, displayName, kind }] }`, where `kind` is `user` or `agent` (the connection authenticated with an API token). Entries are **per connection** (a user may have several tabs); the UI collapses them to one badge per user. The roster is server-authoritative, so clients never infer departures from timeouts. It is never persisted.
 - **Cursors (implemented).** The client sends `CURSOR { x, y, selection }` in **board coordinates**, throttled and coalesced to ~20 Hz (with a trailing update). The server ignores any identity in the payload, enriches the update with the authenticated connection's `{ connectionId, userId, displayName }`, and fans it out as `CURSOR` to every connection on the board. Clients ignore frames carrying their own `connectionId` (from `WELCOME`).
 - Cursor updates are **never persisted, sequenced, or fed into the edit path**. They are lossy-tolerant; stale cursors fade out after ~8 s without an update and are removed immediately when the connection leaves the roster.
 - Clients render remote cursors in a DOM overlay (colored pointer + display name); the canvas is not re-rendered for cursor traffic.

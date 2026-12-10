@@ -1,5 +1,6 @@
 import { test, expect, type Page } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
+import WebSocket from 'ws';
 
 // Smoke tests for the dev-auth test harness. The server runs in `dev` auth mode
 // against a throwaway DB (see scripts/serve-test.mjs), so no identity provider
@@ -962,6 +963,148 @@ test('redo restores a move and a new action clears the redo branch', async ({ pa
   await page.keyboard.press('Control+Shift+z');
   await expect.poll(position).toEqual({ x: 200, y: 200 });
   await expect.poll(async () => (await boardElements(page)).length).toBe(2);
+});
+
+/**
+ * Undo also reaches agent edits. An API-token connection is a different actor,
+ * so the client records its edits as reverse patches and Cmd+Z takes them back
+ * before the user's own history. These helpers drive a real agent connection
+ * over a raw WebSocket (browsers cannot send the bearer header).
+ */
+const MSG = { HELLO: 1, WELCOME: 2, EDIT: 4, APPLY: 5 } as const;
+
+function encodeFrame(msgType: number, payload: unknown): Buffer {
+  const json = Buffer.from(JSON.stringify(payload), 'utf8');
+  const frame = Buffer.alloc(8 + json.length);
+  frame.writeUInt16BE(1, 0);
+  frame.writeUInt8(msgType, 2);
+  frame.writeUInt32BE(json.length, 3);
+  frame.writeUInt8(0, 7);
+  json.copy(frame, 8);
+  return frame;
+}
+
+function agentRect(id: string, x: number, y: number) {
+  return {
+    type: 'rectangle',
+    id,
+    x,
+    y,
+    width: 120,
+    height: 80,
+    stroke: { color: '#1e1e1e', width: 2, opacity: 1 },
+    fill: { color: 'transparent', opacity: 1 },
+  };
+}
+
+/** Connect as an agent (API token) and expose a synchronous edit helper. */
+async function connectAgent(page: Page): Promise<{
+  apply: (edit: unknown) => Promise<void>;
+  close: () => void;
+}> {
+  const setup = await page.evaluate(async () => {
+    const as = new URLSearchParams(location.search).get('as');
+    const query = as ? `?as=${encodeURIComponent(as)}` : '';
+    const boards = (await (await fetch(`/api/boards${query}`)).json()) as { id: string }[];
+    const boardId = boards[0]?.id;
+    if (!boardId) throw new Error('no board to attach to');
+    const created = (await (
+      await fetch(`/api/tokens${query}`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ name: 'agent-undo', boardId, expiresInDays: 1 }),
+      })
+    ).json()) as { token: string };
+    return { boardId, token: created.token, origin: location.origin };
+  });
+
+  const origin = setup.origin.replace(/^http/, 'ws');
+  const socket = new WebSocket(`${origin}/ws?board=${setup.boardId}`, {
+    headers: { authorization: `Bearer ${setup.token}` },
+  });
+
+  const pending: { msgType: number; payload: unknown }[] = [];
+  let wake: (() => void) | null = null;
+  socket.on('message', (data: Buffer | ArrayBuffer) => {
+    const buffer = Buffer.isBuffer(data) ? data : Buffer.from(data);
+    const length = buffer.readUInt32BE(3);
+    pending.push({
+      msgType: buffer.readUInt8(2),
+      payload: JSON.parse(buffer.subarray(8, 8 + length).toString('utf8')),
+    });
+    wake?.();
+  });
+
+  const waitFor = async (msgType: number): Promise<void> => {
+    const deadline = Date.now() + 5000;
+    for (;;) {
+      const index = pending.findIndex((frame) => frame.msgType === msgType);
+      if (index >= 0) {
+        pending.splice(index, 1);
+        return;
+      }
+      if (Date.now() > deadline) throw new Error(`timed out waiting for frame ${msgType}`);
+      await new Promise<void>((resolve) => {
+        wake = resolve;
+        setTimeout(resolve, 50);
+      });
+    }
+  };
+
+  await new Promise<void>((resolve, reject) => {
+    socket.once('open', () => resolve());
+    socket.once('error', reject);
+  });
+  socket.send(encodeFrame(MSG.HELLO, { clientVersion: 1 }));
+  await waitFor(MSG.WELCOME);
+
+  return {
+    async apply(edit: unknown) {
+      socket.send(encodeFrame(MSG.EDIT, edit));
+      await waitFor(MSG.APPLY);
+    },
+    close: () => socket.close(),
+  };
+}
+
+test('undo removes an agent edit', async ({ page }) => {
+  await page.goto('/?as=undo-agent');
+  await expect(page.getByRole('button', { name: 'Rectangle' })).toBeVisible();
+
+  const agent = await connectAgent(page);
+  try {
+    await agent.apply({ op: 'upsert_element', element: agentRect('agent-edit-1', 420, 320) });
+    await expect.poll(async () => (await boardElements(page)).length).toBe(1);
+
+    // The page receives the same broadcast; let it apply before undoing.
+    await page.waitForTimeout(200);
+    await page.keyboard.press('Control+z');
+    await expect.poll(async () => (await boardElements(page)).length).toBe(0);
+  } finally {
+    agent.close();
+  }
+});
+
+test('undo takes back a newer agent edit before the user action', async ({ page }) => {
+  await page.goto('/?as=undo-agent-order');
+  const box = await canvasBox(page);
+  await drawRect(page, box, { x: 200, y: 200 });
+  await expect.poll(async () => (await boardElements(page)).length).toBe(1);
+
+  const agent = await connectAgent(page);
+  try {
+    await agent.apply({ op: 'upsert_element', element: agentRect('agent-edit-2', 500, 380) });
+    await expect.poll(async () => (await boardElements(page)).length).toBe(2);
+    await page.waitForTimeout(200);
+
+    // The agent edit is newer than the drawn rectangle, so it goes first.
+    await page.keyboard.press('Control+z');
+    await expect.poll(async () => (await boardElements(page)).length).toBe(1);
+    await page.keyboard.press('Control+z');
+    await expect.poll(async () => (await boardElements(page)).length).toBe(0);
+  } finally {
+    agent.close();
+  }
 });
 
 test('font size shortcuts grow and shrink a standalone text', async ({ page }) => {

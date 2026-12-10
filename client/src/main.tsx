@@ -22,7 +22,7 @@ import { PresenceController } from './presence';
 import { ConnectionController } from './connection';
 import { RemoteCursors } from './remoteCursors';
 import { ThemeController } from './theme/controller';
-import { planPatch, type Patch } from './undo';
+import { buildUndoEntry, planPatch, snapshotBoard, type Patch, type UndoEntry } from './undo';
 import { UiRoot } from './ui/UiRoot';
 import { openColorMenu } from './ui/bridge';
 import {
@@ -200,6 +200,11 @@ async function main(): Promise<void> {
   const outbox: Edit[] = [];
   const MAX_OUTBOX = 1000;
 
+  // Agent edits that landed after this user's last action, newest last. Cmd+Z
+  // walks these back first (reverse chronological), then the local history.
+  const agentUndo: UndoEntry[] = [];
+  const agentRedo: UndoEntry[] = [];
+
   const send = (edit: Edit): void => {
     if (socket && socket.readyState === WebSocket.OPEN) {
       socket.send(encodeFrame(Msg.EDIT, edit));
@@ -291,14 +296,34 @@ async function main(): Promise<void> {
       for (const element of elements) send({ op: 'upsert_element', element });
     },
     onUndo: () => {
+      // Prefer undoing what the agent did after this user's last action.
+      const agentStep = agentUndo.pop();
+      if (agentStep) {
+        agentRedo.push(agentStep);
+        applyStep(agentStep.undo);
+        return;
+      }
       const entry = canvas.takeUndo();
       if (!entry) return;
       applyStep(entry.undo);
     },
     onRedo: () => {
+      // Redo the local history first, then any agent steps undone above it.
       const entry = canvas.takeRedo();
-      if (!entry) return;
-      applyStep(entry.redo);
+      if (entry) {
+        applyStep(entry.redo);
+        return;
+      }
+      const agentStep = agentRedo.pop();
+      if (!agentStep) return;
+      agentUndo.push(agentStep);
+      applyStep(agentStep.redo);
+    },
+    onLocalCommit: () => {
+      // A new local action sits on top of any agent edits: they are no longer
+      // the newest thing on the board, so Cmd+Z should not reach past it.
+      agentUndo.length = 0;
+      agentRedo.length = 0;
     },
     onCursorMove: sendCursor,
     onGroup: (ids, groupId) => {
@@ -431,6 +456,10 @@ async function main(): Promise<void> {
         case Msg.WELCOME: {
           const welcome = parsePayload<Welcome>(frame);
           selfConnectionId = welcome.connectionId;
+          // A fresh snapshot invalidates both histories (canvas.setBoard clears
+          // its own); the agent stack holds patches against the old state.
+          agentUndo.length = 0;
+          agentRedo.length = 0;
           // The title comes from the REST bootstrap; a room's welcome snapshot can
           // lag behind a rename, so do not let it clobber the tab title.
           canvas.setBoard(welcome.board);
@@ -443,7 +472,18 @@ async function main(): Promise<void> {
         }
         case Msg.APPLY: {
           const apply = parsePayload<Apply>(frame);
-          applyEdit(apply.edit);
+          if (apply.origin === 'agent') {
+            // Record the reverse patch so Cmd+Z can take agent edits back.
+            const before = snapshotBoard(canvas.getBoard());
+            applyEdit(apply.edit);
+            const entry = buildUndoEntry(before, canvas.getBoard());
+            if (entry) {
+              agentUndo.push(entry);
+              agentRedo.length = 0;
+            }
+          } else {
+            applyEdit(apply.edit);
+          }
           break;
         }
         case Msg.PING: {

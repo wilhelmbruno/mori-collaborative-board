@@ -458,6 +458,8 @@ export interface CanvasHandlers {
   onUndo?: () => void;
   /** Cmd/Ctrl+Shift+Z: re-apply the newest undone action. */
   onRedo?: () => void;
+  /** A local action was committed to the undo history. */
+  onLocalCommit?: () => void;
   /** Pointer moved over the board, in board coordinates (ephemeral presence). */
   onCursorMove?: (point: Point) => void;
   /** The canvas requests a different active tool (e.g. back to select after drawing). */
@@ -1049,6 +1051,7 @@ export class BoardCanvas {
     this.history.length = this.historyPosition;
     this.history.push(entry);
     this.historyPosition = this.history.length;
+    this.handlers.onLocalCommit?.();
   }
 
   /** Move the cursor back one step and return its undo patch. */

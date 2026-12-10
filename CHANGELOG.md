@@ -12,6 +12,12 @@ patch releases are additive or fixes.
 
 ### Added
 
+- **Agent edits are undoable.** `APPLY` now carries `origin` (`user` or `agent`)
+  and `PRESENCE` entries carry `kind`. A human's Cmd+Z takes back agent edits
+  that arrived after their own last action (newest first), then steps through
+  their own history; redo replays them in the same order. The Playwright suite
+  drives a real API-token socket to cover this end to end.
+
 - **`add_diagram`** — give the adapter nodes and edges, get a laid-out diagram
   (`right` or `down`), with connectors attached to the facing edges. Placed below
   existing content unless an origin is given.

@@ -165,12 +165,25 @@ pub enum ReorderPosition {
     Back,
 }
 
+/// Who produced an edit, or what kind of client holds a connection: a human
+/// browser session or an API-token client (an agent, script, or the MCP adapter).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ActorKind {
+    #[default]
+    User,
+    Agent,
+}
+
 /// Server → client: an authoritative edit with its per-board sequence number.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Apply {
     pub seq: u64,
     pub edit: Edit,
+    /// Whether the edit came from a browser session or an agent connection.
+    #[serde(default)]
+    pub origin: ActorKind,
 }
 
 /// Server → client: an error.
@@ -186,6 +199,9 @@ pub struct Participant {
     pub connection_id: Uuid,
     pub user_id: Uuid,
     pub display_name: String,
+    /// `agent` for connections authenticated with an API token.
+    #[serde(default)]
+    pub kind: ActorKind,
 }
 
 /// Server → client: the full set of connections currently on the board.
@@ -244,8 +260,11 @@ mod tests {
             edit: Edit::DeleteElement {
                 id: "e1".to_string(),
             },
+            origin: ActorKind::Agent,
         };
         let frame = Frame::json(msg::APPLY, &apply);
+        let json = serde_json::to_value(&apply).unwrap();
+        assert_eq!(json["origin"], "agent");
         let decoded = Frame::decode(&frame.encode()).unwrap();
         let parsed: Apply = decoded.parse_payload().unwrap();
         assert_eq!(parsed.seq, 7);

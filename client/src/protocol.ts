@@ -73,6 +73,8 @@ export type Edit =
 export interface Apply {
   seq: number;
   edit: Edit;
+  /** Who produced the edit: a browser session or an agent (API token). */
+  origin?: 'user' | 'agent';
 }
 
 /** One live connection on a board (a user may have several tabs). */
@@ -80,6 +82,8 @@ export interface Participant {
   connectionId: string;
   userId: string;
   displayName: string;
+  /** `agent` for connections authenticated with an API token. */
+  kind?: 'user' | 'agent';
 }
 
 /** Server → client: the full roster of connections currently on the board. */

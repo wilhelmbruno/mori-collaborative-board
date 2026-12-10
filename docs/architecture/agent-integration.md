@@ -90,6 +90,12 @@ See `../auth/oidc.md` for the token model and endpoints.
   - **Per-call connection** (simplest): open a session, apply one `EDIT`, await `APPLY`, close. Fine for discrete tool calls.
   - **Persistent session** (recommended once stateful): keep a per-board session open while the agent is active, subscribing to `APPLY` so the agent always reasons over fresh state.
 - No new concurrency model is introduced.
+- **Edits are attributable and undoable.** Because the adapter authenticates with a
+  user-scoped API token, the server marks its `APPLY` frames `origin: "agent"` and
+  its roster entry `kind: "agent"`. A human watching the board can therefore undo
+  the agent's most recent changes exactly as they would undo a collaborator's —
+  Cmd+Z walks agent edits that arrived after the human's own last action, then
+  their own history (see `protocol.md`).
 
 ## Transports
 

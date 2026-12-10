@@ -9,12 +9,21 @@ use std::collections::{HashMap, HashSet};
 use uuid::Uuid;
 
 use crate::app::AppState;
-use crate::auth::Principal;
+use crate::auth::{Credential, Principal};
 use crate::model::{Board, Element, Group};
 use crate::protocol::{
-    self, msg, Apply, CursorPresence, CursorUpdate, Edit, Frame, Participant, ReorderPosition,
-    Welcome,
+    self, msg, ActorKind, Apply, CursorPresence, CursorUpdate, Edit, Frame, Participant,
+    ReorderPosition, Welcome,
 };
+
+/// Classify a connection by how it authenticated: API tokens are agents,
+/// everything else is a human browser session.
+fn actor_kind(principal: &Principal) -> ActorKind {
+    match principal.credential {
+        Credential::ApiToken => ActorKind::Agent,
+        Credential::Session => ActorKind::User,
+    }
+}
 
 /// Apply an edit to a board in place. Upsert replaces by element id; delete
 /// removes by id. Idempotent, so re-applying an echoed edit is safe.
@@ -177,6 +186,7 @@ pub async fn handle_socket(
         connection_id,
         user_id: principal.user_id,
         display_name: principal.display_name.clone(),
+        kind: actor_kind(&principal),
     })
     .await;
 
@@ -286,6 +296,7 @@ async fn handle_frame(
                 let apply = Apply {
                     seq: s.revision as u64,
                     edit: edit.clone(),
+                    origin: actor_kind(principal),
                 };
                 Frame::json(msg::APPLY, &apply).encode()
             };
@@ -351,6 +362,23 @@ mod tests {
             elements: Vec::new(),
             groups: Vec::new(),
         }
+    }
+
+    #[test]
+    fn api_token_connections_are_agents() {
+        let principal = Principal {
+            user_id: Uuid::nil(),
+            display_name: "agent".to_string(),
+            credential: Credential::ApiToken,
+            board_scope: None,
+        };
+        assert_eq!(actor_kind(&principal), ActorKind::Agent);
+
+        let session = Principal {
+            credential: Credential::Session,
+            ..principal
+        };
+        assert_eq!(actor_kind(&session), ActorKind::User);
     }
 
     #[test]

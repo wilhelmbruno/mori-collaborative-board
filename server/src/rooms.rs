@@ -103,12 +103,14 @@ impl Rooms {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::protocol::ActorKind;
 
     fn participant(connection: u128, name: &str) -> Participant {
         Participant {
             connection_id: Uuid::from_u128(connection),
             user_id: Uuid::nil(),
             display_name: name.to_string(),
+            kind: ActorKind::User,
         }
     }
 
