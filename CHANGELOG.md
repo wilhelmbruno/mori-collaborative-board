@@ -8,6 +8,21 @@ wire protocol, and extension API carry their own versions — see **Versioning**
 `README.md`. While the product is `0.x`, minor releases may break compatibility;
 patch releases are additive or fixes.
 
+## [Unreleased]
+
+### Added
+
+- **`add_diagram`** — give the adapter nodes and edges, get a laid-out diagram
+  (`right` or `down`), with connectors attached to the facing edges. Placed below
+  existing content unless an origin is given.
+- **`import_mermaid`** — import a Mermaid flowchart (nodes, labels, arrows and
+  `|edge labels|`; `subgraph`/styles skipped) as editable shapes with attached
+  connectors.
+- **`add_elements`** — add several elements in one call, with connectors able to
+  reference shapes created in the same batch.
+- **Continuous anchors on `add_line`** — `fromAnchor` / `toAnchor` pin an endpoint
+  to a normalized spot on the target, for parallel edges and precise routing.
+
 ## [0.2.0] — 2026-12-10
 
 First tagged baseline. Everything before this point was scaffolding.

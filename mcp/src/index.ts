@@ -19,8 +19,10 @@ import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { z } from 'zod';
 
 import * as anchors from './anchors.js';
+import * as diagram from './diagram.js';
 import * as shapes from './elements.js';
-import { MoriClient, type ElementRecord } from './moriClient.js';
+import { parseMermaid } from './mermaid.js';
+import { MoriClient, type Board, type ElementRecord } from './moriClient.js';
 
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -141,6 +143,42 @@ async function main(): Promise<void> {
     return changed;
   };
 
+  /**
+   * Where a new diagram should start: below existing content, aligned with its
+   * left edge, or near the origin on an empty board.
+   */
+  const freeOrigin = (board: Board): { x: number; y: number } => {
+    const boxes = board.elements
+      .map((element) => anchors.elementBounds(element))
+      .filter((box): box is NonNullable<typeof box> => box !== null);
+    if (boxes.length === 0) return { x: 120, y: 120 };
+    return {
+      x: Math.round(Math.min(...boxes.map((box) => box.x))),
+      y: Math.round(Math.max(...boxes.map((box) => box.y + box.height)) + 120),
+    };
+  };
+
+  /** Lay out a semantic diagram, persist it, and report the created elements. */
+  const createDiagram = async (
+    boardId: string,
+    spec: diagram.DiagramSpec,
+    origin?: { x: number; y: number },
+  ) => {
+    const board = await client.getBoard(boardId);
+    const placement = origin ?? freeOrigin(board);
+    const result = diagram.buildDiagram(spec, placement);
+    for (const element of result.elements) {
+      await client.edit(boardId, { op: 'upsert_element', element });
+    }
+    return {
+      direction: spec.direction,
+      origin: placement,
+      bounds: result.bounds,
+      nodes: [...result.nodes].map(([key, element]) => ({ key, id: element.id as string })),
+      edges: result.edges.map((element) => element.id as string),
+    };
+  };
+
   server.registerTool(
     'add_rectangle',
     {
@@ -186,6 +224,14 @@ async function main(): Promise<void> {
         toId: z.string().optional().describe('Attach the end to this element id'),
         fromSide: connectorSide.optional().describe('Pin the start to an edge of fromId'),
         toSide: connectorSide.optional().describe('Pin the end to an edge of toId'),
+        fromAnchor: z
+          .object({ x: z.number(), y: z.number() })
+          .optional()
+          .describe('Pin the start to a spot on fromId, normalized 0..1 in its bounds'),
+        toAnchor: z
+          .object({ x: z.number(), y: z.number() })
+          .optional()
+          .describe('Pin the end to a spot on toId, normalized 0..1 in its bounds'),
         arrow: z.boolean().optional().describe('Shorthand for a solid end arrowhead'),
         startArrowhead: arrowhead.optional(),
         endArrowhead: arrowhead.optional(),
@@ -237,8 +283,8 @@ async function main(): Promise<void> {
           label: args.label,
           strokeColor: args.strokeColor,
         });
-        if (fromTarget) anchors.bindEnd(element, fromTarget, 'start', args.fromSide);
-        if (toTarget) anchors.bindEnd(element, toTarget, 'end', args.toSide);
+        if (fromTarget) anchors.bindEnd(element, fromTarget, 'start', args.fromSide, args.fromAnchor);
+        if (toTarget) anchors.bindEnd(element, toTarget, 'end', args.toSide, args.toAnchor);
 
         await client.edit(id, { op: 'upsert_element', element });
         return {
@@ -246,6 +292,117 @@ async function main(): Promise<void> {
           startBinding: element.startBinding,
           endBinding: element.endBinding,
         };
+      }),
+  );
+
+  server.registerTool(
+    'add_diagram',
+    {
+      description:
+        'Lay out a diagram from nodes and edges and create it with attached connectors. Give meaning (labels, connections); the adapter handles geometry. Places it below existing content unless x/y is given.',
+      inputSchema: {
+        boardId,
+        nodes: z
+          .array(
+            z.object({
+              id: z.string().optional().describe('Key used by edges; generated when omitted'),
+              label: z.string(),
+              shape: z.enum(['rectangle', 'ellipse']).optional(),
+            }),
+          )
+          .min(1),
+        edges: z
+          .array(
+            z.object({
+              from: z.string(),
+              to: z.string(),
+              label: z.string().optional(),
+              arrow: z.boolean().optional().describe('Solid arrowhead at the target (default true)'),
+            }),
+          )
+          .optional(),
+        direction: z.enum(['right', 'down']).optional().describe('Flow direction (default right)'),
+        x: z.number().optional(),
+        y: z.number().optional(),
+      },
+    },
+    async (args) =>
+      run(async () => {
+        const id = client.resolveBoardId(args.boardId);
+        const spec: diagram.DiagramSpec = {
+          direction: args.direction ?? 'right',
+          nodes: args.nodes.map((node, index) => ({
+            key: node.id ?? `n${index + 1}`,
+            label: node.label,
+            shape: node.shape ?? 'rectangle',
+          })),
+          edges: (args.edges ?? []).map((edge) => ({
+            from: edge.from,
+            to: edge.to,
+            label: edge.label,
+            arrow: edge.arrow,
+          })),
+        };
+        const origin =
+          args.x !== undefined && args.y !== undefined ? { x: args.x, y: args.y } : undefined;
+        return createDiagram(id, spec, origin);
+      }),
+  );
+
+  server.registerTool(
+    'import_mermaid',
+    {
+      description:
+        'Import a Mermaid flowchart (`flowchart TD|LR` with A[Label], A(Label), A((Label)) and -->, ---, -.->, ==> plus |labels|) as native shapes with attached connectors.',
+      inputSchema: {
+        boardId,
+        mermaid: z.string().describe('The Mermaid flowchart source'),
+        x: z.number().optional(),
+        y: z.number().optional(),
+      },
+    },
+    async (args) =>
+      run(async () => {
+        const id = client.resolveBoardId(args.boardId);
+        const parsed = parseMermaid(args.mermaid);
+        const origin =
+          args.x !== undefined && args.y !== undefined ? { x: args.x, y: args.y } : undefined;
+        const created = await createDiagram(id, parsed, origin);
+        return { ...created, imported: { nodes: parsed.nodes.length, edges: parsed.edges.length } };
+      }),
+  );
+
+  server.registerTool(
+    'add_elements',
+    {
+      description:
+        'Add several elements in one call. Each entry is full native element JSON with a unique id (not already on the board); connectors can reference ids created in the same batch. Use get_board to inspect the shape.',
+      inputSchema: {
+        boardId,
+        elements: z.array(z.record(z.string(), z.unknown())).min(1),
+      },
+    },
+    async (args) =>
+      run(async () => {
+        const id = client.resolveBoardId(args.boardId);
+        const board = await client.getBoard(id);
+        const existing = new Set(board.elements.map((element) => element.id));
+        const seen = new Set<string>();
+        for (const element of args.elements) {
+          if (typeof element.id !== 'string' || typeof element.type !== 'string') {
+            throw new Error('every element needs string "id" and "type" fields');
+          }
+          if (seen.has(element.id) || existing.has(element.id)) {
+            throw new Error(`element id already in use: ${element.id}`);
+          }
+          seen.add(element.id);
+        }
+        for (const element of args.elements) {
+          await client.edit(id, { op: 'upsert_element', element: element as ElementRecord });
+        }
+        // Resolve any bindings inside the batch and persist the geometry.
+        await persistReflow(id);
+        return { ids: args.elements.map((element) => element.id as string) };
       }),
   );
 

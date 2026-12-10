@@ -110,7 +110,10 @@ For a private registry or a self-hosted tarball, see **`PUBLISHING.md`**.
 | `use_board` | Select the board for subsequent calls |
 | `get_board` | Read the board snapshot |
 | `add_rectangle` / `add_ellipse` | Add a shape (optional centered label) |
-| `add_line` | Add a connector between points, or between elements (`fromId`/`toId`, optional `fromSide`/`toSide`, arrowheads, label) |
+| `add_diagram` | Lay out nodes + edges and create them with attached connectors (`direction: right\|down`) |
+| `import_mermaid` | Import a Mermaid flowchart as editable shapes with attached connectors |
+| `add_elements` | Add several elements in one call; ids may reference each other |
+| `add_line` | Add a connector between points, or between elements (`fromId`/`toId`, optional `fromSide`/`toSide` or `fromAnchor`/`toAnchor`, arrowheads, label) |
 | `add_text` | Add a text element |
 | `update_element` | Replace an element by id |
 | `delete_element` | Delete an element |
@@ -140,6 +143,55 @@ Connectors can be attached to elements, exactly like in the web UI:
 - After moving or deleting geometry, the adapter **reflows attached connectors**
   and persists the corrected endpoints, so the stored board is truthful even
   when no browser is open. `move_element` reports the reflowed ids.
+
+## Diagrams and Mermaid
+
+The adapter can do the layout for you, so you describe *meaning* instead of
+coordinates:
+
+```jsonc
+// add_diagram
+{
+  "direction": "right",
+  "nodes": [
+    { "id": "client", "label": "Client" },
+    { "id": "api", "label": "Mori server" },
+    { "id": "db", "label": "Database", "shape": "ellipse" }
+  ],
+  "edges": [
+    { "from": "client", "to": "api", "label": "HTTP · WSS" },
+    { "from": "api", "to": "db", "label": "SQL" }
+  ]
+}
+```
+
+- Nodes are layered by longest path along the flow (`right` or `down`); node
+  `id`s are local keys used by `edges`, not element ids. Connectors are attached
+  to the facing edges, so the diagram stays connected when shapes move.
+- Without `x`/`y` the diagram is placed **below existing content**, aligned with
+  its left edge, so it never lands on top of another drawing.
+- Back edges and same-rank pairs use auto anchoring; arrowheads default to on.
+
+`import_mermaid` accepts a Mermaid flowchart and emits the same layout:
+
+```
+flowchart LR
+  A[Client] -->|HTTPS| B(Server)
+  B --> C((Database))
+```
+
+Supported: `graph`/`flowchart` with `TD|TB|BT|RL|LR`, `A[Label]`, `A(Label)`,
+`A((Label))`, `A{Label}` and quoted labels; `-->`, `---`, `-.->`, `==>` and
+`-->|label|`; chains (`A --> B --> C`). `subgraph`/`end`, `classDef`, `class`,
+`style`, `linkStyle`, `click` and comments are skipped rather than rejected, so
+real-world diagrams still import. Geometry is approximated (the adapter cannot
+measure fonts); the client re-wraps labels to fit.
+
+For full control, `add_elements` takes a list of native element JSON objects —
+connectors can bind to shapes created in the same batch (watch for id
+collisions; ids must be new to the board), and `add_line` accepts
+`fromAnchor`/`toAnchor` (`{ x, y }` in `0..1` of the target's bounds) for
+parallel edges.
 
 ## Board selection
 

@@ -386,7 +386,155 @@ async function main() {
     assert(detached && !detached.startBinding, 'deleting a target detaches its connectors');
     assert(detached.endBinding.elementId === rect.id, 'the other binding is kept');
 
-    console.log('MCP E2E PASS: initialize -> tools -> edits -> resources -> connectors');
+    // Semantic diagrams: nodes + edges in, laid out with attached connectors out.
+    const madeDiagram = textResult(
+      await mcp.send('tools/call', {
+        name: 'add_diagram',
+        arguments: {
+          direction: 'right',
+          nodes: [
+            { id: 'a', label: 'Alpha' },
+            { id: 'b', label: 'Beta' },
+            { id: 'c', label: 'Gamma' },
+          ],
+          edges: [
+            { from: 'a', to: 'b', label: 'one' },
+            { from: 'b', to: 'c', label: 'two' },
+            { from: 'a', to: 'c' },
+          ],
+        },
+      }),
+    );
+    assert(
+      madeDiagram.nodes.length === 3 && madeDiagram.edges.length === 3,
+      'add_diagram creates nodes and edges',
+    );
+
+    const diagramBoard = await fetchBoard();
+    const alpha = diagramBoard.elements.find((element) => element.id === madeDiagram.nodes[0].id);
+    const beta = diagramBoard.elements.find((element) => element.id === madeDiagram.nodes[1].id);
+    const gamma = diagramBoard.elements.find((element) => element.id === madeDiagram.nodes[2].id);
+    assert(alpha && beta && gamma, 'diagram nodes persisted');
+    assert(alpha.x < beta.x && beta.x < gamma.x, 'add_diagram lays ranks left to right');
+    assert(alpha.x + alpha.width <= beta.x, 'layout leaves room between ranks');
+    const firstEdge = diagramBoard.elements.find((element) => element.id === madeDiagram.edges[0]);
+    assert(
+      firstEdge.startBinding.elementId === alpha.id &&
+        firstEdge.endBinding.elementId === beta.id,
+      'diagram edges are attached',
+    );
+
+    // Anchors on add_line (for parallel edges without a second round trip).
+    const parallel = textResult(
+      await mcp.send('tools/call', {
+        name: 'add_line',
+        arguments: {
+          fromId: alpha.id,
+          toId: beta.id,
+          fromAnchor: { x: 1, y: 0.25 },
+          toAnchor: { x: 0, y: 0.25 },
+        },
+      }),
+    );
+    assert(parallel.startBinding.anchor.y === 0.25, 'add_line accepts continuous anchors');
+    const anchored = (await fetchBoard()).elements.find(
+      (element) => element.id === parallel.id,
+    );
+    assert(
+      Math.abs(anchored.points[0].y - (alpha.y + alpha.height * 0.25)) < 0.01,
+      'anchor resolves to the normalized spot',
+    );
+
+    // Batched authoring: connectors can reference ids created in the same call.
+    const batch = textResult(
+      await mcp.send('tools/call', {
+        name: 'add_elements',
+        arguments: {
+          elements: [
+            {
+              id: 'batch-box-1',
+              type: 'rectangle',
+              x: 1000,
+              y: 120,
+              width: 140,
+              height: 70,
+            },
+            {
+              id: 'batch-box-2',
+              type: 'rectangle',
+              x: 1240,
+              y: 120,
+              width: 140,
+              height: 70,
+            },
+            {
+              id: 'batch-line',
+              type: 'line',
+              points: [
+                { x: 1140, y: 155 },
+                { x: 1240, y: 155 },
+              ],
+              startArrowhead: 'none',
+              endArrowhead: 'solid',
+              startBinding: { elementId: 'batch-box-1', anchor: { x: 1, y: 0.5 } },
+              endBinding: { elementId: 'batch-box-2', anchor: { x: 0, y: 0.5 } },
+            },
+          ],
+        },
+      }),
+    );
+    assert(batch.ids.length === 3, 'add_elements returns the created ids');
+    const batched = await fetchBoard();
+    const batchLine = batched.elements.find((element) => element.id === 'batch-line');
+    assert(
+      batchLine.startBinding.elementId === 'batch-box-1' &&
+        batchLine.endBinding.elementId === 'batch-box-2',
+      'batch connectors keep their bindings',
+    );
+    assert(
+      Math.abs(batchLine.points[0].x - 1140) < 0.01 &&
+        Math.abs(batchLine.points[1].x - 1240) < 0.01,
+      'batch anchors resolve to the box edges',
+    );
+
+    // Mermaid import: semantic text in, editable shapes with connectors out.
+    const imported = textResult(
+      await mcp.send('tools/call', {
+        name: 'import_mermaid',
+        arguments: {
+          mermaid: [
+            'flowchart LR',
+            '  A[Client] -->|HTTPS| B(Server)',
+            '  B --> C((Database))',
+            '  A --- C',
+            '  classDef muted fill:#eee',
+          ].join('\n'),
+        },
+      }),
+    );
+    assert(
+      imported.imported.nodes === 3 && imported.imported.edges === 3,
+      'import_mermaid parses nodes and edges',
+    );
+    assert(imported.direction === 'right', 'import_mermaid reads the flow direction');
+    const importedBoard = await fetchBoard();
+    const importedNodes = imported.nodes.map((node) =>
+      importedBoard.elements.find((element) => element.id === node.id),
+    );
+    assert(
+      importedNodes.every((node) => node && node.type === 'rectangle' || node.type === 'ellipse'),
+      'imported nodes are shapes',
+    );
+    assert(
+      importedBoard.elements.filter((element) => element.type === 'ellipse').length >= 2,
+      'parenthesised Mermaid nodes become ellipses',
+    );
+    const importedEdge = importedBoard.elements.find((element) => element.id === imported.edges[0]);
+    assert(importedEdge.startBinding && importedEdge.endBinding, 'imported connectors are attached');
+
+    console.log(
+      'MCP E2E PASS: initialize -> tools -> edits -> resources -> connectors -> diagram -> mermaid',
+    );
   } finally {
     mcp?.proc.kill('SIGTERM');
     server.kill('SIGTERM');

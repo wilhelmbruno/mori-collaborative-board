@@ -50,7 +50,10 @@ flowchart LR
 | `use_board` | Select the board subsequent calls operate on | REST get |
 | `get_board` | Read a board snapshot | REST get (or `WELCOME`) |
 | `add_rectangle`, `add_ellipse` | Add a shape (optional centered label) | `Edit::UpsertElement` |
-| `add_line` | Add a connector between points or between elements (`fromId`/`toId` attach the ends; optional `fromSide`/`toSide`, arrowheads, label) | `Edit::UpsertElement` |
+| `add_line` | Add a connector between points or between elements (`fromId`/`toId` attach the ends; optional `fromSide`/`toSide`, `fromAnchor`/`toAnchor`, arrowheads, label) | `Edit::UpsertElement` |
+| `add_diagram` | Lay out nodes + edges and create them with attached connectors | `Edit::UpsertElement` |
+| `import_mermaid` | Import a Mermaid flowchart as shapes + attached connectors | `Edit::UpsertElement` |
+| `add_elements` | Add several elements in one call (ids may reference each other) | `Edit::UpsertElement` |
 | `add_text` | Add a standalone text element | `Edit::UpsertElement` |
 | `update_element` | Replace an element by id | `Edit::UpsertElement` |
 | `delete_element` | Remove an element | `Edit::DeleteElement` |

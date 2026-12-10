@@ -125,22 +125,24 @@ export function attachmentPoint(
   return { x: cx + dx * scale, y: cy + dy * scale };
 }
 
-/** Attach one end of a connector to `target` (`side` pins an edge if given). */
+/** Attach one end of a connector to `target` (`side` pins an edge, `anchor` a spot). */
 export function bindEnd(
   line: ElementRecord,
   target: ElementRecord,
   end: 'start' | 'end',
   side?: ConnectorSide,
+  anchor?: { x: number; y: number },
 ): void {
   const points = line.points as Point[] | undefined;
   if (!points || points.length !== 2) throw new Error('line must have two points');
   const index = end === 'start' ? 0 : 1;
   const toward = points[index === 0 ? 1 : 0];
-  const point = attachmentPoint(target, toward, side);
+  const point = attachmentPoint(target, toward, side, anchor);
   if (!point) throw new Error(`element ${target.id} has no bounds to attach to`);
   points[index] = point;
   const binding: Record<string, unknown> = { elementId: target.id };
   if (side) binding.side = side;
+  if (anchor) binding.anchor = { x: clamp01(number(anchor.x)), y: clamp01(number(anchor.y)) };
   if (end === 'start') line.startBinding = binding;
   else line.endBinding = binding;
 }
