@@ -1,0 +1,67 @@
+# Changelog
+
+All notable changes to Mori are documented here.
+
+Releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html) for the
+**product** (the git tag, container image, and MCP package). The board format,
+wire protocol, and extension API carry their own versions — see **Versioning** in
+`README.md`. While the product is `0.x`, minor releases may break compatibility;
+patch releases are additive or fixes.
+
+## [0.2.0] — 2026-12-10
+
+First tagged baseline. Everything before this point was scaffolding.
+
+### Added
+
+- **Canvas editor** — select, move, resize (box handles, or endpoint handles for
+  a lone connector), multi-selection scaling, marquee, grouping (`g`), z-order
+  (`+` / `-`), copy/cut/paste, eraser, and Shift constraints (square/circle,
+  45° lines, aspect-preserving resize).
+- **Text** — text elements and shape/connector labels edited inline, auto-wrapping
+  and shrinking to fit, `Shift+Enter` line breaks, clearing removes a label.
+  Font-size shortcuts (`Cmd/Ctrl+Shift+.` and `,`) step the selection's text.
+- **Connectors** — optional arrowheads on either end, plus **attachments**:
+  draw to/from an element or drag an endpoint onto one to attach it; pin an edge
+  midpoint or an exact spot; attached ends follow moves and resizes. Attachments
+  are collaborative and survive reload; deleting a target detaches cleanly.
+- **Undo/redo** — `Cmd/Ctrl+Z` and `Cmd/Ctrl+Shift+Z`, per user, with an
+  unbounded history replayed through the authoritative edit path (including
+  z-order) and a new `set_order` edit operation.
+- **Themes** — dark mode with independent app-theme and canvas-appearance
+  preferences, both defaulting to the OS setting and persisted per browser.
+- **Export** — PNG (up to 2×), draw.io XML, and native JSON from one dialog;
+  draw.io output keeps attachments as real `source`/`target` connections.
+- **Help** — a keyboard-shortcut dialog (Menu → Shortcuts, or `?`), listing
+  tools (including extension tools) and every editing shortcut.
+- **Navigation** — hand tool, two-finger trackpad panning, center-view (`0`),
+  unbounded board coordinates.
+- **Collaboration** — presence badges, live remote cursors, and signed,
+  expiring invitation links.
+- **Authentication** — OIDC (Entra ID and any compliant provider) with a dev
+  auth mode for local testing and CI.
+- **Agent integration** — an MCP adapter with board/agent tools, including
+  `add_line` between elements (`fromId`/`toId`, optional sides). It reflows
+  attached connectors after moving or deleting geometry, so agent-only boards
+  keep truthful stored geometry.
+- **Extensions** — a customer extension layer (menu items, tools, palette,
+  global stylesheet) with an example, including a board-font override via the
+  `--mori-drawing-font` custom property.
+- **Deployment** — one self-contained `distroless/static` image (server, client,
+  and MCP tarball), PostgreSQL in production, SQLite for local development.
+
+### Changed
+
+- Board font is **Comic Relief** (self-hosted); text saved by earlier builds with
+  `Patrick Hand` resolves to the current default.
+- Elements are treated as immutable values, which is what makes the unbounded
+  undo history cheap.
+
+### Upgrading
+
+- **Upgrade the server first, then clients, within one release.** New element
+  fields (`startBinding` / `endBinding`, `side`, `anchor`) are silently dropped by
+  older server builds, which would erase attachments. There is no rolling-upgrade
+  guarantee before 1.0.
+- No board migration is needed: the new fields are optional and absent means a
+  free connector end.

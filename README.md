@@ -189,6 +189,22 @@ Start with [`docs/architecture/overview.md`](docs/architecture/overview.md), the
 - [CI/CD and testing](docs/deployment/ci-cd.md)
 - [Architecture decision records](docs/decisions/)
 
+## Versioning
+
+Releases follow [semantic versioning](https://semver.org/spec/v2.0.0.html) for the **product** — the git tag (`v0.2.0`), the container image, and the MCP package, which move together. See [`CHANGELOG.md`](CHANGELOG.md); the current release is **0.2.0**.
+
+While the product is `0.x`, a minor bump may include breaking changes; patch releases are additive or fixes.
+
+These carry their own versions and do **not** track the product version:
+
+| Axis | Version | Bumped when |
+|---|---|---|
+| Board document format | `1` (`$schema` `board-v1`) | a stored document would no longer load |
+| Wire protocol | `1` (`PROTOCOL_VERSION`) | an old client cannot ignore the change |
+| Extension API | `1` (`EXTENSION_API_VERSION`) | `defineExtension` changes incompatibly |
+
+Upgrade order within a release is **server first, then clients** — see the compatibility notes in the changelog.
+
 ## Deployment
 
 Mori targets Kubernetes/OpenShift with one container image containing both server and client, a PostgreSQL database, and TLS at the ingress/route. The image runs as non-root on a read-only filesystem and serves:

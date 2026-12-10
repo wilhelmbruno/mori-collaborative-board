@@ -18,6 +18,7 @@ import { McpServer, ResourceTemplate } from '@modelcontextprotocol/sdk/server/mc
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { z } from 'zod';
 
+import * as anchors from './anchors.js';
 import * as shapes from './elements.js';
 import { MoriClient, type ElementRecord } from './moriClient.js';
 
@@ -43,6 +44,7 @@ async function run(fn: () => Promise<unknown>) {
 }
 
 const arrowhead = z.enum(['none', 'solid', 'open', 'diamond', 'circle']);
+const connectorSide = z.enum(['top', 'right', 'bottom', 'left', 'center']);
 const boardId = z
   .string()
   .optional()
@@ -125,6 +127,20 @@ async function main(): Promise<void> {
     fillColor: z.string().optional().describe('CSS color or "transparent"'),
   };
 
+  /**
+   * Re-read the board and persist any connectors whose attached endpoints moved
+   * (or were detached by a delete). Keeps the stored geometry truthful even when
+   * no browser is open to reflow it.
+   */
+  const persistReflow = async (boardId: string): Promise<ElementRecord[]> => {
+    const board = await client.getBoard(boardId);
+    const changed = anchors.reflowConnectors(board);
+    for (const element of changed) {
+      await client.edit(boardId, { op: 'upsert_element', element });
+    }
+    return changed;
+  };
+
   server.registerTool(
     'add_rectangle',
     {
@@ -158,13 +174,18 @@ async function main(): Promise<void> {
   server.registerTool(
     'add_line',
     {
-      description: 'Add a line/connector between two points, with optional arrowheads and label.',
+      description:
+        'Add a line/connector between two points, or between two elements (pass fromId/toId to attach the ends). Attached ends follow the elements when they move.',
       inputSchema: {
         boardId,
-        fromX: z.number(),
-        fromY: z.number(),
-        toX: z.number(),
-        toY: z.number(),
+        fromX: z.number().optional().describe('Start x; optional when fromId is given'),
+        fromY: z.number().optional().describe('Start y; optional when fromId is given'),
+        toX: z.number().optional().describe('End x; optional when toId is given'),
+        toY: z.number().optional().describe('End y; optional when toId is given'),
+        fromId: z.string().optional().describe('Attach the start to this element id'),
+        toId: z.string().optional().describe('Attach the end to this element id'),
+        fromSide: connectorSide.optional().describe('Pin the start to an edge of fromId'),
+        toSide: connectorSide.optional().describe('Pin the end to an edge of toId'),
         arrow: z.boolean().optional().describe('Shorthand for a solid end arrowhead'),
         startArrowhead: arrowhead.optional(),
         endArrowhead: arrowhead.optional(),
@@ -175,9 +196,56 @@ async function main(): Promise<void> {
     async (args) =>
       run(async () => {
         const id = client.resolveBoardId(args.boardId);
-        const element = shapes.line(args);
+        let targets: Map<string, ElementRecord> | undefined;
+        if (args.fromId || args.toId) {
+          const board = await client.getBoard(id);
+          targets = new Map(board.elements.map((element) => [element.id, element]));
+        }
+        const target = (elementId: string | undefined) => {
+          if (!elementId) return undefined;
+          const element = targets?.get(elementId);
+          if (!element) throw new Error(`element ${elementId} not found`);
+          return element;
+        };
+        const fromTarget = target(args.fromId);
+        const toTarget = target(args.toId);
+
+        const from =
+          args.fromX !== undefined && args.fromY !== undefined
+            ? { x: args.fromX, y: args.fromY }
+            : fromTarget
+              ? anchors.centerOf(fromTarget)
+              : null;
+        const to =
+          args.toX !== undefined && args.toY !== undefined
+            ? { x: args.toX, y: args.toY }
+            : toTarget
+              ? anchors.centerOf(toTarget)
+              : null;
+        if (!from || !to) {
+          throw new Error('give fromX/fromY and toX/toY, or a fromId/toId to attach to');
+        }
+
+        const element = shapes.line({
+          fromX: from.x,
+          fromY: from.y,
+          toX: to.x,
+          toY: to.y,
+          arrow: args.arrow,
+          startArrowhead: args.startArrowhead,
+          endArrowhead: args.endArrowhead,
+          label: args.label,
+          strokeColor: args.strokeColor,
+        });
+        if (fromTarget) anchors.bindEnd(element, fromTarget, 'start', args.fromSide);
+        if (toTarget) anchors.bindEnd(element, toTarget, 'end', args.toSide);
+
         await client.edit(id, { op: 'upsert_element', element });
-        return { id: element.id };
+        return {
+          id: element.id,
+          startBinding: element.startBinding,
+          endBinding: element.endBinding,
+        };
       }),
   );
 
@@ -222,6 +290,9 @@ async function main(): Promise<void> {
           throw new Error('element must include string "id" and "type" fields');
         }
         await client.edit(id, { op: 'upsert_element', element });
+        // Moving/resizing geometry reflows attached connectors. Replacing an
+        // element without its binding fields intentionally detaches them.
+        await persistReflow(id);
         return { id: element.id };
       }),
   );
@@ -236,6 +307,8 @@ async function main(): Promise<void> {
       run(async () => {
         const board = client.resolveBoardId(args.boardId);
         await client.edit(board, { op: 'delete_element', id: args.id });
+        // Connectors attached to the deleted element are detached.
+        await persistReflow(board);
         return { id: args.id };
       }),
   );
@@ -273,7 +346,10 @@ async function main(): Promise<void> {
         const targetY = args.y ?? origin.y + (args.dy ?? 0);
         shapes.translate(element, targetX - origin.x, targetY - origin.y);
         await client.edit(boardId, { op: 'upsert_element', element });
-        return { id: element.id, x: targetX, y: targetY };
+        // Anything attached to the moved element (or to the moved connector)
+        // is re-resolved and persisted here.
+        const reflowed = await persistReflow(boardId);
+        return { id: element.id, x: targetX, y: targetY, reflowed: reflowed.map((e) => e.id) };
       }),
   );
 

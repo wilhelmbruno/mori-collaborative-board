@@ -50,11 +50,11 @@ flowchart LR
 | `use_board` | Select the board subsequent calls operate on | REST get |
 | `get_board` | Read a board snapshot | REST get (or `WELCOME`) |
 | `add_rectangle`, `add_ellipse` | Add a shape (optional centered label) | `Edit::UpsertElement` |
-| `add_line` | Add a connector (optional arrowheads + label) | `Edit::UpsertElement` |
+| `add_line` | Add a connector between points or between elements (`fromId`/`toId` attach the ends; optional `fromSide`/`toSide`, arrowheads, label) | `Edit::UpsertElement` |
 | `add_text` | Add a standalone text element | `Edit::UpsertElement` |
 | `update_element` | Replace an element by id | `Edit::UpsertElement` |
 | `delete_element` | Remove an element | `Edit::DeleteElement` |
-| `move_element` | Move by delta or to an absolute position (connectors included) | `Edit::UpsertElement` |
+| `move_element` | Move by delta or to an absolute position (connectors included; attached ends re-resolve) | `Edit::UpsertElement` |
 | `bring_to_front` / `send_to_back` | Reorder z-index | `Edit::Reorder` |
 | `group_elements` / `ungroup_elements` | Group / ungroup elements | `Edit::SetGroup` |
 

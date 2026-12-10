@@ -25,6 +25,20 @@ function assert(cond, message) {
   if (!cond) throw new Error(`assertion failed: ${message}`);
 }
 
+/** Is a point on one of the element's bounding-box edges? */
+function onBoundary(point, element, tolerance = 0.6) {
+  const x = element.x ?? 0;
+  const y = element.y ?? 0;
+  const width = element.width ?? 0;
+  const height = element.height ?? 0;
+  return (
+    Math.abs(point.x - x) < tolerance ||
+    Math.abs(point.x - (x + width)) < tolerance ||
+    Math.abs(point.y - y) < tolerance ||
+    Math.abs(point.y - (y + height)) < tolerance
+  );
+}
+
 async function waitForHealth() {
   for (let i = 0; i < 50; i++) {
     try {
@@ -295,7 +309,84 @@ async function main() {
     const resourceBoard = JSON.parse(readResource.contents[0].text);
     assert(resourceBoard.elements.length === 3, 'mori://board/{id} returns the board');
 
-    console.log('MCP E2E PASS: initialize -> tools -> edits -> resources');
+    const fetchBoard = async () =>
+      (
+        await fetch(`${BASE}/api/boards/${board.id}`, {
+          headers: { authorization: `Bearer ${token.token}` },
+        })
+      ).json();
+
+    // Connectors can be created between elements, and stay attached.
+    const box2 = textResult(
+      await mcp.send('tools/call', {
+        name: 'add_rectangle',
+        arguments: { x: 400, y: 220, width: 120, height: 60 },
+      }),
+    );
+    const bound = textResult(
+      await mcp.send('tools/call', {
+        name: 'add_line',
+        arguments: { fromId: box2.id, toId: rect.id },
+      }),
+    );
+    assert(
+      bound.startBinding?.elementId === box2.id && bound.endBinding?.elementId === rect.id,
+      'add_line binds both ends',
+    );
+
+    const connected = await fetchBoard();
+    const lineBefore = connected.elements.find((element) => element.id === bound.id);
+    const boxBefore = connected.elements.find((element) => element.id === box2.id);
+    assert(lineBefore.startBinding.elementId === box2.id, 'binding persisted');
+    assert(
+      onBoundary(lineBefore.points[0], boxBefore),
+      'attached start sits on the target outline',
+    );
+
+    const movedBox = textResult(
+      await mcp.send('tools/call', {
+        name: 'move_element',
+        arguments: { id: box2.id, dx: 40, dy: 30 },
+      }),
+    );
+    assert(movedBox.reflowed.includes(bound.id), 'move_element reflows the attached connector');
+
+    const afterMove = await fetchBoard();
+    const lineAfter = afterMove.elements.find((element) => element.id === bound.id);
+    const boxAfter = afterMove.elements.find((element) => element.id === box2.id);
+    assert(lineAfter.startBinding.elementId === box2.id, 'binding survives a move');
+    assert(
+      lineAfter.points[0].x !== lineBefore.points[0].x ||
+        lineAfter.points[0].y !== lineBefore.points[0].y,
+      'attached end follows the moved shape',
+    );
+    assert(onBoundary(lineAfter.points[0], boxAfter), 'attached end stays on the outline');
+
+    // Moving a bound connector must not snap its ends off the targets.
+    textResult(
+      await mcp.send('tools/call', {
+        name: 'move_element',
+        arguments: { id: bound.id, dx: 10, dy: 10 },
+      }),
+    );
+    const afterLineMove = await fetchBoard();
+    const shifted = afterLineMove.elements.find((element) => element.id === bound.id);
+    assert(shifted.startBinding.elementId === box2.id, 'connector keeps its binding when moved');
+    assert(
+      onBoundary(shifted.points[0], boxAfter),
+      'bound end stays attached after moving the connector',
+    );
+
+    // Deleting a target detaches its connectors and keeps the other binding.
+    textResult(
+      await mcp.send('tools/call', { name: 'delete_element', arguments: { id: box2.id } }),
+    );
+    const afterDelete = await fetchBoard();
+    const detached = afterDelete.elements.find((element) => element.id === bound.id);
+    assert(detached && !detached.startBinding, 'deleting a target detaches its connectors');
+    assert(detached.endBinding.elementId === rect.id, 'the other binding is kept');
+
+    console.log('MCP E2E PASS: initialize -> tools -> edits -> resources -> connectors');
   } finally {
     mcp?.proc.kill('SIGTERM');
     server.kill('SIGTERM');

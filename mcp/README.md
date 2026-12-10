@@ -110,7 +110,7 @@ For a private registry or a self-hosted tarball, see **`PUBLISHING.md`**.
 | `use_board` | Select the board for subsequent calls |
 | `get_board` | Read the board snapshot |
 | `add_rectangle` / `add_ellipse` | Add a shape (optional centered label) |
-| `add_line` | Add a connector (optional arrowheads/label) |
+| `add_line` | Add a connector between points, or between elements (`fromId`/`toId`, optional `fromSide`/`toSide`, arrowheads, label) |
 | `add_text` | Add a text element |
 | `update_element` | Replace an element by id |
 | `delete_element` | Delete an element |
@@ -119,6 +119,27 @@ For a private registry or a self-hosted tarball, see **`PUBLISHING.md`**.
 | `group_elements` / `ungroup_elements` | Group/ungroup |
 
 Resources: `mori://boards` and `mori://board/{id}`.
+
+## Connections
+
+Connectors can be attached to elements, exactly like in the web UI:
+
+```jsonc
+// add_line
+{ "fromId": "<rect-id>", "toId": "<ellipse-id>", "toSide": "bottom" }
+```
+
+- `fromId` / `toId` attach an end to an element; `fromX`/`fromY`/`toX`/`toY`
+  become optional and default to the element's center. `fromSide`/`toSide` pin an
+  edge midpoint (`top`/`right`/`bottom`/`left`/`center`); omit them for auto
+  anchoring (the outline point facing the other end).
+- The helper returns the resulting `startBinding`/`endBinding`, and `get_board`
+  shows them on the line (`{ elementId, side?, anchor? }`). Templates from
+  `get_board` round-trip unchanged through `update_element`; building an element
+  without its binding fields detaches it.
+- After moving or deleting geometry, the adapter **reflows attached connectors**
+  and persists the corrected endpoints, so the stored board is truthful even
+  when no browser is open. `move_element` reports the reflowed ids.
 
 ## Board selection
 
