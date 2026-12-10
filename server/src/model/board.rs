@@ -258,6 +258,9 @@ pub struct ConnectorBinding {
     pub element_id: Id,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub side: Option<ConnectorSide>,
+    /// Exact attachment point, normalized to the target's bounds (`0..1`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub anchor: Option<Point>,
 }
 
 /// A fixed attachment side on the target element.
@@ -344,6 +347,7 @@ mod tests {
             end_binding: Some(ConnectorBinding {
                 element_id: "r1".to_string(),
                 side: Some(ConnectorSide::Top),
+                anchor: Some(Point { x: 0.25, y: 0.0 }),
             }),
             start_arrowhead: Arrowhead::None,
             end_arrowhead: Arrowhead::Solid,
@@ -353,6 +357,7 @@ mod tests {
         let json = serde_json::to_value(&line).unwrap();
         assert_eq!(json["endBinding"]["elementId"], "r1");
         assert_eq!(json["endBinding"]["side"], "top");
+        assert_eq!(json["endBinding"]["anchor"]["x"], 0.25);
         assert!(json.get("startBinding").is_none());
 
         let parsed: Element = serde_json::from_value(json).unwrap();

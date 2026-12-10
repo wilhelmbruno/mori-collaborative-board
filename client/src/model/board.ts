@@ -57,8 +57,8 @@ export type Arrowhead = 'none' | 'solid' | 'open' | 'diamond' | 'circle';
  *
  * The endpoint's `points` entry stays the source of truth for geometry; the
  * binding is resolved whenever the target changes (the client recomputes the
- * point on the target). With no `side` the attachment is "auto": the boundary
- * point facing the other end.
+ * point on the target). Precedence: `anchor` (an exact spot) beats `side` (an
+ * edge or the center), which beats the default "auto" behaviour.
  */
 export interface ConnectorBinding {
   /** Id of the element this endpoint is attached to. */
@@ -69,6 +69,12 @@ export interface ConnectorBinding {
    * to the target's center. Absent means auto.
    */
   side?: ConnectorSide;
+  /**
+   * Exact attachment point, normalized to the target's bounding box (`0..1` on
+   * each axis). Set when the endpoint is pinned to a specific spot on the edge;
+   * takes precedence over `side`.
+   */
+  anchor?: Point;
 }
 
 /** Fixed attachment sides; absence of a side means automatic. */

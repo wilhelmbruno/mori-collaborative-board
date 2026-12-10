@@ -1318,3 +1318,71 @@ test('drawing from an anchor handle pins that side on creation', async ({ page }
     y: 240,
   });
 });
+
+test('releasing near an edge pins a continuous anchor', async ({ page }) => {
+  await page.goto('/?as=anchor-offset');
+  const box = await canvasBox(page);
+  await setupArrowBelowShape(page, box);
+
+  // Drop the endpoint a few pixels inside the left edge, away from the handles.
+  await page.mouse.move(box.x + 280, box.y + 450);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 203, box.y + 225, { steps: 6 });
+  await page.mouse.up();
+
+  const rectId = (await boardOfType(page, 'rectangle'))?.id;
+  await expect
+    .poll(async () => (await boardOfType(page, 'line'))?.startBinding)
+    .toEqual({ elementId: rectId, side: 'left', anchor: { x: 0, y: 0.3125 } });
+  await expect.poll(async () => (await boardOfType(page, 'line'))?.points?.[0]).toEqual({
+    x: 200,
+    y: 225,
+  });
+
+  // The pinned spot keeps its relative position when the shape moves.
+  await page.mouse.move(box.x + 300, box.y + 250);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 340, box.y + 270, { steps: 5 });
+  await page.mouse.up();
+
+  await expect.poll(async () => (await boardOfType(page, 'rectangle'))?.x).toBe(240);
+  await expect.poll(async () => (await boardOfType(page, 'line'))?.points?.[0]).toEqual({
+    x: 240,
+    y: 245,
+  });
+});
+
+test('draw.io export links attached connectors to their shapes', async ({ page }) => {
+  await page.goto('/?as=anchor-export');
+  const box = await canvasBox(page);
+  await drawRect(page, box, { x: 200, y: 200 }, { width: 160, height: 80 });
+
+  // Draw an arrow from the rectangle's right anchor handle.
+  await page.getByRole('button', { name: 'Arrow' }).click();
+  await page.mouse.move(box.x + 360, box.y + 240);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 600, box.y + 240, { steps: 5 });
+  await page.mouse.up();
+
+  const rectId = (await boardOfType(page, 'rectangle'))?.id;
+  await expect.poll(async () => (await boardOfType(page, 'line'))?.startBinding?.side).toBe(
+    'right',
+  );
+
+  await page.getByRole('button', { name: 'Menu' }).click();
+  await page.getByRole('menuitem', { name: 'Export' }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('button', { name: /draw\.io/ }).click();
+  const download = page.waitForEvent('download');
+  await dialog.getByRole('button', { name: 'Export' }).click();
+  const path = await (await download).path();
+  expect(path).not.toBeNull();
+  const xml = await readFile(path as string, 'utf8');
+
+  // The edge is linked to the shape, leaving from its right edge midpoint.
+  expect(xml).toContain(`source="cell-${rectId}"`);
+  expect(xml).toContain('exitX=1');
+  expect(xml).toContain('exitY=0.5');
+  expect(xml).toContain('exitPerimeter=0');
+  expect(xml).not.toContain('entryX=');
+});

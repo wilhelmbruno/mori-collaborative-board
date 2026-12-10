@@ -49,6 +49,8 @@ const HANDLE_HIT = 7;
 /** Hit radius for the anchor handles shown while attaching a connector. */
 const ANCHOR_HIT = 9;
 const ANCHOR_RADIUS = 4;
+/** How close to the target's outline a dropped endpoint must be to pin a spot. */
+const EDGE_BAND = 10;
 const MIN_SIZE = 4;
 
 /** Embedded-label layout: wrap to the container's interior and shrink to fit. */
@@ -59,13 +61,25 @@ const LABEL_PADDING = 6;
 /**
  * Where a bound connector endpoint meets its target.
  *
- * - no side (auto): the boundary point between the target's center and the
- *   point it should point away from;
+ * - `anchor`: an exact spot in the target's normalized box (`0..1`);
  * - `top`/`right`/`bottom`/`left`: that edge, sliding toward the other end;
- * - `center`: the target's center (the line runs into the shape).
+ * - `center`: the target's center (the line runs into the shape);
+ * - none: the boundary point between the target's center and the other end.
  */
-function attachmentPoint(target: Element, toward: Point, side?: ConnectorSide): Point {
+function attachmentPoint(
+  target: Element,
+  toward: Point,
+  side?: ConnectorSide,
+  anchor?: Point,
+): Point {
   const bounds = elementBounds(target);
+  if (anchor) {
+    return {
+      x: bounds.x + clamp01(anchor.x) * bounds.width,
+      y: bounds.y + clamp01(anchor.y) * bounds.height,
+    };
+  }
+
   const cx = bounds.x + bounds.width / 2;
   const cy = bounds.y + bounds.height / 2;
 
@@ -105,6 +119,79 @@ function attachmentPoint(target: Element, toward: Point, side?: ConnectorSide): 
   return { x: cx + dx * scale, y: cy + dy * scale };
 }
 
+/** A spot on an element's outline, in normalized target coordinates. */
+interface BoundaryHit {
+  side: ConnectorSide;
+  anchor: Point;
+  /** Distance from the queried point to the outline, in board units. */
+  distance: number;
+}
+
+function clamp01(value: number): number {
+  return Math.min(Math.max(value, 0), 1);
+}
+
+/**
+ * Project a point onto the nearest point of an element's outline. Rectangles and
+ * text project to the closest edge; ellipses project along the ray from the
+ * center so the stored anchor still lands on the curve.
+ */
+function nearestBoundary(target: Element, point: Point): BoundaryHit {
+  const bounds = elementBounds(target);
+  const cx = bounds.x + bounds.width / 2;
+  const cy = bounds.y + bounds.height / 2;
+  const nx = bounds.width === 0 ? 0.5 : clamp01((point.x - bounds.x) / bounds.width);
+  const ny = bounds.height === 0 ? 0.5 : clamp01((point.y - bounds.y) / bounds.height);
+
+  if (target.type === 'ellipse') {
+    const rx = Math.max(bounds.width / 2, 0.01);
+    const ry = Math.max(bounds.height / 2, 0.01);
+    const dx = point.x - cx;
+    const dy = point.y - cy;
+    if (dx !== 0 || dy !== 0) {
+      const scale = 1 / Math.hypot(dx / rx, dy / ry);
+      const px = cx + dx * scale;
+      const py = cy + dy * scale;
+      const side: ConnectorSide =
+        Math.abs(dx) / rx >= Math.abs(dy) / ry
+          ? dx >= 0
+            ? 'right'
+            : 'left'
+          : dy >= 0
+            ? 'bottom'
+            : 'top';
+      return {
+        side,
+        anchor: {
+          x: bounds.width === 0 ? 0.5 : clamp01((px - bounds.x) / bounds.width),
+          y: bounds.height === 0 ? 0.5 : clamp01((py - bounds.y) / bounds.height),
+        },
+        distance: Math.hypot(point.x - px, point.y - py),
+      };
+    }
+  }
+
+  const candidates: BoundaryHit[] = [
+    { side: 'top', anchor: { x: nx, y: 0 }, distance: Math.abs(point.y - bounds.y) },
+    {
+      side: 'bottom',
+      anchor: { x: nx, y: 1 },
+      distance: Math.abs(point.y - (bounds.y + bounds.height)),
+    },
+    { side: 'left', anchor: { x: 0, y: ny }, distance: Math.abs(point.x - bounds.x) },
+    {
+      side: 'right',
+      anchor: { x: 1, y: ny },
+      distance: Math.abs(point.x - (bounds.x + bounds.width)),
+    },
+  ];
+  let best = candidates[0]!;
+  for (const candidate of candidates) {
+    if (candidate.distance < best.distance) best = candidate;
+  }
+  return best;
+}
+
 /** The five anchor handles on an element's bounds, in board coordinates. */
 function anchorPositions(bounds: DragRect): { side: ConnectorSide; position: Point }[] {
   const cx = bounds.x + bounds.width / 2;
@@ -134,7 +221,7 @@ function resolveConnector(line: Line, byId: Map<string, Element>): Line {
     const target = byId.get(binding.elementId);
     if (!target || target.id === line.id || target.type === 'line') return undefined;
     const toward = points[index === 0 ? 1 : 0];
-    const point = attachmentPoint(target, toward, binding.side);
+    const point = attachmentPoint(target, toward, binding.side, binding.anchor);
     if (point.x !== points[index].x || point.y !== points[index].y) {
       points[index] = point;
       changed = true;
@@ -804,6 +891,8 @@ export class BoardCanvas {
   private pendingCheckpoint: BoardSnapshot | null = null;
   /** Element whose anchor handles are shown during an attaching gesture. */
   private anchorTargetId: string | null = null;
+  /** Where the dragged endpoint would land on that element (preview ring). */
+  private anchorPreview: Point | null = null;
 
   private resizeKind: 'box' | 'line' | null = null;
   private resizeHandle: Handle | null = null;
@@ -836,6 +925,7 @@ export class BoardCanvas {
     this.tool = tool;
     this.customTool = isBuiltInTool(tool) ? null : getToolExtension(tool) ?? null;
     this.anchorTargetId = null;
+    this.anchorPreview = null;
     this.canvas.style.cursor = this.cursorFor(tool);
     // Keep the selection when returning to Select, but always end a pan or
     // custom-tool gesture.
@@ -1129,8 +1219,8 @@ export class BoardCanvas {
 
   /**
    * Resolve one endpoint of a connector against whatever it is over: the point
-   * snaps to the target's boundary (or its center), and releasing near an anchor
-   * handle pins that side.
+   * snaps to the target's outline, and the binding records how it is pinned —
+   * a handle (edge or center), a specific spot near the outline, or auto.
    */
   private resolveEndpoint(
     point: Point,
@@ -1141,10 +1231,35 @@ export class BoardCanvas {
     if (!target || target.id === excludedTargetId) {
       return { point: { ...point }, targetId: null };
     }
+
     const side = this.anchorSideAt(target, point);
-    const binding: ConnectorBinding = { elementId: target.id };
-    if (side) binding.side = side;
-    return { point: attachmentPoint(target, toward, side), binding, targetId: target.id };
+    if (side) {
+      const binding: ConnectorBinding = { elementId: target.id, side };
+      return { point: attachmentPoint(target, toward, side), binding, targetId: target.id };
+    }
+
+    // Released on the outline (but not on a handle): pin the exact spot.
+    const bounds = elementBounds(target);
+    const band = Math.min(EDGE_BAND, Math.min(bounds.width, bounds.height) / 4);
+    const edge = nearestBoundary(target, point);
+    if (edge.distance <= band) {
+      const binding: ConnectorBinding = {
+        elementId: target.id,
+        side: edge.side,
+        anchor: edge.anchor,
+      };
+      return {
+        point: attachmentPoint(target, toward, edge.side, edge.anchor),
+        binding,
+        targetId: target.id,
+      };
+    }
+
+    return {
+      point: attachmentPoint(target, toward),
+      binding: { elementId: target.id },
+      targetId: target.id,
+    };
   }
 
   /**
@@ -1729,6 +1844,7 @@ export class BoardCanvas {
     if (this.inlineEditor) return; // let the editor blur/commit first
     if (event.button !== 0) return; // left button only; right-click opens the menu
     this.anchorTargetId = null;
+    this.anchorPreview = null;
     const point = this.toPoint(event);
     if (this.customTool) {
       event.preventDefault();
@@ -1883,9 +1999,12 @@ export class BoardCanvas {
     } else {
       this.current = point;
     }
-    if (this.mode === 'draw' && (this.tool === 'line' || this.tool === 'arrow')) {
-      // Show the anchor handles of whatever the free end is currently over.
-      this.anchorTargetId = this.hitAttachable(this.current)?.id ?? null;
+    if (this.mode === 'draw' && (this.tool === 'line' || this.tool === 'arrow') && this.start) {
+      // Show the anchor handles of whatever the free end is currently over, plus
+      // a preview ring where the endpoint would attach.
+      const resolved = this.resolveNewConnector(this.start, this.current);
+      this.anchorTargetId = resolved.targetId;
+      this.anchorPreview = resolved.targetId ? resolved.to : null;
     }
     if (this.mode === 'move') this.applyMove(point);
     else if (this.mode === 'resize') this.applyResize(point, event.shiftKey);
@@ -1907,6 +2026,7 @@ export class BoardCanvas {
 
     this.commitCheckpoint();
     this.anchorTargetId = null;
+    this.anchorPreview = null;
     this.mode = 'idle';
     this.start = null;
     this.current = null;
@@ -2011,6 +2131,7 @@ export class BoardCanvas {
       }
       this.board.elements[idx] = next;
       this.anchorTargetId = resolved.targetId;
+      this.anchorPreview = resolved.binding ? resolved.point : null;
       this.reflowConnectors();
       return;
     }
@@ -2214,6 +2335,25 @@ export class BoardCanvas {
     const hovered = this.anchorSideAt(target, this.current);
     const { ctx } = this;
     ctx.save();
+
+    // Highlight the drop target, then its handles.
+    ctx.fillStyle = SELECTION_FILL[this.canvasTheme];
+    if (target.type === 'ellipse') {
+      ctx.beginPath();
+      ctx.ellipse(
+        bounds.x + bounds.width / 2,
+        bounds.y + bounds.height / 2,
+        Math.abs(bounds.width / 2),
+        Math.abs(bounds.height / 2),
+        0,
+        0,
+        Math.PI * 2,
+      );
+      ctx.fill();
+    } else {
+      ctx.fillRect(bounds.x, bounds.y, bounds.width, bounds.height);
+    }
+
     ctx.setLineDash([4, 3]);
     ctx.strokeStyle = SELECTION_COLOR[this.canvasTheme];
     ctx.lineWidth = 1;
@@ -2227,6 +2367,15 @@ export class BoardCanvas {
           ? SELECTION_COLOR[this.canvasTheme]
           : HANDLE_FILL[this.canvasTheme];
       ctx.fill();
+      ctx.strokeStyle = SELECTION_COLOR[this.canvasTheme];
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+    }
+
+    // Where the endpoint will land if released now.
+    if (this.anchorPreview) {
+      ctx.beginPath();
+      ctx.arc(this.anchorPreview.x, this.anchorPreview.y, ANCHOR_RADIUS + 3, 0, Math.PI * 2);
       ctx.strokeStyle = SELECTION_COLOR[this.canvasTheme];
       ctx.lineWidth = 1.5;
       ctx.stroke();

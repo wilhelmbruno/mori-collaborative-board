@@ -9,6 +9,8 @@
 import type {
   Arrowhead,
   Board,
+  ConnectorBinding,
+  ConnectorSide,
   Element,
   Ellipse,
   Line,
@@ -108,7 +110,51 @@ function arrowStyle(arrow: Arrowhead | undefined): string {
   }
 }
 
-function lineStyle(line: Line, theme: CanvasTheme): string {
+/** Normalized connection points for draw.io's exit/entry styles. */
+const SIDE_POINTS: Record<ConnectorSide, { x: number; y: number }> = {
+  top: { x: 0.5, y: 0 },
+  right: { x: 1, y: 0.5 },
+  bottom: { x: 0.5, y: 1 },
+  left: { x: 0, y: 0.5 },
+  center: { x: 0.5, y: 0.5 },
+};
+
+function round(value: number): number {
+  return Number(value.toFixed(4));
+}
+
+/**
+ * Map a connector binding onto draw.io's fixed exit/entry points. A pinned side
+ * or spot uses `perimeter=0` (that exact point); auto anchoring uses the center
+ * with `perimeter=1`, so draw.io projects onto the outline toward the target —
+ * the same rule Mori applies.
+ */
+function connectorStyle(
+  binding: ConnectorBinding | undefined,
+  prefix: 'exit' | 'entry',
+): string[] {
+  if (!binding) return [];
+  const point = binding.anchor
+    ? { x: binding.anchor.x, y: binding.anchor.y }
+    : binding.side
+      ? SIDE_POINTS[binding.side]
+      : { x: 0.5, y: 0.5 };
+  const perimeter = binding.anchor || binding.side ? 0 : 1;
+  return [
+    `${prefix}X=${round(point.x)}`,
+    `${prefix}Y=${round(point.y)}`,
+    `${prefix}Dx=0`,
+    `${prefix}Dy=0`,
+    `${prefix}Perimeter=${perimeter}`,
+  ];
+}
+
+function lineStyle(
+  line: Line,
+  theme: CanvasTheme,
+  source?: ConnectorBinding,
+  target?: ConnectorBinding,
+): string {
   return (
     [
       `startArrow=${arrowStyle(line.startArrowhead)}`,
@@ -120,6 +166,8 @@ function lineStyle(line: Line, theme: CanvasTheme): string {
       'rounded=0',
       'html=1',
       `labelBackgroundColor=${CANVAS_BACKGROUND[theme]}`,
+      ...connectorStyle(source, 'exit'),
+      ...connectorStyle(target, 'entry'),
       ...labelStyles(line.text, theme),
     ].join(';') + ';'
   );
@@ -155,9 +203,18 @@ function vertexCell(
   return `<mxCell id="${esc(id)}" value="${htmlValue(value)}" style="${esc(style)}" vertex="1" parent="1"><mxGeometry x="${x}" y="${y}" width="${width}" height="${height}" as="geometry"/></mxCell>`;
 }
 
-function edgeCell(id: string, value: string, style: string, line: Line): string {
+function edgeCell(
+  id: string,
+  value: string,
+  style: string,
+  line: Line,
+  source?: string,
+  target?: string,
+): string {
   const [from, to] = line.points;
-  return `<mxCell id="${esc(id)}" value="${htmlValue(value)}" style="${esc(style)}" edge="1" parent="1"><mxGeometry relative="1" as="geometry"><mxPoint x="${from.x}" y="${from.y}" as="sourcePoint"/><mxPoint x="${to.x}" y="${to.y}" as="targetPoint"/></mxGeometry></mxCell>`;
+  const links =
+    (source ? ` source="${esc(source)}"` : '') + (target ? ` target="${esc(target)}"` : '');
+  return `<mxCell id="${esc(id)}" value="${htmlValue(value)}" style="${esc(style)}" edge="1" parent="1"${links}><mxGeometry relative="1" as="geometry"><mxPoint x="${from.x}" y="${from.y}" as="sourcePoint"/><mxPoint x="${to.x}" y="${to.y}" as="targetPoint"/></mxGeometry></mxCell>`;
 }
 
 function textSize(text: Text): { width: number; height: number } {
@@ -172,6 +229,17 @@ function textSize(text: Text): { width: number; height: number } {
 /** Serialize a board as a `.drawio` XML document. */
 export function boardToDrawio(board: Board, theme: CanvasTheme = 'light'): string {
   const cells: string[] = ['<mxCell id="0"/>', '<mxCell id="1" parent="0"/>'];
+  // Only bindings to elements that are exported as vertices can be linked.
+  const vertexIds = new Set(
+    board.elements
+      .filter(
+        (element) =>
+          element.type === 'rectangle' || element.type === 'ellipse' || element.type === 'text',
+      )
+      .map((element) => element.id),
+  );
+  const linked = (binding: ConnectorBinding | undefined) =>
+    binding && vertexIds.has(binding.elementId) ? binding : undefined;
 
   for (const element of board.elements) {
     const id = `cell-${element.id}`;
@@ -202,9 +270,21 @@ export function boardToDrawio(board: Board, theme: CanvasTheme = 'light'): strin
           ),
         );
         break;
-      case 'line':
-        cells.push(edgeCell(id, element.text?.text ?? '', lineStyle(element, theme), element));
+      case 'line': {
+        const source = linked(element.startBinding);
+        const target = linked(element.endBinding);
+        cells.push(
+          edgeCell(
+            id,
+            element.text?.text ?? '',
+            lineStyle(element, theme, source, target),
+            element,
+            source ? `cell-${source.elementId}` : undefined,
+            target ? `cell-${target.elementId}` : undefined,
+          ),
+        );
         break;
+      }
       case 'text': {
         const { width, height } = textSize(element);
         cells.push(vertexCell(id, element.text, textStyle(element, theme), element.x, element.y, width, height));

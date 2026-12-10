@@ -8,7 +8,7 @@ Boards are **personal by default**: only the owner sees a drawing until they exp
 
 ## Highlights
 
-- **Attached connectors** — draw an arrow from or onto a shape, or drag an existing line/arrow endpoint onto one, and it stays attached; moving or resizing the shape drags the endpoint along. While attaching, five anchor handles appear — release on one to pin **top / right / bottom / left / center**, or anywhere else for auto. Drag the endpoint away to detach.
+- **Attached connectors** — draw an arrow from or onto a shape, or drag an existing line/arrow endpoint onto one, and it stays attached; moving or resizing the shape drags the endpoint along. While attaching, the target is highlighted and five anchor handles appear — release on one to pin **top / right / bottom / left / center**, near the outline to pin that exact spot, or anywhere inside for auto. Drag the endpoint away to detach, and attached connectors stay connected when exported to draw.io.
 - **Undo/redo** — **Cmd/Ctrl+Z** reverts your own last change (draw, move, resize, text, color, group, z-order, delete, attach, paste), and **Cmd/Ctrl+Shift+Z** re-applies it. The history has no length cap and is per user: it never touches a collaborator's work.
 - **Dark mode** — separate app-theme and canvas-appearance settings (each System / Light / Dark), persisted between sessions and defaulting to the OS preference.
 - **Export** — native JSON, a PNG image (up to 2×), or editable draw.io (`.drawio`) XML from one dialog.

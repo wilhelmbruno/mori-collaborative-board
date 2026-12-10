@@ -13,12 +13,13 @@ Two things had to be decided: how attachments are **stored**, and **who keeps th
 
 **Storage — bindings are optional metadata on the connector, `points` stays authoritative.**
 
-- `Line` gains optional `startBinding` / `endBinding`: `{ elementId }`. Absent means a free end.
+- `Line` gains optional `startBinding` / `endBinding`: `{ elementId, side?, anchor? }`. Absent means a free end.
 - `points` remains required and is always a usable coordinate. The binding is a *constraint that resolves into* a point, not a replacement for it. This keeps older clients, the MCP adapter, exports and any consumer of the board JSON working unchanged.
-- Only non-connector elements are valid targets (no connector-to-connector graphs in this phase).
+- Only non-connector elements are valid targets (no connector-to-connector graphs for now).
 - Phase 1 anchors are **auto**: the attached point is the target's boundary point lying on the line between the target's center and the other endpoint (ellipses use the ellipse's boundary).
 - Phase 2 adds **explicit sides** on the binding: `side` is `top`, `right`, `bottom`, `left` or `center` (absent = auto). Edge sides keep the endpoint on that edge and let it **slide along it toward the other end**, so multiple connectors to one edge do not stack on a single point; `center` pins the endpoint to the element's center (the line runs into the shape).
-- The side is chosen **in place**: while dragging an endpoint over an element — or drawing a connector from/onto one — five anchor handles (four edge midpoints plus center) appear on the element, and the handle under the pointer fills. Releasing away from the handles gives auto; releasing on one pins that side.
+- The side is chosen **in place**: while dragging an endpoint over an element — or drawing a connector from/onto one — the target is highlighted (bounds, translucent fill) and five anchor handles (four edge midpoints plus center) appear; the handle under the pointer fills, and a ring marks where the endpoint will land. Releasing away from the handles but **near the outline** pins an exact spot instead.
+- Phase 3 adds **continuous anchors**: `anchor` stores a point normalized to the target's bounds (`0..1` on each axis) and takes precedence over `side`. It is set by dropping the endpoint near (but not exactly on) the outline: rectangles and text project to the closest edge, ellipses project along the ray from the center so the point stays on the curve. Normalized coordinates mean the spot keeps its relative position when the target moves or scales.
 - Attachment happens both when an existing endpoint is dragged and **when a connector is drawn**: starting or finishing a line/arrow drag over an element attaches that end and snaps the point to the boundary (the preview shows the snap while drawing). A connector drawn entirely inside a single element stays free rather than collapsing onto one point.
 
 **Resolution — the client reflows; the geometry is a pure function of the target and the other endpoint.**
@@ -37,8 +38,9 @@ Two things had to be decided: how attachments are **stored**, and **who keeps th
 - **Deployment ordering matters.** The Rust model must know `startBinding`/`endBinding` before clients send them; serde drops unknown fields on the round trip, so an older server silently erases attachments. Ship the server (or both) first.
 - **Agents don't reflow.** The MCP adapter moves elements by upserting them and knows nothing about bindings, so a shape moved by an agent leaves the stored connector coordinates stale until a browser client reflows them. Browsers self-heal on the incoming edit; JSON consumers (agents, exports taken server-side) may see the stale point. Server-side reflow is the follow-up if this matters.
 - **Attachments are resolved per client, not stored as outlines.** Two clients agreeing relies on the resolution function being identical; it lives in one place (`canvas.ts`) and must stay deterministic and side-effect free.
-- **Dragging an endpoint detaches first.** Dragging an attached endpoint frees it for the duration of the gesture and re-attaches only if released over an element — so the gesture's end state is always what the user sees. New anchors are one undo entry, like any other edit.
+- **Dragging an endpoint re-resolves live.** The endpoint follows the pointer while it is over open space and snaps to a target as soon as it is over one, so the drag itself shows the result; releasing simply keeps the current state. Each gesture is one undo entry, like any other edit.
 - **Group moves, resizes and label/font changes** all reflow, because they all change target geometry or measured bounds.
-- **Not covered yet:** pinned positions *along* an edge (dragging between handles only pins the edge, it does not store a continuous offset), and connector-to-connector bindings.
+- **Draw.io export is connection-aware.** Bindings map onto `source`/`target` plus normalized `exit`/`entry` points, so an exported diagram keeps working when shapes are moved in diagrams.net. Pinned sides/spots use `perimeter=0`; auto uses the center with `perimeter=1`.
+- **Not covered yet:** connector-to-connector bindings, and persistent attachment markers on the connector when nothing is being dragged.
 
 See `../architecture/board-format.md` (Attached endpoints) and `../architecture/client-technology.md` (UX direction).
