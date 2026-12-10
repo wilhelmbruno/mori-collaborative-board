@@ -460,6 +460,12 @@ export interface CanvasHandlers {
   onRedo?: () => void;
   /** A local action was committed to the undo history. */
   onLocalCommit?: () => void;
+  /**
+   * No gesture or inline editor owns the board right now. Fired after pointer
+   * gestures, inline edits (including cancelled ones) and tool changes, so the
+   * host can apply work it deferred while the board was mid-action.
+   */
+  onSettled?: () => void;
   /** Pointer moved over the board, in board coordinates (ephemeral presence). */
   onCursorMove?: (point: Point) => void;
   /** The canvas requests a different active tool (e.g. back to select after drawing). */
@@ -932,8 +938,30 @@ export class BoardCanvas {
       this.start = null;
       this.current = null;
       this.panStart = null;
+      // The gesture was abandoned rather than committed: its checkpoint no
+      // longer describes this board, so drop it instead of letting it swallow
+      // whatever happens next.
+      this.pendingCheckpoint = null;
     }
     this.render();
+    this.settle();
+  }
+
+  /**
+   * True while the board is mid-action: a pointer gesture that mutates geometry,
+   * or an open inline editor. Panning does not count — it never touches elements.
+   */
+  isBusy(): boolean {
+    return (
+      (this.mode !== 'idle' && this.mode !== 'pan') ||
+      this.inlineEditor !== null ||
+      this.editing !== null
+    );
+  }
+
+  /** Tell the host the board is no longer mid-action (see `isBusy`). */
+  private settle(): void {
+    this.handlers.onSettled?.();
   }
 
   /** CSS cursor for a tool id, including extension tools. */
@@ -1044,14 +1072,18 @@ export class BoardCanvas {
   commitCheckpoint(): void {
     const before = this.pendingCheckpoint;
     this.pendingCheckpoint = null;
-    if (!before || boardUnchanged(before, this.board)) return;
-    const entry = buildUndoEntry(before, this.board);
-    if (!entry) return;
-    // A new action after an undo discards the redo branch.
-    this.history.length = this.historyPosition;
-    this.history.push(entry);
-    this.historyPosition = this.history.length;
-    this.handlers.onLocalCommit?.();
+    if (!before) return;
+    if (!boardUnchanged(before, this.board)) {
+      const entry = buildUndoEntry(before, this.board);
+      if (entry) {
+        // A new action after an undo discards the redo branch.
+        this.history.length = this.historyPosition;
+        this.history.push(entry);
+        this.historyPosition = this.history.length;
+        this.handlers.onLocalCommit?.();
+      }
+    }
+    this.settle();
   }
 
   /** Move the cursor back one step and return its undo patch. */
@@ -1786,6 +1818,8 @@ export class BoardCanvas {
       this.editing = null;
       if (value !== null) opts.onCommit(value);
       this.render();
+      // The editor is gone and its commit (if any) is done: the board is settled.
+      this.settle();
     };
 
     editor.addEventListener('keydown', (event) => {
@@ -2037,6 +2071,7 @@ export class BoardCanvas {
     this.resizeLineId = null;
     this.resizeLineIndex = null;
     this.render();
+    this.settle();
   };
 
   private finishDraw(): void {

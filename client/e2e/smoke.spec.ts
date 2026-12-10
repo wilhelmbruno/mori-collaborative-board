@@ -1124,6 +1124,62 @@ test('undo takes back a newer agent edit before the user action', async ({ page 
   }
 });
 
+test('an agent edit that lands mid-drag stays out of the drag undo step', async ({ page }) => {
+  await page.goto('/?as=agent-mid-drag');
+  const box = await canvasBox(page);
+  await drawRect(page, box, { x: 200, y: 200 });
+  await expect.poll(async () => (await boardElements(page)).length).toBe(1);
+  await drawRect(page, box, { x: 400, y: 300 });
+  await expect.poll(async () => (await boardElements(page)).length).toBe(2);
+
+  const victim = (await boardElements(page)).find((element) => element.x === 400);
+  if (!victim?.id) throw new Error('victim rectangle not found');
+
+  const agent = await connectAgent(page);
+  try {
+    // Grab the first rectangle and start dragging it.
+    await page.mouse.move(box.x + 260, box.y + 240);
+    await page.mouse.down();
+    await page.mouse.move(box.x + 300, box.y + 270, { steps: 3 });
+
+    // The agent deletes the other rectangle while the drag is still in flight.
+    await agent.apply({ op: 'delete_element', id: victim.id });
+    await page.waitForTimeout(200);
+
+    await page.mouse.move(box.x + 320, box.y + 280, { steps: 3 });
+    await page.mouse.up();
+
+    const count = async () => (await boardElements(page)).length;
+    const dragged = async () => {
+      const rect = (await boardElements(page)).find((element) => element.id !== victim.id);
+      return rect ? { x: rect.x, y: rect.y } : null;
+    };
+    await expect.poll(dragged).toEqual({ x: 260, y: 240 });
+    await expect.poll(count).toBe(1);
+
+    // Undo 1: the agent's delete, leaving the drag where the user dropped it.
+    await page.keyboard.press('Control+z');
+    await expect.poll(count).toBe(2);
+    await expect.poll(dragged).toEqual({ x: 260, y: 240 });
+
+    // Undo 2: the drag itself.
+    await page.keyboard.press('Control+z');
+    await expect.poll(dragged).toEqual({ x: 200, y: 200 });
+    await expect.poll(count).toBe(2);
+
+    // Redo the drag only: the agent's delete is still undone at this point.
+    await page.keyboard.press('Control+Shift+z');
+    await expect.poll(dragged).toEqual({ x: 260, y: 240 });
+    await expect.poll(count).toBe(2);
+
+    // Redo the agent's delete.
+    await page.keyboard.press('Control+Shift+z');
+    await expect.poll(count).toBe(1);
+  } finally {
+    agent.close();
+  }
+});
+
 test('font size shortcuts grow and shrink a standalone text', async ({ page }) => {
   await page.goto('/?as=font-size-text');
   const box = await canvasBox(page);

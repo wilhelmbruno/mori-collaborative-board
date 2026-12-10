@@ -101,6 +101,12 @@ actor: a human's undo walks back agent edits that landed after their own last
 action before touching their own history. `origin` defaults to `user`, so older
 servers are compatible.
 
+A client **must apply `APPLY` frames in sequence order**, so if one arrives while
+a local gesture or inline edit is in flight it is queued and applied when that
+gesture settles (pointer up, editor close), not dropped. Deferring keeps the
+optimistic local state, the server's order and the local undo patches consistent;
+the client's own echo then re-applies its final geometry as usual.
+
 ## Presence (cursors)
 
 Live cursors/presence are **ephemeral and fan-out-only**, deliberately separate from the authoritative edit path:

@@ -205,6 +205,15 @@ async function main(): Promise<void> {
   const agentUndo: UndoEntry[] = [];
   const agentRedo: UndoEntry[] = [];
 
+  // Authoritative edits that arrived while a gesture or inline edit owned the
+  // board. Applying them mid-action would make the undo patches describe
+  // half-finished geometry, so they wait until the canvas settles.
+  const pendingApplies: Apply[] = [];
+
+  // Set once the queue helpers exist: the canvas may settle from its own
+  // constructor (tool initialisation), before those bindings are initialised.
+  let onBoardSettled: (() => void) | null = null;
+
   const send = (edit: Edit): void => {
     if (socket && socket.readyState === WebSocket.OPEN) {
       socket.send(encodeFrame(Msg.EDIT, edit));
@@ -325,6 +334,9 @@ async function main(): Promise<void> {
       agentUndo.length = 0;
       agentRedo.length = 0;
     },
+    onSettled: () => {
+      onBoardSettled?.();
+    },
     onCursorMove: sendCursor,
     onGroup: (ids, groupId) => {
       send({ op: 'set_group', ids, groupId });
@@ -368,6 +380,34 @@ async function main(): Promise<void> {
         break;
     }
   };
+
+  const applyIncoming = (apply: Apply): void => {
+    if (apply.origin !== 'agent') {
+      applyEdit(apply.edit);
+      return;
+    }
+    // Record the reverse patch so Cmd+Z can take agent edits back.
+    const before = snapshotBoard(canvas.getBoard());
+    applyEdit(apply.edit);
+    const entry = buildUndoEntry(before, canvas.getBoard());
+    if (entry) {
+      agentUndo.push(entry);
+      agentRedo.length = 0;
+    }
+  };
+
+  /**
+   * Apply editors' queued edits once no gesture or inline editor owns the board,
+   * in arrival order. Until then the canvas has no stable state to diff against.
+   */
+  const flushPendingApplies = (): void => {
+    if (canvas.isBusy()) return;
+    while (pendingApplies.length > 0) {
+      const next = pendingApplies.shift();
+      if (next) applyIncoming(next);
+    }
+  };
+  onBoardSettled = flushPendingApplies;
 
   // React owns the UI chrome (toolbar, dialogs); the canvas stays imperative.
   const tools = new ToolController(allTools());
@@ -457,9 +497,10 @@ async function main(): Promise<void> {
           const welcome = parsePayload<Welcome>(frame);
           selfConnectionId = welcome.connectionId;
           // A fresh snapshot invalidates both histories (canvas.setBoard clears
-          // its own); the agent stack holds patches against the old state.
+          // its own); queued edits are already reflected in it.
           agentUndo.length = 0;
           agentRedo.length = 0;
+          pendingApplies.length = 0;
           // The title comes from the REST bootstrap; a room's welcome snapshot can
           // lag behind a rename, so do not let it clobber the tab title.
           canvas.setBoard(welcome.board);
@@ -471,19 +512,10 @@ async function main(): Promise<void> {
           break;
         }
         case Msg.APPLY: {
-          const apply = parsePayload<Apply>(frame);
-          if (apply.origin === 'agent') {
-            // Record the reverse patch so Cmd+Z can take agent edits back.
-            const before = snapshotBoard(canvas.getBoard());
-            applyEdit(apply.edit);
-            const entry = buildUndoEntry(before, canvas.getBoard());
-            if (entry) {
-              agentUndo.push(entry);
-              agentRedo.length = 0;
-            }
-          } else {
-            applyEdit(apply.edit);
-          }
+          // While a gesture or inline edit is in flight the board is mid-action:
+          // wait for it to settle so the recorded patches describe real states.
+          pendingApplies.push(parsePayload<Apply>(frame));
+          flushPendingApplies();
           break;
         }
         case Msg.PING: {

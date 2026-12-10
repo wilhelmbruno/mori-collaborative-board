@@ -32,6 +32,16 @@ patch releases are additive or fixes.
   their own history; redo replays them in the same order. The Playwright suite
   drives a real API-token socket to cover this end to end.
 
+### Fixed
+
+- **Edits that land mid-gesture.** A remote edit arriving while you are dragging,
+  resizing, drawing or editing text inline is queued and applied the moment the
+  gesture settles, in arrival order (the same order the server assigned). Undo
+  steps now describe real board states: Cmd+Z takes back the agent's edit without
+  disturbing where you dropped the shape, and your own gesture stays its own
+  step. Covered by a Playwright test that deletes an element from an agent socket
+  halfway through a drag.
+
 - **`add_diagram`** — give the adapter nodes and edges, get a laid-out diagram
   (`right` or `down`), with connectors attached to the facing edges. Placed below
   existing content unless an origin is given.
