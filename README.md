@@ -8,7 +8,8 @@ Boards are **personal by default**: only the owner sees a drawing until they exp
 
 ## Highlights
 
-- **Undo/redo** — **Cmd/Ctrl+Z** reverts your own last change (draw, move, resize, text, color, group, z-order, delete, paste), and **Cmd/Ctrl+Shift+Z** re-applies it. The history has no length cap and is per user: it never touches a collaborator's work.
+- **Attached connectors** — drag a line or arrow endpoint onto a shape and it stays attached (auto anchor); moving or resizing the shape drags the endpoint along. Drag the endpoint away to detach.
+- **Undo/redo** — **Cmd/Ctrl+Z** reverts your own last change (draw, move, resize, text, color, group, z-order, delete, attach, paste), and **Cmd/Ctrl+Shift+Z** re-applies it. The history has no length cap and is per user: it never touches a collaborator's work.
 - **Dark mode** — separate app-theme and canvas-appearance settings (each System / Light / Dark), persisted between sessions and defaulting to the OS preference.
 - **Export** — native JSON, a PNG image (up to 2×), or editable draw.io (`.drawio`) XML from one dialog.
 

@@ -16,6 +16,8 @@ interface BoardElement {
   height?: number;
   points?: { x: number; y: number }[];
   fill?: { color?: string };
+  startBinding?: { elementId: string };
+  endBinding?: { elementId: string };
 }
 
 /** Read the persisted elements of the current user's board via the REST API. */
@@ -1017,4 +1019,147 @@ test('font size shortcuts affect a shape label', async ({ page }) => {
 
   await page.keyboard.press('Control+z');
   await expect.poll(labelSize).toBe(20);
+});
+
+/**
+ * Connector anchoring, phase 1: dragging a line/arrow endpoint onto an element
+ * attaches it (auto anchor), and the attached end follows the element.
+ */
+const round1 = (value: number | undefined) =>
+  value === undefined ? null : Math.round(value * 10) / 10;
+
+async function drawArrow(
+  page: Page,
+  box: { x: number; y: number },
+  from: { x: number; y: number },
+  to: { x: number; y: number },
+): Promise<void> {
+  await page.getByRole('button', { name: 'Arrow' }).click();
+  await page.mouse.move(box.x + from.x, box.y + from.y);
+  await page.mouse.down();
+  await page.mouse.move(box.x + to.x, box.y + to.y, { steps: 5 });
+  await page.mouse.up();
+  // The tool returns to Select; click the line body to select it.
+  await page.mouse.click(box.x + (from.x + to.x) / 2, box.y + (from.y + to.y) / 2);
+}
+
+async function boardOfType(page: Page, type: string) {
+  return (await boardElements(page)).find((el) => el.type === type);
+}
+
+test('an arrow endpoint attaches to a shape and follows it', async ({ page }) => {
+  await page.goto('/?as=attach-follow');
+  const box = await canvasBox(page);
+  await drawRect(page, box, { x: 200, y: 200 }, { width: 160, height: 80 });
+  await drawArrow(page, box, { x: 500, y: 400 }, { x: 600, y: 450 });
+  await expect.poll(async () => (await boardElements(page)).length).toBe(2);
+
+  // Drag the arrow's start endpoint onto the rectangle.
+  await page.mouse.move(box.x + 500, box.y + 400);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 300, box.y + 240, { steps: 5 });
+  await page.mouse.up();
+
+  const rectId = (await boardOfType(page, 'rectangle'))?.id;
+  await expect.poll(async () => (await boardOfType(page, 'line'))?.startBinding?.elementId).toBe(
+    rectId,
+  );
+
+  const attached = (await boardOfType(page, 'line'))?.points?.[0];
+  const rect = await boardOfType(page, 'rectangle');
+  expect(attached).toBeDefined();
+  // The attached end sits on the rectangle's boundary, facing the other end.
+  const onBoundary = (point: { x: number; y: number }, el: BoardElement) => {
+    const x = el.x ?? 0;
+    const y = el.y ?? 0;
+    const w = el.width ?? 0;
+    const h = el.height ?? 0;
+    return (
+      Math.abs(point.x - x) < 0.6 ||
+      Math.abs(point.x - (x + w)) < 0.6 ||
+      Math.abs(point.y - y) < 0.6 ||
+      Math.abs(point.y - (y + h)) < 0.6
+    );
+  };
+  expect(onBoundary(attached!, rect!)).toBe(true);
+
+  // Move the rectangle: the attached endpoint travels with it.
+  await page.mouse.move(box.x + 230, box.y + 215);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 270, box.y + 235, { steps: 5 });
+  await page.mouse.up();
+
+  await expect.poll(async () => (await boardOfType(page, 'rectangle'))?.x).toBe(240);
+  const moved = (await boardOfType(page, 'line'))?.points?.[0];
+  expect(moved!.x).toBeGreaterThan(attached!.x);
+  expect(moved!.y).toBeGreaterThan(attached!.y);
+  expect(onBoundary(moved!, await boardOfType(page, 'rectangle'))).toBe(true);
+
+  // Undo restores both the rectangle and the connector.
+  await page.keyboard.press('Control+z');
+  await expect.poll(async () => (await boardOfType(page, 'rectangle'))?.x).toBe(200);
+  await expect
+    .poll(async () => round1((await boardOfType(page, 'line'))?.points?.[0]?.x))
+    .toBe(round1(attached!.x));
+  await expect
+    .poll(async () => round1((await boardOfType(page, 'line'))?.points?.[0]?.y))
+    .toBe(round1(attached!.y));
+});
+
+test('dragging an attached endpoint away detaches it', async ({ page }) => {
+  await page.goto('/?as=attach-detach');
+  const box = await canvasBox(page);
+  await drawRect(page, box, { x: 200, y: 200 }, { width: 160, height: 80 });
+  await drawArrow(page, box, { x: 500, y: 400 }, { x: 600, y: 450 });
+  await expect.poll(async () => (await boardElements(page)).length).toBe(2);
+
+  await page.mouse.move(box.x + 500, box.y + 400);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 300, box.y + 240, { steps: 5 });
+  await page.mouse.up();
+  await expect.poll(async () => (await boardOfType(page, 'line'))?.startBinding).toBeDefined();
+
+  const attached = (await boardOfType(page, 'line'))?.points?.[0];
+  // Re-select the arrow, then drag the attached end into open space.
+  await page.mouse.click(box.x + 500, box.y + 380);
+  await page.mouse.move(box.x + attached!.x, box.y + attached!.y);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 700, box.y + 520, { steps: 5 });
+  await page.mouse.up();
+
+  await expect.poll(async () => (await boardOfType(page, 'line'))?.startBinding).toBeUndefined();
+  const detached = (await boardOfType(page, 'line'))?.points?.[0];
+  await expect.poll(async () => round1(detached?.x)).not.toBe(round1(attached!.x));
+});
+
+test('deleting a bound shape detaches the arrow and undo restores the binding', async ({
+  page,
+}) => {
+  await page.goto('/?as=attach-delete');
+  const box = await canvasBox(page);
+  await drawRect(page, box, { x: 200, y: 200 }, { width: 160, height: 80 });
+  await drawArrow(page, box, { x: 500, y: 400 }, { x: 600, y: 450 });
+  await expect.poll(async () => (await boardElements(page)).length).toBe(2);
+
+  await page.mouse.move(box.x + 500, box.y + 400);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 300, box.y + 240, { steps: 5 });
+  await page.mouse.up();
+
+  const rectId = (await boardOfType(page, 'rectangle'))?.id;
+  await expect.poll(async () => (await boardOfType(page, 'line'))?.startBinding?.elementId).toBe(
+    rectId,
+  );
+
+  await page.mouse.click(box.x + 230, box.y + 215);
+  await page.keyboard.press('Delete');
+  await expect.poll(async () => (await boardElements(page)).length).toBe(1);
+  await expect.poll(async () => (await boardOfType(page, 'line'))?.startBinding).toBeUndefined();
+
+  // Undo brings the shape back together with the connection.
+  await page.keyboard.press('Control+z');
+  await expect.poll(async () => (await boardOfType(page, 'rectangle'))?.id).toBe(rectId);
+  await expect.poll(async () => (await boardOfType(page, 'line'))?.startBinding?.elementId).toBe(
+    rectId,
+  );
 });

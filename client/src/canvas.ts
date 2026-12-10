@@ -3,9 +3,11 @@
 import type {
   Arrowhead,
   Board,
+  ConnectorBinding,
   Element,
   Ellipse,
   Fill,
+  Line,
   Point,
   Rectangle,
   Text,
@@ -49,6 +51,74 @@ const MIN_SIZE = 4;
 const LABEL_MIN_FONT = 6;
 const LABEL_LINE_HEIGHT = 1.2;
 const LABEL_PADDING = 6;
+
+/**
+ * Where a bound connector endpoint meets its target: the boundary point between
+ * the target's center and the point it should point away from.
+ */
+function attachmentPoint(target: Element, toward: Point): Point {
+  const bounds = elementBounds(target);
+  const cx = bounds.x + bounds.width / 2;
+  const cy = bounds.y + bounds.height / 2;
+  const dx = toward.x - cx;
+  const dy = toward.y - cy;
+  if (dx === 0 && dy === 0) return { x: cx, y: cy };
+
+  if (target.type === 'ellipse') {
+    const rx = Math.max(bounds.width / 2, 0.01);
+    const ry = Math.max(bounds.height / 2, 0.01);
+    const scale = 1 / Math.hypot(dx / rx, dy / ry);
+    return { x: cx + dx * scale, y: cy + dy * scale };
+  }
+
+  // Boxes (and text): stop at whichever edge the direction reaches first.
+  const hw = Math.max(bounds.width / 2, 0.01);
+  const hh = Math.max(bounds.height / 2, 0.01);
+  const tx = dx === 0 ? Number.POSITIVE_INFINITY : hw / Math.abs(dx);
+  const ty = dy === 0 ? Number.POSITIVE_INFINITY : hh / Math.abs(dy);
+  const scale = Math.min(tx, ty);
+  return { x: cx + dx * scale, y: cy + dy * scale };
+}
+
+/**
+ * Resolve a connector's bound endpoints against the current board. Returns the
+ * same object when nothing changed; a binding whose target is gone (or is a
+ * connector itself) is dropped, leaving the stored point in place.
+ */
+function resolveConnector(line: Line, byId: Map<string, Element>): Line {
+  if (!line.startBinding && !line.endBinding) return line;
+
+  const points: [Point, Point] = [{ ...line.points[0] }, { ...line.points[1] }];
+  let changed = false;
+
+  const resolve = (binding: ConnectorBinding | undefined, index: 0 | 1) => {
+    if (!binding) return undefined;
+    const target = byId.get(binding.elementId);
+    if (!target || target.id === line.id || target.type === 'line') return undefined;
+    const toward = points[index === 0 ? 1 : 0];
+    const point = attachmentPoint(target, toward);
+    if (point.x !== points[index].x || point.y !== points[index].y) {
+      points[index] = point;
+      changed = true;
+    }
+    return binding;
+  };
+
+  // Resolve the start first so the end can aim at the updated start point.
+  const start = resolve(line.startBinding, 0);
+  const end = resolve(line.endBinding, 1);
+  const bindingsChanged =
+    (start === undefined) !== (line.startBinding === undefined) ||
+    (end === undefined) !== (line.endBinding === undefined);
+  if (!changed && !bindingsChanged) return line;
+
+  const next: Line = { ...line, points };
+  if (start) next.startBinding = start;
+  else delete next.startBinding;
+  if (end) next.endBinding = end;
+  else delete next.endBinding;
+  return next;
+}
 
 /** Line spacing for explicit `\n` breaks in standalone text. */
 const TEXT_LINE_HEIGHT = 1.2;
@@ -807,6 +877,8 @@ export class BoardCanvas {
     this.pendingCheckpoint = null;
     const ids = new Set(board.elements.map((e) => e.id));
     for (const id of this.selected) if (!ids.has(id)) this.selected.delete(id);
+    // Resolve attachments against the snapshot we just received.
+    this.reflowConnectors();
     this.render();
   }
 
@@ -948,6 +1020,56 @@ export class BoardCanvas {
     this.render();
   }
 
+  /**
+   * Recompute attached connector endpoints from their targets and return the
+   * connectors that changed. A bound end whose target is gone (or is itself a
+   * connector) is detached, leaving its stored point where it was.
+   */
+  reflowConnectors(): Element[] {
+    const byId = new Map(this.board.elements.map((element) => [element.id, element]));
+    const changed: Element[] = [];
+    for (let index = 0; index < this.board.elements.length; index += 1) {
+      const element = this.board.elements[index];
+      if (!element || element.type !== 'line') continue;
+      const next = resolveConnector(element, byId);
+      if (next !== element) {
+        this.board.elements[index] = next;
+        changed.push(next);
+      }
+    }
+    if (changed.length > 0) this.render();
+    return changed;
+  }
+
+  /** Connectors with an endpoint attached to one of these elements. */
+  private connectorsAttachedTo(ids: Iterable<string>): Element[] {
+    const idSet = new Set(ids);
+    return this.board.elements.filter((element) => {
+      if (element.type !== 'line') return false;
+      return (
+        (element.startBinding !== undefined && idSet.has(element.startBinding.elementId)) ||
+        (element.endBinding !== undefined && idSet.has(element.endBinding.elementId))
+      );
+    });
+  }
+
+  /** The given elements plus any connectors attached to them, without duplicates. */
+  private withAttached(elements: Element[]): Element[] {
+    const ids = new Set(elements.map((element) => element.id));
+    const attached = this.connectorsAttachedTo(ids).filter((element) => !ids.has(element.id));
+    return attached.length > 0 ? [...elements, ...attached] : elements;
+  }
+
+  /** Topmost element an endpoint can attach to (everything except a connector). */
+  private hitAttachable(point: Point): Element | null {
+    for (let index = this.board.elements.length - 1; index >= 0; index -= 1) {
+      const element = this.board.elements[index];
+      if (!element || element.type === 'line') continue;
+      if (hitElement(element, point)) return element;
+    }
+    return null;
+  }
+
   /** Force a redraw (e.g. after a webfont finishes loading). */
   refresh(): void {
     this.render();
@@ -999,9 +1121,10 @@ export class BoardCanvas {
       const index = this.board.elements.findIndex((e) => e.id === element.id);
       if (index >= 0) this.board.elements[index] = element;
     }
+    this.reflowConnectors();
     this.render();
     this.commitCheckpoint();
-    this.handlers.onUpdate(changed);
+    this.handlers.onUpdate(this.withAttached(changed));
     return changed;
   }
 
@@ -1138,11 +1261,13 @@ export class BoardCanvas {
     this.checkpoint();
     const offset = 12 * this.pasteCount;
     const groupMap = new Map<string, string>();
+    const idMap = new Map<string, string>();
     const pasted: Element[] = [];
 
     for (const source of this.clipboard) {
       const clone = JSON.parse(JSON.stringify(source)) as Element;
       clone.id = crypto.randomUUID();
+      idMap.set(source.id, clone.id);
       if (clone.groupId) {
         let newGroup = groupMap.get(clone.groupId);
         if (!newGroup) {
@@ -1154,6 +1279,20 @@ export class BoardCanvas {
       pasted.push(translateElement(clone, offset, offset));
     }
 
+    // Attachments to elements that were copied along move to the copies; an
+    // endpoint attached to something outside the clipboard keeps that target.
+    for (const element of pasted) {
+      if (element.type !== 'line') continue;
+      const remap = (binding: ConnectorBinding | undefined) => {
+        const nextId = binding ? idMap.get(binding.elementId) : undefined;
+        return nextId ? { ...binding!, elementId: nextId } : binding;
+      };
+      const start = remap(element.startBinding);
+      const end = remap(element.endBinding);
+      if (start) element.startBinding = start;
+      if (end) element.endBinding = end;
+    }
+
     if (!this.board.groups) this.board.groups = [];
     for (const groupId of groupMap.values()) {
       if (!this.board.groups.some((g) => g.id === groupId)) {
@@ -1163,8 +1302,12 @@ export class BoardCanvas {
 
     this.board.elements.push(...pasted);
     this.selected = new Set(pasted.map((e) => e.id));
+    // Resolve attachments on pasted connectors (a bound end snaps back to its
+    // target; a target copied in the same batch was already offset with it).
+    this.reflowConnectors();
+    const ids = new Set(pasted.map((e) => e.id));
     this.render();
-    this.handlers.onUpdate(pasted);
+    this.handlers.onUpdate(this.board.elements.filter((e) => ids.has(e.id)));
     this.commitCheckpoint();
   }
 
@@ -1687,6 +1830,8 @@ export class BoardCanvas {
       const idx = this.board.elements.findIndex((e) => e.id === id);
       if (idx >= 0) this.board.elements[idx] = translateElement(origin, dx, dy);
     }
+    // Attached connectors follow the elements being dragged.
+    this.reflowConnectors();
   }
 
   private finishMove(): void {
@@ -1699,7 +1844,7 @@ export class BoardCanvas {
       const element = this.board.elements.find((e) => e.id === id);
       if (element) moved.push(element);
     }
-    if (moved.length > 0) this.handlers.onUpdate(moved);
+    if (moved.length > 0) this.handlers.onUpdate(this.withAttached(moved));
   }
 
   private finishMarquee(): void {
@@ -1723,7 +1868,13 @@ export class BoardCanvas {
       const fixed = element.points[this.resizeLineIndex === 0 ? 1 : 0];
       const target = shift ? this.constrainDraw(fixed, point, 'line', true) : point;
       points[this.resizeLineIndex] = { x: target.x, y: target.y };
-      this.board.elements[idx] = { ...element, points };
+      // Dragging an endpoint detaches it from whatever it was attached to; it
+      // is re-attached on release if it lands on an element.
+      const next: Line = { ...element, points };
+      if (this.resizeLineIndex === 0) delete next.startBinding;
+      else delete next.endBinding;
+      this.board.elements[idx] = next;
+      this.reflowConnectors();
       return;
     }
 
@@ -1738,6 +1889,7 @@ export class BoardCanvas {
         const idx = this.board.elements.findIndex((e) => e.id === id);
         if (idx >= 0) this.board.elements[idx] = scaleElement(origin, this.resizeOrigin, target);
       }
+      this.reflowConnectors();
     }
   }
 
@@ -1746,9 +1898,26 @@ export class BoardCanvas {
     if (this.start.x === this.current.x && this.start.y === this.current.y) return;
 
     if (this.resizeKind === 'line') {
-      if (!this.resizeLineId) return;
-      const element = this.board.elements.find((e) => e.id === this.resizeLineId);
-      if (element) this.handlers.onUpdate([element]);
+      if (!this.resizeLineId || this.resizeLineIndex === null) return;
+      const index = this.resizeLineIndex;
+      const line = this.board.elements.find((e) => e.id === this.resizeLineId);
+      if (!line || line.type !== 'line') return;
+
+      // Attach the endpoint if it was released over an element: the point snaps
+      // to the target's boundary facing the other end (auto anchoring).
+      const target = this.hitAttachable(this.current);
+      let next = line;
+      if (target) {
+        const points: [Point, Point] = [{ ...line.points[0] }, { ...line.points[1] }];
+        points[index] = attachmentPoint(target, points[index === 0 ? 1 : 0]);
+        next = { ...line, points };
+        if (index === 0) next.startBinding = { elementId: target.id };
+        else next.endBinding = { elementId: target.id };
+        this.board.elements = this.board.elements.map((e) => (e.id === next.id ? next : e));
+      }
+
+      const reflowed = this.reflowConnectors().filter((e) => e.id !== next.id);
+      this.handlers.onUpdate([next, ...reflowed]);
       return;
     }
 
@@ -1758,7 +1927,7 @@ export class BoardCanvas {
         const element = this.board.elements.find((e) => e.id === id);
         if (element) updated.push(element);
       }
-      if (updated.length > 0) this.handlers.onUpdate(updated);
+      if (updated.length > 0) this.handlers.onUpdate(this.withAttached(updated));
     }
   }
 
@@ -1775,7 +1944,8 @@ export class BoardCanvas {
       upsert: (element) => {
         this.checkpoint();
         this.upsert(element);
-        this.handlers.onUpdate([element]);
+        this.reflowConnectors();
+        this.handlers.onUpdate(this.withAttached([element]));
         this.commitCheckpoint();
       },
       remove: (id) => {

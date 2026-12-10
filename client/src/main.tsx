@@ -254,7 +254,10 @@ async function main(): Promise<void> {
   const applyStep = (patch: Patch): void => {
     const plan = planPatch(canvas.getBoard(), patch);
     canvas.applyPatch(patch, plan.order);
+    // Restoring a shape moves the connectors attached to it.
+    const reflowed = canvas.reflowConnectors();
     for (const edit of plan.edits) send(edit);
+    for (const element of reflowed) send({ op: 'upsert_element', element });
   };
 
   const canvas = new BoardCanvas({
@@ -272,6 +275,10 @@ async function main(): Promise<void> {
       for (const id of ids) {
         canvas.remove(id);
         send({ op: 'delete_element', id });
+      }
+      // Connectors attached to what just disappeared are detached; persist that.
+      for (const element of canvas.reflowConnectors()) {
+        send({ op: 'upsert_element', element });
       }
       canvas.commitCheckpoint();
     },
@@ -313,9 +320,13 @@ async function main(): Promise<void> {
     switch (edit.op) {
       case 'upsert_element':
         canvas.upsert(edit.element);
+        // The sender persisted its own reflowed connectors; recompute locally so
+        // this view heals even if that edit never arrived (e.g. agent edits).
+        canvas.reflowConnectors();
         break;
       case 'delete_element':
         canvas.remove(edit.id);
+        canvas.reflowConnectors();
         break;
       case 'reorder':
         canvas.reorder(edit.ids, edit.position);

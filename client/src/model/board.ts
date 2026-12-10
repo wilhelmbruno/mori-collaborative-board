@@ -52,6 +52,19 @@ export interface TextStyle {
 /** Arrowhead style on a connector endpoint. */
 export type Arrowhead = 'none' | 'solid' | 'open' | 'diamond' | 'circle';
 
+/**
+ * A connector endpoint attached to another element.
+ *
+ * The endpoint's `points` entry stays the source of truth for geometry; the
+ * binding is resolved whenever the target changes (the client recomputes the
+ * point on the target's boundary facing the other end). Phase 1 stores no
+ * anchor details: attachment is "auto".
+ */
+export interface ConnectorBinding {
+  /** Id of the element this endpoint is attached to. */
+  elementId: Id;
+}
+
 /** A board document (the full serialized drawing). */
 export interface Board {
   $schema: string;
@@ -101,6 +114,10 @@ export interface Line extends ElementBase {
   type: 'line';
   /** Exactly two points: start and end. */
   points: [Point, Point];
+  /** Attach the start point to another element; absent means a free end. */
+  startBinding?: ConnectorBinding;
+  /** Attach the end point to another element; absent means a free end. */
+  endBinding?: ConnectorBinding;
   startArrowhead?: Arrowhead;
   endArrowhead?: Arrowhead;
 }

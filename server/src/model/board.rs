@@ -247,6 +247,16 @@ pub struct Ellipse {
     pub text: Option<TextStyle>,
 }
 
+/// A connector endpoint attached to another element. The connector's `points`
+/// stay the source of truth for geometry; the binding is resolved by clients
+/// whenever the target changes (the point follows the target's boundary).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConnectorBinding {
+    /// The element this endpoint is attached to.
+    pub element_id: Id,
+}
+
 /// A connector. Arrowheads are optional styling on either endpoint.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -255,6 +265,10 @@ pub struct Line {
     pub base: ElementBase,
     /// Exactly two points: start and end.
     pub points: [Point; 2],
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start_binding: Option<ConnectorBinding>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub end_binding: Option<ConnectorBinding>,
     #[serde(default)]
     pub start_arrowhead: Arrowhead,
     #[serde(default)]
@@ -300,6 +314,34 @@ const fn default_smooth() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn round_trips_a_connector_binding() {
+        let line = Element::Line(Line {
+            base: ElementBase {
+                id: "l1".to_string(),
+                rotation: 0.0,
+                stroke: None,
+                fill: None,
+                group_id: None,
+            },
+            points: [Point { x: 10.0, y: 20.0 }, Point { x: 210.0, y: 120.0 }],
+            start_binding: None,
+            end_binding: Some(ConnectorBinding {
+                element_id: "r1".to_string(),
+            }),
+            start_arrowhead: Arrowhead::None,
+            end_arrowhead: Arrowhead::Solid,
+            text: None,
+        });
+
+        let json = serde_json::to_value(&line).unwrap();
+        assert_eq!(json["endBinding"]["elementId"], "r1");
+        assert!(json.get("startBinding").is_none());
+
+        let parsed: Element = serde_json::from_value(json).unwrap();
+        assert_eq!(parsed, line);
+    }
 
     #[test]
     fn round_trips_a_board() {
@@ -352,6 +394,8 @@ mod tests {
                         group_id: None,
                     },
                     points: [Point { x: 0.0, y: 0.0 }, Point { x: 300.0, y: 200.0 }],
+                    start_binding: None,
+                    end_binding: None,
                     start_arrowhead: Arrowhead::None,
                     end_arrowhead: Arrowhead::Solid,
                     text: None,

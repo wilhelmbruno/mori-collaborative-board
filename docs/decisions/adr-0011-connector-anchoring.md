@@ -1,0 +1,41 @@
+# ADR-0011: Connector Anchoring (Phase 1 — Auto Attachment)
+
+- **Status:** Accepted
+- **Date:** 2026-12-10
+
+## Context
+
+Connectivity is what makes a whiteboard useful for diagrams: an arrow should stay attached to the shapes it connects when those shapes move. Today a connector is plain geometry — `points: [start, end]` in board coordinates — so it only stays put if the user re-draws it after every move.
+
+Two things had to be decided: how attachments are **stored**, and **who keeps the geometry current** in a collaborative, server-authoritative system.
+
+## Decision
+
+**Storage — bindings are optional metadata on the connector, `points` stays authoritative.**
+
+- `Line` gains optional `startBinding` / `endBinding`: `{ elementId }`. Absent means a free end.
+- `points` remains required and is always a usable coordinate. The binding is a *constraint that resolves into* a point, not a replacement for it. This keeps older clients, the MCP adapter, exports and any consumer of the board JSON working unchanged.
+- Only non-connector elements are valid targets (no connector-to-connector graphs in this phase).
+- Phase 1 anchors are **auto**: the attached point is the target's boundary point lying on the line between the target's center and the other endpoint (ellipses use the ellipse's boundary). Explicit sides (top/right/bottom/left/center) and pinned positions are a later, additive phase.
+
+**Resolution — the client reflows; the geometry is a pure function of the target and the other endpoint.**
+
+- A bound endpoint is recomputed whenever the board changes: during drags, when the gesture commits, after remote edits, when a snapshot arrives (`WELCOME`), and after undo/redo.
+- The client that changes a shape **persists the reflowed connectors** in the same edit batch (`upsert_element`), so the server and any agent reading the JSON see truthful coordinates.
+- Peers **recompute locally** when a remote edit arrives, without sending anything. Because resolution is deterministic, one target edit is enough for every client to agree — no fan-out, no new protocol message.
+- A binding whose target is gone (deleted, or replaced by a connector) is **dropped**, and the stored point is left where it was, so the connector degrades to a free line instead of disappearing.
+- Undo/redo already work: bindings and reflowed points are ordinary element fields, captured by the existing checkpoint/patch machinery. Deleting a shape detaches its connectors inside the same history entry, so undoing the delete restores the binding.
+- Copy/paste remaps bindings to the pasted copies when the referenced element was copied too; otherwise the endpoint keeps pointing at the original element.
+
+## Consequences
+
+- **Collaborative by construction.** One `upsert_element` for a moved shape makes every client's attached connectors follow — the binding is element data, so it propagates through the normal authoritative edit path. Attach, detach and re-attach all propagate the same way.
+- **No protocol change.** No new edit op, no schema version bump: the fields are additive and optional, and existing stored boards simply have no bindings.
+- **Deployment ordering matters.** The Rust model must know `startBinding`/`endBinding` before clients send them; serde drops unknown fields on the round trip, so an older server silently erases attachments. Ship the server (or both) first.
+- **Agents don't reflow.** The MCP adapter moves elements by upserting them and knows nothing about bindings, so a shape moved by an agent leaves the stored connector coordinates stale until a browser client reflows them. Browsers self-heal on the incoming edit; JSON consumers (agents, exports taken server-side) may see the stale point. Server-side reflow is the follow-up if this matters.
+- **Attachments are resolved per client, not stored as outlines.** Two clients agreeing relies on the resolution function being identical; it lives in one place (`canvas.ts`) and must stay deterministic and side-effect free.
+- **Dragging an endpoint detaches first.** Dragging an attached endpoint frees it for the duration of the gesture and re-attaches only if released over an element — so the gesture's end state is always what the user sees. New anchors are one undo entry, like any other edit.
+- **Group moves, resizes and label/font changes** all reflow, because they all change target geometry or measured bounds.
+- **Not covered yet:** explicit anchor sides, attachment previews/highlights during the drag, connecting on creation (drawing from a shape), and connector-to-connector bindings.
+
+See `../architecture/board-format.md` (Attached endpoints) and `../architecture/client-technology.md` (UX direction).
