@@ -101,6 +101,7 @@ A single element type for **connectors** between two points. Rather than a separ
 #### Attached endpoints
 
 - `points` stays **authoritative**: the stored point is always a usable coordinate, so consumers that do not understand bindings (older clients, exporters, agents) still draw a sensible connector.
+- A binding is created either by **drawing** a line/arrow from or onto an element (the end snaps to the boundary, and the preview shows it while drawing) or by **dragging** an existing endpoint onto one. Two ends on the same element stay free, so a short line drawn inside a shape is not collapsed.
 - A binding makes the endpoint **derived**: when the target moves, resizes or is restored, the client re-resolves the point to the target's boundary facing the other end ("auto" anchoring). Phase 1 stores no anchor details — the attachment follows the straight line between the two ends.
 - Only non-connector elements are valid targets. A binding whose target disappeared, or that points at another connector, is dropped by the client and the stored point is left in place.
 - Because geometry is a deterministic function of the target, **every client resolves the same point**: the mover persists reflowed connectors, and peers recompute on the incoming edit, so no extra messages are needed.

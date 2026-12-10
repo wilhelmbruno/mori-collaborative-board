@@ -1163,3 +1163,68 @@ test('deleting a bound shape detaches the arrow and undo restores the binding', 
     rectId,
   );
 });
+
+test('drawing an arrow from a shape attaches its start end', async ({ page }) => {
+  await page.goto('/?as=attach-create-start');
+  const box = await canvasBox(page);
+  await drawRect(page, box, { x: 200, y: 200 }, { width: 160, height: 80 });
+
+  // Start the drag inside the rectangle, release in open space.
+  await page.getByRole('button', { name: 'Arrow' }).click();
+  await page.mouse.move(box.x + 230, box.y + 215);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 500, box.y + 400, { steps: 5 });
+  await page.mouse.up();
+
+  const rectId = (await boardOfType(page, 'rectangle'))?.id;
+  await expect.poll(async () => (await boardOfType(page, 'line'))?.startBinding?.elementId).toBe(
+    rectId,
+  );
+  await expect.poll(async () => (await boardOfType(page, 'line'))?.endBinding).toBeUndefined();
+
+  // The start snapped to the rectangle's boundary facing the free end.
+  const start = (await boardOfType(page, 'line'))?.points?.[0];
+  await expect.poll(async () => round1(start?.y)).toBe(280);
+
+  // Moving the rectangle drags the attached end along.
+  await page.mouse.move(box.x + 230, box.y + 215);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 270, box.y + 245, { steps: 5 });
+  await page.mouse.up();
+  await expect.poll(async () => (await boardOfType(page, 'rectangle'))?.y).toBe(230);
+  const movedStart = (await boardOfType(page, 'line'))?.points?.[0];
+  expect(movedStart!.y).toBeGreaterThan(start!.y);
+});
+
+test('drawing an arrow onto a shape attaches its end', async ({ page }) => {
+  await page.goto('/?as=attach-create-end');
+  const box = await canvasBox(page);
+  await drawRect(page, box, { x: 200, y: 200 }, { width: 160, height: 80 });
+
+  await page.getByRole('button', { name: 'Line' }).click();
+  await page.mouse.move(box.x + 500, box.y + 400);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 230, box.y + 215, { steps: 5 });
+  await page.mouse.up();
+
+  const rectId = (await boardOfType(page, 'rectangle'))?.id;
+  await expect.poll(async () => (await boardOfType(page, 'line'))?.endBinding?.elementId).toBe(
+    rectId,
+  );
+  await expect.poll(async () => (await boardOfType(page, 'line'))?.startBinding).toBeUndefined();
+});
+
+test('a line drawn inside a single shape stays free', async ({ page }) => {
+  await page.goto('/?as=attach-create-inside');
+  const box = await canvasBox(page);
+  await drawRect(page, box, { x: 200, y: 200 }, { width: 240, height: 140 });
+
+  await page.getByRole('button', { name: 'Line' }).click();
+  await page.mouse.move(box.x + 230, box.y + 230);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 330, box.y + 290, { steps: 5 });
+  await page.mouse.up();
+
+  await expect.poll(async () => (await boardOfType(page, 'line'))?.startBinding).toBeUndefined();
+  await expect.poll(async () => (await boardOfType(page, 'line'))?.endBinding).toBeUndefined();
+});

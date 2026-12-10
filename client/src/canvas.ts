@@ -311,7 +311,15 @@ export interface DragRect {
 /** An intent to create an element, produced by finishing a tool gesture. */
 export type CreateIntent =
   | { kind: 'box'; shape: 'rectangle' | 'ellipse'; rect: DragRect }
-  | { kind: 'line'; from: Point; to: Point; arrow: boolean }
+  | {
+      kind: 'line';
+      from: Point;
+      to: Point;
+      arrow: boolean;
+      /** Set when the end was drawn from/onto an element (auto anchoring). */
+      startBinding?: ConnectorBinding;
+      endBinding?: ConnectorBinding;
+    }
   | { kind: 'text'; at: Point; text: string };
 
 export interface CanvasHandlers {
@@ -1070,6 +1078,47 @@ export class BoardCanvas {
     return null;
   }
 
+  /**
+   * Resolve a connector that is being drawn: an end started or released over an
+   * element attaches to it (auto anchor), snapping the point to the element's
+   * boundary. Two ends on the same element stay free, so a short line drawn
+   * inside a shape is not collapsed onto one point.
+   */
+  private resolveNewConnector(
+    from: Point,
+    to: Point,
+  ): {
+    from: Point;
+    to: Point;
+    startBinding?: ConnectorBinding;
+    endBinding?: ConnectorBinding;
+  } {
+    const startTarget = this.hitAttachable(from);
+    const endTarget = this.hitAttachable(to);
+    if (startTarget && endTarget && startTarget.id === endTarget.id) {
+      return { from: { ...from }, to: { ...to } };
+    }
+
+    const start = { ...from };
+    const end = { ...to };
+    let startBinding: ConnectorBinding | undefined;
+    let endBinding: ConnectorBinding | undefined;
+
+    if (startTarget) {
+      const point = attachmentPoint(startTarget, end);
+      start.x = point.x;
+      start.y = point.y;
+      startBinding = { elementId: startTarget.id };
+    }
+    if (endTarget) {
+      const point = attachmentPoint(endTarget, start);
+      end.x = point.x;
+      end.y = point.y;
+      endBinding = { elementId: endTarget.id };
+    }
+    return { from: start, to: end, startBinding, endBinding };
+  }
+
   /** Force a redraw (e.g. after a webfont finishes loading). */
   refresh(): void {
     this.render();
@@ -1816,7 +1865,15 @@ export class BoardCanvas {
       }
     } else if (this.tool === 'line' || this.tool === 'arrow') {
       if (distance(from, to) >= 2) {
-        this.handlers.onCreate({ kind: 'line', from, to, arrow: this.tool === 'arrow' });
+        const end = this.resolveNewConnector(from, to);
+        this.handlers.onCreate({
+          kind: 'line',
+          from: end.from,
+          to: end.to,
+          arrow: this.tool === 'arrow',
+          startBinding: end.startBinding,
+          endBinding: end.endBinding,
+        });
         this.handlers.onToolChange?.('select');
       }
     }
@@ -2110,13 +2167,21 @@ export class BoardCanvas {
       ctx.ellipse(r.x + r.width / 2, r.y + r.height / 2, r.width / 2, r.height / 2, 0, 0, Math.PI * 2);
       ctx.stroke();
     } else if (this.tool === 'line' || this.tool === 'arrow') {
+      const snapped = this.resolveNewConnector(from, to);
       ctx.beginPath();
-      ctx.moveTo(from.x, from.y);
-      ctx.lineTo(to.x, to.y);
+      ctx.moveTo(snapped.from.x, snapped.from.y);
+      ctx.lineTo(snapped.to.x, snapped.to.y);
       ctx.stroke();
       if (this.tool === 'arrow') {
         ctx.setLineDash([]);
-        drawArrowhead(ctx, from, to, 'solid', PREVIEW_STROKE[this.canvasTheme], 10);
+        drawArrowhead(
+          ctx,
+          snapped.from,
+          snapped.to,
+          'solid',
+          PREVIEW_STROKE[this.canvasTheme],
+          10,
+        );
       }
     }
     ctx.restore();

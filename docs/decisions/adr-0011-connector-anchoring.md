@@ -17,6 +17,7 @@ Two things had to be decided: how attachments are **stored**, and **who keeps th
 - `points` remains required and is always a usable coordinate. The binding is a *constraint that resolves into* a point, not a replacement for it. This keeps older clients, the MCP adapter, exports and any consumer of the board JSON working unchanged.
 - Only non-connector elements are valid targets (no connector-to-connector graphs in this phase).
 - Phase 1 anchors are **auto**: the attached point is the target's boundary point lying on the line between the target's center and the other endpoint (ellipses use the ellipse's boundary). Explicit sides (top/right/bottom/left/center) and pinned positions are a later, additive phase.
+- Attachment happens both when an existing endpoint is dragged and **when a connector is drawn**: starting or finishing a line/arrow drag over an element attaches that end and snaps the point to the boundary (the preview shows the snap while drawing). A connector drawn entirely inside a single element stays free rather than collapsing onto one point.
 
 **Resolution — the client reflows; the geometry is a pure function of the target and the other endpoint.**
 
@@ -36,6 +37,6 @@ Two things had to be decided: how attachments are **stored**, and **who keeps th
 - **Attachments are resolved per client, not stored as outlines.** Two clients agreeing relies on the resolution function being identical; it lives in one place (`canvas.ts`) and must stay deterministic and side-effect free.
 - **Dragging an endpoint detaches first.** Dragging an attached endpoint frees it for the duration of the gesture and re-attaches only if released over an element — so the gesture's end state is always what the user sees. New anchors are one undo entry, like any other edit.
 - **Group moves, resizes and label/font changes** all reflow, because they all change target geometry or measured bounds.
-- **Not covered yet:** explicit anchor sides, attachment previews/highlights during the drag, connecting on creation (drawing from a shape), and connector-to-connector bindings.
+- **Not covered yet:** explicit anchor sides, attachment highlights/anchor handles while drawing, and connector-to-connector bindings.
 
 See `../architecture/board-format.md` (Attached endpoints) and `../architecture/client-technology.md` (UX direction).

@@ -3,7 +3,7 @@ import '@fontsource/comic-relief/latin-400.css';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 
-import type { Board, Element, Point } from './model/board';
+import type { Board, Element, Line, Point } from './model/board';
 import {
   UnauthorizedError,
   acceptInvite,
@@ -79,7 +79,7 @@ function buildElement(intent: CreateIntent): Element | null {
       return shape === 'rectangle' ? { type: 'rectangle', ...base } : { type: 'ellipse', ...base };
     }
     case 'line': {
-      return {
+      const line: Line = {
         id,
         type: 'line',
         points: [intent.from, intent.to],
@@ -87,6 +87,10 @@ function buildElement(intent: CreateIntent): Element | null {
         startArrowhead: 'none',
         endArrowhead: intent.arrow ? 'solid' : 'none',
       };
+      // Drawing from or onto an element attaches that end (auto anchor).
+      if (intent.startBinding) line.startBinding = intent.startBinding;
+      if (intent.endBinding) line.endBinding = intent.endBinding;
+      return line;
     }
     case 'text': {
       return {
