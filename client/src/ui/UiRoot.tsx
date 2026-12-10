@@ -24,6 +24,7 @@ interface UiRootProps {
   getTitle: () => string;
   onNewDrawing: (title: string) => Promise<void>;
   onRenameDrawing: (title: string) => Promise<void>;
+  onResetView: () => void;
   onExport: () => void;
 }
 
@@ -36,6 +37,7 @@ export function UiRoot({
   getTitle,
   onNewDrawing,
   onRenameDrawing,
+  onResetView,
   onExport,
 }: UiRootProps) {
   const [tool, setTool] = useState<Tool>(controller.current);
@@ -80,7 +82,11 @@ export function UiRoot({
       />
       <PresenceBar participants={participants} currentUserId={me.id} />
       <ConnectionStatus state={connectionState} />
-      <ToolsBar tool={tool} onChange={(next) => controller.set(next)} />
+      <ToolsBar
+        tool={tool}
+        onChange={(next) => controller.set(next)}
+        onResetView={onResetView}
+      />
       <ColorMenu />
 
       <InviteDialog open={inviteOpen} onOpenChange={setInviteOpen} boardId={boardId} />

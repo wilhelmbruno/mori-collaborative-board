@@ -650,6 +650,19 @@ export class BoardCanvas {
     this.render();
   }
 
+  /** Return the viewport to the board origin. */
+  resetView(): void {
+    // Cancel any in-flight gesture so stale pan/draw state cannot undo this.
+    this.mode = 'idle';
+    this.start = null;
+    this.current = null;
+    this.panStart = null;
+    this.canvas.style.cursor = CURSORS[this.tool];
+    this.viewport = { x: 0, y: 0 };
+    this.handlers.onViewportChange?.(this.viewport);
+    this.render();
+  }
+
   setBoard(board: Board): void {
     this.board = board;
     const ids = new Set(board.elements.map((e) => e.id));
@@ -766,6 +779,11 @@ export class BoardCanvas {
           this.paste();
         }
       }
+      return;
+    }
+    if (event.key === '0') {
+      event.preventDefault();
+      this.resetView();
       return;
     }
     if (this.tool !== 'select') return;

@@ -502,3 +502,49 @@ test('two-finger scroll pans the board without the hand tool', async ({ page }) 
     })
     .toEqual({ x: 250, y: 200 });
 });
+
+test('reset view returns the board to the origin', async ({ page }) => {
+  await page.goto('/?as=reset-view');
+  await page.getByRole('button', { name: 'Rectangle' }).click();
+
+  const box = await canvasBox(page);
+  const x = box.x + 200;
+  const y = box.y + 200;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x + 160, y + 80, { steps: 5 });
+  await page.mouse.up();
+
+  // Pan away, then reset from the toolbar.
+  await page.mouse.move(box.x + 500, box.y + 500);
+  await page.mouse.wheel(100, 100);
+  await page.getByRole('button', { name: 'Reset view' }).click();
+
+  // Back at the origin: the shape is at its original screen coordinates.
+  await page.mouse.move(box.x + 250, box.y + 250);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 300, box.y + 250, { steps: 5 });
+  await page.mouse.up();
+  await expect
+    .poll(async () => {
+      const rect = (await boardElements(page)).find((el) => el.type === 'rectangle');
+      return rect ? { x: rect.x, y: rect.y } : null;
+    })
+    .toEqual({ x: 250, y: 200 });
+
+  // Pan again and reset with the 0 shortcut.
+  await page.mouse.move(box.x + 500, box.y + 500);
+  await page.mouse.wheel(100, 100);
+  await page.keyboard.press('0');
+
+  await page.mouse.move(box.x + 300, box.y + 250);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 350, box.y + 250, { steps: 5 });
+  await page.mouse.up();
+  await expect
+    .poll(async () => {
+      const rect = (await boardElements(page)).find((el) => el.type === 'rectangle');
+      return rect ? { x: rect.x, y: rect.y } : null;
+    })
+    .toEqual({ x: 300, y: 200 });
+});
