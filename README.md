@@ -8,7 +8,7 @@ Boards are **personal by default**: only the owner sees a drawing until they exp
 
 ## Highlights
 
-- **Undo** — **Cmd/Ctrl+Z** reverts your own last change (draw, move, resize, text, color, group, z-order, delete, paste). The history has no length cap and is per user: it never undoes a collaborator's work.
+- **Undo/redo** — **Cmd/Ctrl+Z** reverts your own last change (draw, move, resize, text, color, group, z-order, delete, paste), and **Cmd/Ctrl+Shift+Z** re-applies it. The history has no length cap and is per user: it never touches a collaborator's work.
 - **Dark mode** — separate app-theme and canvas-appearance settings (each System / Light / Dark), persisted between sessions and defaulting to the OS preference.
 - **Export** — native JSON, a PNG image (up to 2×), or editable draw.io (`.drawio`) XML from one dialog.
 

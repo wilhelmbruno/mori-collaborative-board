@@ -32,6 +32,7 @@ import {
   buildUndoEntry,
   snapshotBoard,
   type BoardSnapshot,
+  type Patch,
   type UndoEntry,
 } from './undo';
 
@@ -238,6 +239,8 @@ export interface CanvasHandlers {
   onContextMenu: (request: { x: number; y: number; ids: string[] }) => void;
   /** Cmd/Ctrl+Z: revert the newest local action. */
   onUndo?: () => void;
+  /** Cmd/Ctrl+Shift+Z: re-apply the newest undone action. */
+  onRedo?: () => void;
   /** Pointer moved over the board, in board coordinates (ephemeral presence). */
   onCursorMove?: (point: Point) => void;
   /** The canvas requests a different active tool (e.g. back to select after drawing). */
@@ -659,8 +662,10 @@ export class BoardCanvas {
   private inlineEditor: HTMLTextAreaElement | null = null;
   /** The element whose text/label is currently hidden while editing inline. */
   private editing: { id: string; label: boolean } | null = null;
-  /** Reverse patches for local actions, newest last. Deliberately unbounded. */
+  /** Reverse/forward patches for local actions, oldest first. Unbounded. */
   private history: UndoEntry[] = [];
+  /** How many entries in `history` are currently applied (the redo cursor). */
+  private historyPosition = 0;
   /** Board before the action in progress, if one has been checkpointed. */
   private pendingCheckpoint: BoardSnapshot | null = null;
 
@@ -778,8 +783,9 @@ export class BoardCanvas {
 
   setBoard(board: Board): void {
     this.board = board;
-    // A fresh authoritative snapshot: older reverse patches may no longer fit.
+    // A fresh authoritative snapshot: older patches may no longer fit.
     this.history = [];
+    this.historyPosition = 0;
     this.pendingCheckpoint = null;
     const ids = new Set(board.elements.map((e) => e.id));
     for (const id of this.selected) if (!ids.has(id)) this.selected.delete(id);
@@ -807,28 +813,43 @@ export class BoardCanvas {
     this.pendingCheckpoint = snapshotBoard(this.board);
   }
 
-  /** Finish a checkpointed action, keeping its reverse patch if it changed anything. */
+  /** Finish a checkpointed action, keeping its patches if it changed anything. */
   commitCheckpoint(): void {
     const before = this.pendingCheckpoint;
     this.pendingCheckpoint = null;
     if (!before || boardUnchanged(before, this.board)) return;
     const entry = buildUndoEntry(before, this.board);
-    if (entry) this.history.push(entry);
+    if (!entry) return;
+    // A new action after an undo discards the redo branch.
+    this.history.length = this.historyPosition;
+    this.history.push(entry);
+    this.historyPosition = this.history.length;
   }
 
-  /** Pop the newest reverse patch; the caller decides what to send to the server. */
+  /** Move the cursor back one step and return its undo patch. */
   takeUndo(): UndoEntry | null {
     this.pendingCheckpoint = null;
-    return this.history.pop() ?? null;
+    if (this.historyPosition === 0) return null;
+    this.historyPosition -= 1;
+    return this.history[this.historyPosition] ?? null;
   }
 
-  /** Apply a reverse patch locally (`order` is the one returned by `planUndo`). */
-  applyUndo(entry: UndoEntry, order: string[] | null): void {
-    if (entry.created.length > 0) {
-      const created = new Set(entry.created);
-      this.board.elements = this.board.elements.filter((e) => !created.has(e.id));
+  /** Move the cursor forward one step and return its redo patch. */
+  takeRedo(): UndoEntry | null {
+    this.pendingCheckpoint = null;
+    if (this.historyPosition >= this.history.length) return null;
+    const entry = this.history[this.historyPosition] ?? null;
+    this.historyPosition += 1;
+    return entry;
+  }
+
+  /** Apply a patch locally (`order` is the one returned by `planPatch`). */
+  applyPatch(patch: Patch, order: string[] | null): void {
+    if (patch.remove.length > 0) {
+      const remove = new Set(patch.remove);
+      this.board.elements = this.board.elements.filter((e) => !remove.has(e.id));
     }
-    for (const element of entry.restore) {
+    for (const element of patch.restore) {
       const index = this.board.elements.findIndex((e) => e.id === element.id);
       if (index >= 0) this.board.elements[index] = element;
       else this.board.elements.push(element);
@@ -955,20 +976,21 @@ export class BoardCanvas {
     // Clipboard shortcuts (and avoid treating modified keys as tool shortcuts).
     if (event.metaKey || event.ctrlKey || event.altKey) {
       const key = event.key.toLowerCase();
-      if ((event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey) {
+      if ((event.metaKey || event.ctrlKey) && !event.altKey) {
         if (key === 'z') {
           // Skip while a gesture is live; the inline editor has its own undo.
           if (this.mode === 'idle' && !this.pendingCheckpoint) {
             event.preventDefault();
-            this.handlers.onUndo?.();
+            if (event.shiftKey) this.handlers.onRedo?.();
+            else this.handlers.onUndo?.();
           }
-        } else if (key === 'c' && this.selected.size > 0) {
+        } else if (!event.shiftKey && key === 'c' && this.selected.size > 0) {
           event.preventDefault();
           this.copySelection();
-        } else if (key === 'x' && this.selected.size > 0) {
+        } else if (!event.shiftKey && key === 'x' && this.selected.size > 0) {
           event.preventDefault();
           this.cutSelection();
-        } else if (key === 'v' && this.clipboard.length > 0) {
+        } else if (!event.shiftKey && key === 'v' && this.clipboard.length > 0) {
           event.preventDefault();
           this.paste();
         }

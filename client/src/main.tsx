@@ -22,7 +22,7 @@ import { PresenceController } from './presence';
 import { ConnectionController } from './connection';
 import { RemoteCursors } from './remoteCursors';
 import { ThemeController } from './theme/controller';
-import { planUndo } from './undo';
+import { planPatch, type Patch } from './undo';
 import { UiRoot } from './ui/UiRoot';
 import { openColorMenu } from './ui/bridge';
 import {
@@ -247,6 +247,16 @@ async function main(): Promise<void> {
     }
   };
 
+  /**
+   * Replay an undo/redo patch locally and through the authoritative edit path,
+   * so the server stays the source of truth and peers converge.
+   */
+  const applyStep = (patch: Patch): void => {
+    const plan = planPatch(canvas.getBoard(), patch);
+    canvas.applyPatch(patch, plan.order);
+    for (const edit of plan.edits) send(edit);
+  };
+
   const canvas = new BoardCanvas({
     onCreate: (intent) => {
       const element = buildElement(intent);
@@ -272,10 +282,12 @@ async function main(): Promise<void> {
     onUndo: () => {
       const entry = canvas.takeUndo();
       if (!entry) return;
-      const plan = planUndo(canvas.getBoard(), entry);
-      canvas.applyUndo(entry, plan.order);
-      // Replay the inverse through the authoritative path so peers agree.
-      for (const edit of plan.edits) send(edit);
+      applyStep(entry.undo);
+    },
+    onRedo: () => {
+      const entry = canvas.takeRedo();
+      if (!entry) return;
+      applyStep(entry.redo);
     },
     onCursorMove: sendCursor,
     onGroup: (ids, groupId) => {

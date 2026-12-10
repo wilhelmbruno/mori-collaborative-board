@@ -914,3 +914,49 @@ test('undo reverts an inline text edit', async ({ page }) => {
   await page.keyboard.press('Control+z');
   await expect.poll(text).toBe('One');
 });
+
+test('redo re-applies an undone shape', async ({ page }) => {
+  await page.goto('/?as=redo-create');
+  const box = await canvasBox(page);
+  await drawRect(page, box, { x: 200, y: 200 });
+  await expect.poll(async () => (await boardElements(page)).length).toBe(1);
+
+  await page.keyboard.press('Control+z');
+  await expect.poll(async () => (await boardElements(page)).length).toBe(0);
+
+  await page.keyboard.press('Control+Shift+z');
+  await expect.poll(async () => (await boardElements(page)).length).toBe(1);
+});
+
+test('redo restores a move and a new action clears the redo branch', async ({ page }) => {
+  await page.goto('/?as=redo-move');
+  const box = await canvasBox(page);
+  await drawRect(page, box, { x: 200, y: 200 });
+  await expect.poll(async () => (await boardElements(page)).length).toBe(1);
+
+  await page.mouse.move(box.x + 260, box.y + 240);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 320, box.y + 280, { steps: 5 });
+  await page.mouse.up();
+
+  const position = async () => {
+    const rect = (await boardElements(page)).find((el) => el.type === 'rectangle');
+    return rect ? { x: rect.x, y: rect.y } : null;
+  };
+  await expect.poll(position).toEqual({ x: 260, y: 240 });
+
+  await page.keyboard.press('Control+z');
+  await expect.poll(position).toEqual({ x: 200, y: 200 });
+  await page.keyboard.press('Control+Shift+z');
+  await expect.poll(position).toEqual({ x: 260, y: 240 });
+
+  // Undo, then perform a new action: the redo branch is dropped.
+  await page.keyboard.press('Control+z');
+  await expect.poll(position).toEqual({ x: 200, y: 200 });
+  await drawRect(page, box, { x: 400, y: 300 }, { width: 60, height: 40 });
+  await expect.poll(async () => (await boardElements(page)).length).toBe(2);
+
+  await page.keyboard.press('Control+Shift+z');
+  await expect.poll(position).toEqual({ x: 200, y: 200 });
+  await expect.poll(async () => (await boardElements(page)).length).toBe(2);
+});

@@ -15,7 +15,7 @@ Design decisions are logged here as lightweight ADRs, each in its own file. New 
 | 0007 | [Live Presence and Cursors via Ephemeral Fanout](adr-0007-presence-cursors.md) | Accepted |
 | 0008 | [Testing-Friendly Authentication (Auth Modes + Identity Boundary)](adr-0008-testing-friendly-auth.md) | Accepted |
 | 0009 | [Invitation Links as Signed, Expiring Capabilities](adr-0009-invite-links.md) | Accepted |
-| 0010 | [Client-Side, Per-User Undo History](adr-0010-undo-history.md) | Accepted |
+| 0010 | [Client-Side, Per-User Undo and Redo History](adr-0010-undo-history.md) | Accepted |
 
 ## Format
 

@@ -79,6 +79,7 @@ export function ShortcutsDialog({ open, onOpenChange, tools }: ShortcutsDialogPr
               <Row keys={[mod, 'X']}>Cut</Row>
               <Row keys={[mod, 'V']}>Paste an offset copy</Row>
               <Row keys={[mod, 'Z']}>Undo</Row>
+              <Row keys={[mod, 'Shift', 'Z']}>Redo</Row>
               <Row keys={[mod, 'N']}>New drawing</Row>
             </Section>
 
