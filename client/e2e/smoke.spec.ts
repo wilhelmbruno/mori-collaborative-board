@@ -1246,7 +1246,7 @@ async function setupArrowBelowShape(
   await page.mouse.click(box.x + 280, box.y + 485);
 }
 
-test('releasing on an anchor handle pins that side', async ({ page }) => {
+test('releasing on an anchor handle pins that edge midpoint', async ({ page }) => {
   await page.goto('/?as=attach-side-top');
   const box = await canvasBox(page);
   await setupArrowBelowShape(page, box);
@@ -1261,27 +1261,31 @@ test('releasing on an anchor handle pins that side', async ({ page }) => {
   await expect
     .poll(async () => (await boardOfType(page, 'line'))?.startBinding)
     .toEqual({ elementId: rectId, side: 'top' });
-  await expect
-    .poll(async () => round1((await boardOfType(page, 'line'))?.points?.[0]?.y))
-    .toBe(200);
+  // The endpoint sits exactly where the handle was, not somewhere along the edge.
+  await expect.poll(async () => (await boardOfType(page, 'line'))?.points?.[0]).toEqual({
+    x: 280,
+    y: 200,
+  });
 
-  // The pinned end stays on the top edge when the shape moves.
+  // Moving the shape keeps the endpoint at the new top edge midpoint.
   await page.mouse.move(box.x + 230, box.y + 215);
   await page.mouse.down();
   await page.mouse.move(box.x + 270, box.y + 235, { steps: 5 });
   await page.mouse.up();
 
-  await expect.poll(async () => (await boardOfType(page, 'rectangle'))?.y).toBe(220);
-  await expect
-    .poll(async () => round1((await boardOfType(page, 'line'))?.points?.[0]?.y))
-    .toBe(220);
+  await expect.poll(async () => (await boardOfType(page, 'rectangle'))?.x).toBe(240);
+  await expect.poll(async () => (await boardOfType(page, 'line'))?.points?.[0]).toEqual({
+    x: 320,
+    y: 220,
+  });
 });
 
-test('releasing on the center handle pins the endpoint to the center', async ({ page }) => {
-  await page.goto('/?as=attach-side-center');
+test('releasing inside the shape keeps auto anchoring on the outline', async ({ page }) => {
+  await page.goto('/?as=attach-inside-auto');
   const box = await canvasBox(page);
   await setupArrowBelowShape(page, box);
 
+  // The centre of the rectangle, away from every edge handle.
   await page.mouse.move(box.x + 280, box.y + 450);
   await page.mouse.down();
   await page.mouse.move(box.x + 280, box.y + 240, { steps: 6 });
@@ -1290,10 +1294,11 @@ test('releasing on the center handle pins the endpoint to the center', async ({ 
   const rectId = (await boardOfType(page, 'rectangle'))?.id;
   await expect
     .poll(async () => (await boardOfType(page, 'line'))?.startBinding)
-    .toEqual({ elementId: rectId, side: 'center' });
+    .toEqual({ elementId: rectId });
+  // Auto: the outline point facing the other end (straight down -> bottom edge).
   await expect.poll(async () => (await boardOfType(page, 'line'))?.points?.[0]).toEqual({
     x: 280,
-    y: 240,
+    y: 280,
   });
 });
 

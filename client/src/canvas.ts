@@ -62,9 +62,9 @@ const LABEL_PADDING = 6;
  * Where a bound connector endpoint meets its target.
  *
  * - `anchor`: an exact spot in the target's normalized box (`0..1`);
- * - `top`/`right`/`bottom`/`left`: that edge, sliding toward the other end;
- * - `center`: the target's center (the line runs into the shape);
- * - none: the boundary point between the target's center and the other end.
+ * - `top`/`right`/`bottom`/`left`: the midpoint of that edge (where the handle is);
+ * - `center` or none: the outline point on the line between the target's center
+ *   and the other end ("aim at the middle", but the endpoint stays on the shape).
  */
 function attachmentPoint(
   target: Element,
@@ -83,20 +83,17 @@ function attachmentPoint(
   const cx = bounds.x + bounds.width / 2;
   const cy = bounds.y + bounds.height / 2;
 
-  if (side === 'center') return { x: cx, y: cy };
-  if (side) {
-    const x = Math.min(Math.max(toward.x, bounds.x), bounds.x + bounds.width);
-    const y = Math.min(Math.max(toward.y, bounds.y), bounds.y + bounds.height);
-    switch (side) {
-      case 'top':
-        return { x, y: bounds.y };
-      case 'bottom':
-        return { x, y: bounds.y + bounds.height };
-      case 'left':
-        return { x: bounds.x, y };
-      case 'right':
-        return { x: bounds.x + bounds.width, y };
-    }
+  switch (side) {
+    case 'top':
+      return { x: cx, y: bounds.y };
+    case 'right':
+      return { x: bounds.x + bounds.width, y: cy };
+    case 'bottom':
+      return { x: cx, y: bounds.y + bounds.height };
+    case 'left':
+      return { x: bounds.x, y: cy };
+    default:
+      break;
   }
 
   const dx = toward.x - cx;
@@ -192,7 +189,7 @@ function nearestBoundary(target: Element, point: Point): BoundaryHit {
   return best;
 }
 
-/** The five anchor handles on an element's bounds, in board coordinates. */
+/** The four edge anchor handles on an element's bounds, in board coordinates. */
 function anchorPositions(bounds: DragRect): { side: ConnectorSide; position: Point }[] {
   const cx = bounds.x + bounds.width / 2;
   const cy = bounds.y + bounds.height / 2;
@@ -201,7 +198,6 @@ function anchorPositions(bounds: DragRect): { side: ConnectorSide; position: Poi
     { side: 'right', position: { x: bounds.x + bounds.width, y: cy } },
     { side: 'bottom', position: { x: cx, y: bounds.y + bounds.height } },
     { side: 'left', position: { x: bounds.x, y: cy } },
-    { side: 'center', position: { x: cx, y: cy } },
   ];
 }
 

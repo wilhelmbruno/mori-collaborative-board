@@ -125,21 +125,23 @@ function round(value: number): number {
 
 /**
  * Map a connector binding onto draw.io's fixed exit/entry points. A pinned side
- * or spot uses `perimeter=0` (that exact point); auto anchoring uses the center
- * with `perimeter=1`, so draw.io projects onto the outline toward the target —
- * the same rule Mori applies.
+ * or spot uses `perimeter=0` (that exact point); auto anchoring — and `center`,
+ * which keeps the endpoint on the outline in Mori — uses the center with
+ * `perimeter=1`, so draw.io projects onto the outline toward the target, the
+ * same rule Mori applies.
  */
 function connectorStyle(
   binding: ConnectorBinding | undefined,
   prefix: 'exit' | 'entry',
 ): string[] {
   if (!binding) return [];
-  const point = binding.anchor
+  const pinned = binding.anchor
     ? { x: binding.anchor.x, y: binding.anchor.y }
-    : binding.side
+    : binding.side && binding.side !== 'center'
       ? SIDE_POINTS[binding.side]
-      : { x: 0.5, y: 0.5 };
-  const perimeter = binding.anchor || binding.side ? 0 : 1;
+      : undefined;
+  const point = pinned ?? { x: 0.5, y: 0.5 };
+  const perimeter = pinned ? 0 : 1;
   return [
     `${prefix}X=${round(point.x)}`,
     `${prefix}Y=${round(point.y)}`,

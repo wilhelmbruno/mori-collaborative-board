@@ -64,9 +64,9 @@ export interface ConnectorBinding {
   /** Id of the element this endpoint is attached to. */
   elementId: Id;
   /**
-   * Which part of the target to attach to. `top`/`right`/`bottom`/`left` keep
-   * the endpoint on that edge (sliding toward the other end); `center` pins it
-   * to the target's center. Absent means auto.
+   * Which edge of the target to attach to: the midpoint of that edge, exactly
+   * where the anchor handle is shown. `center` (or no `side` at all) aims at the
+   * target's center while keeping the endpoint on the outline.
    */
   side?: ConnectorSide;
   /**
