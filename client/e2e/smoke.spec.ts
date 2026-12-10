@@ -1,4 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
+import { readFile } from 'node:fs/promises';
 
 // Smoke tests for the dev-auth test harness. The server runs in `dev` auth mode
 // against a throwaway DB (see scripts/serve-test.mjs), so no identity provider
@@ -416,6 +417,83 @@ test('rename updates the drawing name and tab title', async ({ page }) => {
   await page.getByRole('button', { name: 'Menu' }).click();
   await page.getByRole('menuitem', { name: 'Rename' }).click();
   await expect(page.getByLabel('Drawing name')).toHaveValue('Product Roadmap');
+});
+
+test('export dialog offers PNG, draw.io and native JSON', async ({ page }) => {
+  await page.goto('/?as=export-dialog');
+  await page.getByRole('button', { name: 'Menu' }).click();
+  await page.getByRole('menuitem', { name: 'Export' }).click();
+
+  const dialog = page.getByRole('dialog');
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByRole('button', { name: /PNG image/ })).toBeVisible();
+  await expect(dialog.getByRole('button', { name: /draw\.io/ })).toBeVisible();
+  await expect(dialog.getByRole('button', { name: /Native JSON/ })).toBeVisible();
+});
+
+test('exports PNG, draw.io and native JSON files', async ({ page }) => {
+  await page.goto('/?as=export-files');
+  await page.getByRole('button', { name: 'Rectangle' }).click();
+
+  const box = await canvasBox(page);
+  const x = box.x + 220;
+  const y = box.y + 200;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x + 180, y + 100, { steps: 5 });
+  await page.mouse.up();
+
+  // Add a label so the exports have content to assert against.
+  await page.mouse.dblclick(x + 90, y + 50);
+  const editor = page.locator('textarea');
+  await expect(editor).toBeVisible();
+  await editor.fill('Export me');
+  await editor.press('Enter');
+  await expect(editor).toHaveCount(0);
+
+  // PNG
+  await page.getByRole('button', { name: 'Menu' }).click();
+  await page.getByRole('menuitem', { name: 'Export' }).click();
+  const pngDialog = page.getByRole('dialog');
+  await pngDialog.getByRole('button', { name: /PNG image/ }).click();
+  const pngPromise = page.waitForEvent('download');
+  await pngDialog.getByRole('button', { name: 'Export' }).click();
+  const png = await pngPromise;
+  expect(png.suggestedFilename()).toMatch(/\.png$/);
+  const pngPath = await png.path();
+  expect(pngPath).not.toBeNull();
+  const pngBytes = await readFile(pngPath as string);
+  expect(Array.from(pngBytes.subarray(0, 8))).toEqual([137, 80, 78, 71, 13, 10, 26, 10]);
+
+  // draw.io
+  await page.getByRole('button', { name: 'Menu' }).click();
+  await page.getByRole('menuitem', { name: 'Export' }).click();
+  const drawioDialog = page.getByRole('dialog');
+  await drawioDialog.getByRole('button', { name: /draw\.io/ }).click();
+  const drawioPromise = page.waitForEvent('download');
+  await drawioDialog.getByRole('button', { name: 'Export' }).click();
+  const drawio = await drawioPromise;
+  expect(drawio.suggestedFilename()).toMatch(/\.drawio$/);
+  const drawioPath = await drawio.path();
+  expect(drawioPath).not.toBeNull();
+  const xml = await readFile(drawioPath as string, 'utf8');
+  expect(xml).toContain('<mxfile');
+  expect(xml).toContain('Export me');
+  expect(xml).toContain('fillColor=');
+
+  // Native JSON
+  await page.getByRole('button', { name: 'Menu' }).click();
+  await page.getByRole('menuitem', { name: 'Export' }).click();
+  const jsonDialog = page.getByRole('dialog');
+  await jsonDialog.getByRole('button', { name: /Native JSON/ }).click();
+  const jsonPromise = page.waitForEvent('download');
+  await jsonDialog.getByRole('button', { name: 'Export' }).click();
+  const json = await jsonPromise;
+  expect(json.suggestedFilename()).toMatch(/\.mori\.json$/);
+  const jsonPath = await json.path();
+  expect(jsonPath).not.toBeNull();
+  const exported = JSON.parse(await readFile(jsonPath as string, 'utf8')) as { type: string };
+  expect(exported.type).toBe('mori.board');
 });
 
 test('keyboard shortcut opens the new drawing dialog', async ({ page }) => {

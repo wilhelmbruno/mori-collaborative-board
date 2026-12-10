@@ -6,8 +6,10 @@ import type { PresenceController } from '@/presence';
 import type { ConnectionController, ConnectionState } from '@/connection';
 import type { Participant } from '@/protocol';
 import { TooltipProvider } from '@/components/ui/tooltip';
+import type { ExportFormat } from '@/export';
 import { AppMenu } from './AppMenu';
 import { BoardNameDialog, DEFAULT_BOARD_TITLE } from './BoardNameDialog';
+import { ExportDialog } from './ExportDialog';
 import { ToolsBar } from './ToolsBar';
 import { ColorMenu } from './ColorMenu';
 import { ConnectionStatus } from './ConnectionStatus';
@@ -25,7 +27,7 @@ interface UiRootProps {
   onNewDrawing: (title: string) => Promise<void>;
   onRenameDrawing: (title: string) => Promise<void>;
   onCenterView: () => void;
-  onExport: () => void;
+  onExport: (format: ExportFormat) => Promise<void>;
 }
 
 export function UiRoot({
@@ -48,6 +50,7 @@ export function UiRoot({
   const [newOpen, setNewOpen] = useState(false);
   const [renameOpen, setRenameOpen] = useState(false);
   const [renameInitial, setRenameInitial] = useState('');
+  const [exportOpen, setExportOpen] = useState(false);
 
   useEffect(() => controller.subscribe(setTool), [controller]);
   useEffect(() => presence.subscribe(setParticipants), [presence]);
@@ -76,7 +79,7 @@ export function UiRoot({
           setRenameInitial(getTitle());
           setRenameOpen(true);
         }}
-        onExport={onExport}
+        onExport={() => setExportOpen(true)}
         onInvite={() => setInviteOpen(true)}
         onAgentToken={() => setTokenOpen(true)}
       />
@@ -92,6 +95,7 @@ export function UiRoot({
 
       <InviteDialog open={inviteOpen} onOpenChange={setInviteOpen} boardId={boardId} />
       <TokenDialog open={tokenOpen} onOpenChange={setTokenOpen} boardId={boardId} />
+      <ExportDialog open={exportOpen} onOpenChange={setExportOpen} onExport={onExport} />
       <BoardNameDialog
         open={newOpen}
         onOpenChange={setNewOpen}

@@ -710,6 +710,35 @@ export class BoardCanvas {
     this.render();
   }
 
+  /** Bounds of all elements, or null for an empty board (used by exports). */
+  getContentBounds(): DragRect | null {
+    return unionBounds(this.board.elements);
+  }
+
+  /**
+   * Render the board into another 2D context without selection UI or previews.
+   * Used by PNG export; the caller owns the context and background.
+   */
+  renderToContext(
+    ctx: CanvasRenderingContext2D,
+    options: { scale: number; offset: Point },
+  ): void {
+    const previousCtx = this.ctx;
+    const previousEditing = this.editing;
+    this.ctx = ctx;
+    this.editing = null;
+    ctx.save();
+    ctx.scale(options.scale, options.scale);
+    ctx.translate(options.offset.x, options.offset.y);
+    try {
+      for (const element of this.board.elements) this.draw(element);
+    } finally {
+      ctx.restore();
+      this.ctx = previousCtx;
+      this.editing = previousEditing;
+    }
+  }
+
   setBoard(board: Board): void {
     this.board = board;
     const ids = new Set(board.elements.map((e) => e.id));

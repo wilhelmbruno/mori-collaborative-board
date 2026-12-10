@@ -15,6 +15,7 @@ import {
 } from './api';
 import { testUser, withIdentity } from './devIdentity';
 import { BoardCanvas, type CreateIntent } from './canvas';
+import { exportBoard } from './export';
 import { DRAWING_FONT } from './fonts';
 import { ToolController, allTools } from './tools';
 import { PresenceController } from './presence';
@@ -56,19 +57,6 @@ function normalizeTitle(title: string | undefined): string {
 /** Browser tab title, e.g. "Mori - Untitled". */
 function browserTitle(title: string): string {
   return `${APP_NAME} - ${normalizeTitle(title)}`;
-}
-
-/** Download the board as a JSON file. */
-function exportBoard(board: Board): void {
-  const blob = new Blob([JSON.stringify(board, null, 2)], { type: 'application/json' });
-  const url = URL.createObjectURL(blob);
-  const anchor = document.createElement('a');
-  anchor.href = url;
-  anchor.download = `${(board.title || 'mori-board').replace(/[^a-z0-9_-]+/gi, '-')}.mori.json`;
-  document.body.appendChild(anchor);
-  anchor.click();
-  anchor.remove();
-  URL.revokeObjectURL(url);
 }
 
 /** Turn a finished tool gesture into an element (or null if nothing). */
@@ -343,7 +331,9 @@ async function main(): Promise<void> {
           document.title = browserTitle(boardTitle);
         }}
         onCenterView={() => canvas.centerOnContent()}
-        onExport={() => exportBoard(canvas.getBoard())}
+        onExport={async (format) => {
+          await exportBoard(canvas, format);
+        }}
       />
     </StrictMode>,
   );

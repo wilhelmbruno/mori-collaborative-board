@@ -8,6 +8,8 @@ Boards are **personal by default**: only the owner sees a drawing until they exp
 
 ## Highlights
 
+- **Export** — native JSON, a PNG image (up to 2×), or editable draw.io (`.drawio`) XML from one dialog.
+
 - **Canvas-first editor** — select, move, resize, multi-select, group, z-order, copy/cut/paste, eraser, and inline text/labels.
 - **Tools with hotkeys** — `v` Select, `h` Hand (pan), `r` Rectangle, `o` Ellipse, `l` Line, `a` Arrow, `t` Text, `e` Eraser.
 - **Infinite board without zoom** — the Hand tool (`h`) or two-finger trackpad scrolling pans; **Center drawing** (toolbar button or `0`) centers the view on the drawing's bounding box. Coordinates are unbounded and content can live outside the initial viewport.
