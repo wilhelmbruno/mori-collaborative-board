@@ -471,3 +471,34 @@ test('panning allows elements outside the initial screen bounds', async ({ page 
     })
     .toEqual({ x: 1550, y: 1050 });
 });
+
+test('two-finger scroll pans the board without the hand tool', async ({ page }) => {
+  await page.goto('/?as=wheel-pan');
+  await page.getByRole('button', { name: 'Rectangle' }).click();
+
+  const box = await canvasBox(page);
+  const x = box.x + 200;
+  const y = box.y + 200;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x + 160, y + 80, { steps: 5 });
+  await page.mouse.up();
+
+  // Scroll down/right over the canvas. The viewport moves by (-100, -100),
+  // so the shape now renders 100px up/left of its board position.
+  await page.mouse.move(box.x + 500, box.y + 500);
+  await page.mouse.wheel(100, 100);
+
+  // Select and drag at the shape's shifted screen position.
+  await page.mouse.move(box.x + 150, box.y + 150);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 200, box.y + 150, { steps: 5 });
+  await page.mouse.up();
+
+  await expect
+    .poll(async () => {
+      const rect = (await boardElements(page)).find((el) => el.type === 'rectangle');
+      return rect ? { x: rect.x, y: rect.y } : null;
+    })
+    .toEqual({ x: 250, y: 200 });
+});

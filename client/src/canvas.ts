@@ -629,6 +629,7 @@ export class BoardCanvas {
     this.resize();
     window.addEventListener('resize', () => this.resize());
     this.canvas.addEventListener('mousedown', this.onDown);
+    this.canvas.addEventListener('wheel', this.onWheel, { passive: false });
     window.addEventListener('mousemove', this.onMove);
     window.addEventListener('mouseup', this.onUp);
     window.addEventListener('keydown', this.onKey);
@@ -1104,6 +1105,28 @@ export class BoardCanvas {
       if (initial) editor.select();
     });
   }
+
+  /** Two-finger trackpad scrolling pans the board, like the hand tool. */
+  private onWheel = (event: WheelEvent): void => {
+    // Swallow the event so ctrl+wheel (trackpad pinch) cannot zoom the page and
+    // horizontal swipes cannot trigger browser back/forward navigation.
+    event.preventDefault();
+    if (event.ctrlKey || this.inlineEditor || this.mode !== 'idle') return;
+
+    // Normalize line/page deltas from mouse wheels; trackpads report pixels.
+    const factor =
+      event.deltaMode === WheelEvent.DOM_DELTA_LINE
+        ? 16
+        : event.deltaMode === WheelEvent.DOM_DELTA_PAGE
+          ? this.canvas.height
+          : 1;
+    this.viewport = {
+      x: this.viewport.x - event.deltaX * factor,
+      y: this.viewport.y - event.deltaY * factor,
+    };
+    this.handlers.onViewportChange?.(this.viewport);
+    this.render();
+  };
 
   private onDown = (event: MouseEvent): void => {
     if (this.inlineEditor) return; // let the editor blur/commit first

@@ -10,7 +10,7 @@ Boards are **personal by default**: only the owner sees a drawing until they exp
 
 - **Canvas-first editor** — select, move, resize, multi-select, group, z-order, copy/cut/paste, eraser, and inline text/labels.
 - **Tools with hotkeys** — `v` Select, `h` Hand (pan), `r` Rectangle, `o` Ellipse, `l` Line, `a` Arrow, `t` Text, `e` Eraser.
-- **Infinite board without zoom** — the Hand tool pans; coordinates are unbounded and content can live outside the initial viewport.
+- **Infinite board without zoom** — the Hand tool (`h`) or two-finger trackpad scrolling pans; coordinates are unbounded and content can live outside the initial viewport.
 - **Wrapped, auto-fitting labels** — text inside shapes wraps and shrinks to fit; labels stay readable on the light fill palette.
 - **Live collaboration** — server-authoritative edits over WebSocket, presence roster, and remote cursors.
 - **Invitation links** — signed, expiring links grant collaborator access; the owner can reset them.
