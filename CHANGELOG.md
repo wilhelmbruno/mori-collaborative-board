@@ -12,6 +12,20 @@ patch releases are additive or fixes.
 
 ### Added
 
+- **Idempotent diagrams.** `add_diagram` and `import_mermaid` return a
+  `diagramId` (also stored as the group id of their elements); pass it back to
+  regenerate the diagram in place instead of stacking a duplicate below it.
+- **Spatial tools.** `place_beside` puts elements a gap away from another element
+  with a chosen alignment; `align_elements` aligns to an edge or centre line of
+  `relativeTo` or of the selection. `set_label` labels any shape or connector
+  (empty clears it).
+- **`get_board` summary mode.** `summary: true` returns
+  `{ id, type, label, bounds }` per element — much cheaper to read than full JSON
+  when an agent only needs to find things.
+
+- **Agent presence.** Connections authenticated with an API token get their own
+  presence badge (robot glyph, outlined) even when they act for the same user, so
+  it is visible who is collaborating by agent.
 - **Agent edits are undoable.** `APPLY` now carries `origin` (`user` or `agent`)
   and `PRESENCE` entries carry `kind`. A human's Cmd+Z takes back agent edits
   that arrived after their own last action (newest first), then steps through

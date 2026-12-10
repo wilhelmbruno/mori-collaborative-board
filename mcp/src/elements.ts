@@ -29,6 +29,11 @@ function label(text: string, centered: boolean): ElementRecord {
   };
 }
 
+/** A centered label style, as the client writes it for shapes and connectors. */
+export function labelStyle(text: string, centered = true): ElementRecord {
+  return label(text, centered);
+}
+
 function box(
   type: 'rectangle' | 'ellipse',
   args: BoxArgs,

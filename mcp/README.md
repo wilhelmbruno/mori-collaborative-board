@@ -108,16 +108,19 @@ For a private registry or a self-hosted tarball, see **`PUBLISHING.md`**.
 | `list_boards` | List accessible boards (auto-selects if exactly one) |
 | `create_board` | Create a board and select it |
 | `use_board` | Select the board for subsequent calls |
-| `get_board` | Read the board snapshot |
+| `get_board` | Read the board snapshot (`summary: true` returns `{ id, type, label, bounds }` per element) |
 | `add_rectangle` / `add_ellipse` | Add a shape (optional centered label) |
-| `add_diagram` | Lay out nodes + edges and create them with attached connectors (`direction: right\|down`) |
-| `import_mermaid` | Import a Mermaid flowchart as editable shapes with attached connectors |
+| `add_diagram` | Lay out nodes + edges and create them with attached connectors (`direction: right\|down`, optional `diagramId` to regenerate in place) |
+| `import_mermaid` | Import a Mermaid flowchart as editable shapes with attached connectors (optional `diagramId` to regenerate in place) |
 | `add_elements` | Add several elements in one call; ids may reference each other |
 | `add_line` | Add a connector between points, or between elements (`fromId`/`toId`, optional `fromSide`/`toSide` or `fromAnchor`/`toAnchor`, arrowheads, label) |
 | `add_text` | Add a text element |
 | `update_element` | Replace an element by id |
 | `delete_element` | Delete an element |
 | `move_element` | Move by delta or absolute position |
+| `place_beside` | Put elements next to another element, a gap away and aligned (`side`, `gap`, `align`) |
+| `align_elements` | Align elements to a shared edge/centre line, relative to `relativeTo` or their own bounds |
+| `set_label` | Set a shape or connector label, or a text element's content (empty clears) |
 | `bring_to_front` / `send_to_back` | Change z-order |
 | `group_elements` / `ungroup_elements` | Group/ungroup |
 
@@ -171,6 +174,10 @@ coordinates:
 - Without `x`/`y` the diagram is placed **below existing content**, aligned with
   its left edge, so it never lands on top of another drawing.
 - Back edges and same-rank pairs use auto anchoring; arrowheads default to on.
+- Every call returns a **`diagramId`**, stored as the group id of its elements.
+  Pass it back (with the new nodes/edges) to **regenerate the diagram in place**:
+  the old elements are deleted and rebuilt where the diagram currently sits, so
+  iterating on a diagram never stacks duplicates or drifts down the board.
 
 `import_mermaid` accepts a Mermaid flowchart and emits the same layout:
 
@@ -192,6 +199,24 @@ connectors can bind to shapes created in the same batch (watch for id
 collisions; ids must be new to the board), and `add_line` accepts
 `fromAnchor`/`toAnchor` (`{ x, y }` in `0..1` of the target's bounds) for
 parallel edges.
+
+## Incremental placement
+
+When a diagram grows one box at a time, describe the relationship instead of the
+coordinates:
+
+```jsonc
+// place_beside — 40px to the right of `api`, vertically centered
+{ "ids": ["<new-box-id>"], "beside": "<api-id>", "side": "right", "gap": 40 }
+
+// align_elements — line three boxes up along their top edges
+{ "ids": ["a", "b", "c"], "axis": "top" }
+```
+
+`align_elements` aligns to `relativeTo` when given, otherwise to the selection's
+own bounding box. Both tools reflow attached connectors and report the ids they
+touched. `set_label` labels any element (`{ "id", "text", "fontSize?" }`); an
+empty `text` clears a shape or connector label.
 
 ## Board selection
 

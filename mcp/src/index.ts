@@ -23,9 +23,18 @@ import * as diagram from './diagram.js';
 import * as shapes from './elements.js';
 import { parseMermaid } from './mermaid.js';
 import { MoriClient, type Board, type ElementRecord } from './moriClient.js';
+import * as spatial from './spatial.js';
 
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+/** Human-facing label of an element: standalone text, or an embedded label. */
+function elementLabel(element: ElementRecord): string | null {
+  const raw = element.text;
+  if (typeof raw === 'string') return raw;
+  if (raw && typeof raw === 'object' && typeof raw.text === 'string') return raw.text;
+  return null;
 }
 
 function ok(value: unknown) {
@@ -109,11 +118,32 @@ async function main(): Promise<void> {
   server.registerTool(
     'get_board',
     {
-      description: 'Read a board snapshot as native Mori JSON.',
-      inputSchema: { boardId },
+      description:
+        'Read a board snapshot as native Mori JSON. Pass summary:true for a compact per-element list (id, type, label, bounds) — cheaper to read on a large board.',
+      inputSchema: {
+        boardId,
+        summary: z
+          .boolean()
+          .optional()
+          .describe('Return { id, type, label, bounds } per element instead of full JSON'),
+      },
       annotations: { readOnlyHint: true },
     },
-    async (args) => run(() => client.getBoard(args.boardId)),
+    async (args) =>
+      run(async () => {
+        const board = await client.getBoard(args.boardId);
+        if (!args.summary) return board;
+        return {
+          id: board.id,
+          title: board.title,
+          elements: board.elements.map((element) => ({
+            id: element.id,
+            type: element.type,
+            label: elementLabel(element),
+            bounds: anchors.elementBounds(element),
+          })),
+        };
+      }),
   );
 
   /* ------------------------------- shapes -------------------------------- */
@@ -158,19 +188,44 @@ async function main(): Promise<void> {
     };
   };
 
+  /**
+   * Top-left corner of a set of elements, or null when none has bounds.
+   */
+  const contentOrigin = (elements: ElementRecord[]): { x: number; y: number } | null => {
+    const boxes = elements
+      .map((element) => anchors.elementBounds(element))
+      .filter((box): box is NonNullable<typeof box> => box !== null);
+    if (boxes.length === 0) return null;
+    return {
+      x: Math.round(Math.min(...boxes.map((box) => box.x))),
+      y: Math.round(Math.min(...boxes.map((box) => box.y))),
+    };
+  };
+
   /** Lay out a semantic diagram, persist it, and report the created elements. */
   const createDiagram = async (
     boardId: string,
     spec: diagram.DiagramSpec,
     origin?: { x: number; y: number },
+    diagramId: string = crypto.randomUUID(),
   ) => {
     const board = await client.getBoard(boardId);
-    const placement = origin ?? freeOrigin(board);
+    // Elements carry the diagram id as their group id, so a second call with the
+    // same id replaces the diagram rather than stacking a duplicate below it.
+    const existing = board.elements.filter((element) => element.groupId === diagramId);
+    const placement = origin ?? contentOrigin(existing) ?? freeOrigin(board);
     const result = diagram.buildDiagram(spec, placement);
+    // Regenerating keeps the diagram where it is (or where `origin` says).
+    for (const element of existing) {
+      await client.edit(boardId, { op: 'delete_element', id: element.id });
+    }
     for (const element of result.elements) {
+      element.groupId = diagramId;
       await client.edit(boardId, { op: 'upsert_element', element });
     }
     return {
+      diagramId,
+      replaced: existing.length,
       direction: spec.direction,
       origin: placement,
       bounds: result.bounds,
@@ -299,9 +354,15 @@ async function main(): Promise<void> {
     'add_diagram',
     {
       description:
-        'Lay out a diagram from nodes and edges and create it with attached connectors. Give meaning (labels, connections); the adapter handles geometry. Places it below existing content unless x/y is given.',
+        'Lay out a diagram from nodes and edges and create it with attached connectors. Give meaning (labels, connections); the adapter handles geometry. Places it below existing content unless x/y is given. Returns a diagramId; pass it back to regenerate the same diagram in place.',
       inputSchema: {
         boardId,
+        diagramId: z
+          .string()
+          .optional()
+          .describe(
+            'Regenerate an existing diagram: pass the id from a previous call and its elements are replaced in place, not duplicated',
+          ),
         nodes: z
           .array(
             z.object({
@@ -345,7 +406,7 @@ async function main(): Promise<void> {
         };
         const origin =
           args.x !== undefined && args.y !== undefined ? { x: args.x, y: args.y } : undefined;
-        return createDiagram(id, spec, origin);
+        return createDiagram(id, spec, origin, args.diagramId);
       }),
   );
 
@@ -353,9 +414,15 @@ async function main(): Promise<void> {
     'import_mermaid',
     {
       description:
-        'Import a Mermaid flowchart (`flowchart TD|LR` with A[Label], A(Label), A((Label)) and -->, ---, -.->, ==> plus |labels|) as native shapes with attached connectors.',
+        'Import a Mermaid flowchart (`flowchart TD|LR` with A[Label], A(Label), A((Label)) and -->, ---, -.->, ==> plus |labels|) as native shapes with attached connectors. Returns a diagramId; pass it back to regenerate in place.',
       inputSchema: {
         boardId,
+        diagramId: z
+          .string()
+          .optional()
+          .describe(
+            'Regenerate an existing import: pass the id from a previous call and its elements are replaced in place, not duplicated',
+          ),
         mermaid: z.string().describe('The Mermaid flowchart source'),
         x: z.number().optional(),
         y: z.number().optional(),
@@ -367,7 +434,7 @@ async function main(): Promise<void> {
         const parsed = parseMermaid(args.mermaid);
         const origin =
           args.x !== undefined && args.y !== undefined ? { x: args.x, y: args.y } : undefined;
-        const created = await createDiagram(id, parsed, origin);
+        const created = await createDiagram(id, parsed, origin, args.diagramId);
         return { ...created, imported: { nodes: parsed.nodes.length, edges: parsed.edges.length } };
       }),
   );
@@ -507,6 +574,154 @@ async function main(): Promise<void> {
         // is re-resolved and persisted here.
         const reflowed = await persistReflow(boardId);
         return { id: element.id, x: targetX, y: targetY, reflowed: reflowed.map((e) => e.id) };
+      }),
+  );
+
+  server.registerTool(
+    'place_beside',
+    {
+      description:
+        'Move elements right next to another element, a gap away and aligned along the shared axis. Use it to grow a diagram one box at a time without recomputing coordinates.',
+      inputSchema: {
+        boardId,
+        ids: z.array(z.string()).min(1).describe('Elements to move (usually one)'),
+        beside: z.string().describe('Element id to place them next to'),
+        side: z.enum(['top', 'right', 'bottom', 'left']).describe('Which side of the target'),
+        gap: z.number().nonnegative().optional().describe('Space between them in px (default 40)'),
+        align: z
+          .enum(['start', 'center', 'end'])
+          .optional()
+          .describe('Alignment along the shared axis (default center)'),
+      },
+    },
+    async (args) =>
+      run(async () => {
+        const boardId = client.resolveBoardId(args.boardId);
+        if (args.ids.includes(args.beside)) {
+          throw new Error('an element cannot be placed beside itself');
+        }
+        const board = await client.getBoard(boardId);
+        const byId = new Map(board.elements.map((element) => [element.id, element]));
+        const target = byId.get(args.beside);
+        if (!target) throw new Error(`element ${args.beside} not found`);
+        const moving = args.ids.map((id) => {
+          const element = byId.get(id);
+          if (!element) throw new Error(`element ${id} not found`);
+          return element;
+        });
+
+        const targetBox = anchors.elementBounds(target);
+        const movedBox = spatial.boundsOf(moving);
+        if (!targetBox || !movedBox) {
+          throw new Error('elements without geometry cannot be placed');
+        }
+        const { dx, dy } = spatial.offsetBeside(
+          movedBox,
+          targetBox,
+          args.side,
+          args.gap ?? 40,
+          args.align ?? 'center',
+        );
+        for (const element of moving) shapes.translate(element, dx, dy);
+        for (const element of moving) {
+          await client.edit(boardId, { op: 'upsert_element', element });
+        }
+        const reflowed = await persistReflow(boardId);
+        return {
+          ids: args.ids,
+          dx: Math.round(dx),
+          dy: Math.round(dy),
+          bounds: spatial.boundsOf(moving),
+          reflowed: reflowed.map((element) => element.id),
+        };
+      }),
+  );
+
+  server.registerTool(
+    'align_elements',
+    {
+      description:
+        'Align elements to a shared edge or centre line. Aligns to `relativeTo` when given, otherwise to the selection\'s own bounding box.',
+      inputSchema: {
+        boardId,
+        ids: z.array(z.string()).min(1).describe('Elements to align'),
+        axis: z.enum(['left', 'right', 'top', 'bottom', 'center-x', 'center-y']),
+        relativeTo: z
+          .string()
+          .optional()
+          .describe('Element id to align to (default: the bounding box of ids)'),
+      },
+    },
+    async (args) =>
+      run(async () => {
+        const boardId = client.resolveBoardId(args.boardId);
+        const board = await client.getBoard(boardId);
+        const byId = new Map(board.elements.map((element) => [element.id, element]));
+        const picked = args.ids.map((id) => {
+          const element = byId.get(id);
+          if (!element) throw new Error(`element ${id} not found`);
+          return element;
+        });
+
+        const reference = args.relativeTo
+          ? byId.get(args.relativeTo)
+          : null;
+        if (args.relativeTo && !reference) {
+          throw new Error(`element ${args.relativeTo} not found`);
+        }
+        const referenceBox = reference
+          ? anchors.elementBounds(reference)
+          : spatial.boundsOf(picked);
+        if (!referenceBox) throw new Error('elements without geometry cannot be aligned');
+
+        for (const element of picked) {
+          const box = anchors.elementBounds(element);
+          if (!box) continue;
+          const { dx, dy } = spatial.offsetAlign(box, referenceBox, args.axis);
+          if (dx === 0 && dy === 0) continue;
+          shapes.translate(element, dx, dy);
+          await client.edit(boardId, { op: 'upsert_element', element });
+        }
+        const reflowed = await persistReflow(boardId);
+        return { ids: args.ids, axis: args.axis, reflowed: reflowed.map((element) => element.id) };
+      }),
+  );
+
+  server.registerTool(
+    'set_label',
+    {
+      description:
+        "Set the text of an element: a shape's centred label, a connector's label, or a standalone text element's content. An empty string clears a shape or connector label.",
+      inputSchema: {
+        boardId,
+        id: z.string(),
+        text: z.string(),
+        fontSize: z.number().positive().optional(),
+      },
+    },
+    async (args) =>
+      run(async () => {
+        const boardId = client.resolveBoardId(args.boardId);
+        const board = await client.getBoard(boardId);
+        const element = board.elements.find((candidate) => candidate.id === args.id);
+        if (!element) throw new Error(`element ${args.id} not found`);
+
+        if (element.type === 'text') {
+          if (args.text === '') {
+            throw new Error('a standalone text element cannot be empty; delete it instead');
+          }
+          element.text = args.text;
+          if (args.fontSize !== undefined) element.fontSize = args.fontSize;
+        } else if (args.text === '') {
+          delete element.text;
+        } else {
+          const style = shapes.labelStyle(args.text);
+          if (args.fontSize !== undefined) style.fontSize = args.fontSize;
+          element.text = style;
+        }
+
+        await client.edit(boardId, { op: 'upsert_element', element });
+        return { id: element.id, label: args.text === '' ? null : args.text };
       }),
   );
 

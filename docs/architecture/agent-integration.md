@@ -48,16 +48,19 @@ flowchart LR
 | `list_boards` | List boards the user can access | REST (`GET /api/boards`) |
 | `create_board` | Create a board and select it | REST (`POST /api/boards`) |
 | `use_board` | Select the board subsequent calls operate on | REST get |
-| `get_board` | Read a board snapshot | REST get (or `WELCOME`) |
+| `get_board` | Read a board snapshot (`summary: true` → `{ id, type, label, bounds }` per element) | REST get (or `WELCOME`) |
 | `add_rectangle`, `add_ellipse` | Add a shape (optional centered label) | `Edit::UpsertElement` |
 | `add_line` | Add a connector between points or between elements (`fromId`/`toId` attach the ends; optional `fromSide`/`toSide`, `fromAnchor`/`toAnchor`, arrowheads, label) | `Edit::UpsertElement` |
-| `add_diagram` | Lay out nodes + edges and create them with attached connectors | `Edit::UpsertElement` |
-| `import_mermaid` | Import a Mermaid flowchart as shapes + attached connectors | `Edit::UpsertElement` |
+| `add_diagram` | Lay out nodes + edges and create them with attached connectors; returns a `diagramId` for in-place regeneration | `Edit::UpsertElement` |
+| `import_mermaid` | Import a Mermaid flowchart as shapes + attached connectors; same `diagramId` semantics | `Edit::UpsertElement` |
 | `add_elements` | Add several elements in one call (ids may reference each other) | `Edit::UpsertElement` |
 | `add_text` | Add a standalone text element | `Edit::UpsertElement` |
 | `update_element` | Replace an element by id | `Edit::UpsertElement` |
 | `delete_element` | Remove an element | `Edit::DeleteElement` |
 | `move_element` | Move by delta or to an absolute position (connectors included; attached ends re-resolve) | `Edit::UpsertElement` |
+| `place_beside` | Put elements a gap away from another element, aligned on the shared axis | `Edit::UpsertElement` |
+| `align_elements` | Align elements to a shared edge or centre line | `Edit::UpsertElement` |
+| `set_label` | Label a shape, connector or text element (empty clears a label) | `Edit::UpsertElement` |
 | `bring_to_front` / `send_to_back` | Reorder z-index | `Edit::Reorder` |
 | `group_elements` / `ungroup_elements` | Group / ungroup elements | `Edit::SetGroup` |
 

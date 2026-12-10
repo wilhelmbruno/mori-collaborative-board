@@ -497,6 +497,73 @@ async function main() {
       'batch anchors resolve to the box edges',
     );
 
+    // Incremental spatial ops: no coordinates to recompute by hand.
+    const placed = textResult(
+      await mcp.send('tools/call', {
+        name: 'place_beside',
+        arguments: { ids: ['batch-box-2'], beside: 'batch-box-1', side: 'right', gap: 40 },
+      }),
+    );
+    assert(placed.dx === -60 && placed.dy === 0, 'place_beside moves to the exact gap');
+    const placedBoard = await fetchBoard();
+    const placedBox = placedBoard.elements.find((element) => element.id === 'batch-box-2');
+    assert(placedBox.x === 1180 && placedBox.y === 120, 'place_beside aligns and repositions');
+    const placedLine = placedBoard.elements.find((element) => element.id === 'batch-line');
+    assert(
+      Math.abs(placedLine.points[1].x - 1180) < 0.01,
+      'place_beside reflows attached connectors',
+    );
+
+    textResult(
+      await mcp.send('tools/call', {
+        name: 'move_element',
+        arguments: { id: 'batch-box-2', dy: 50 },
+      }),
+    );
+    const aligned = textResult(
+      await mcp.send('tools/call', {
+        name: 'align_elements',
+        arguments: { ids: ['batch-box-2'], axis: 'top', relativeTo: 'batch-box-1' },
+      }),
+    );
+    assert(aligned.axis === 'top', 'align_elements reports the axis');
+    const alignedBox = (await fetchBoard()).elements.find(
+      (element) => element.id === 'batch-box-2',
+    );
+    assert(alignedBox.y === 120, 'align_elements snaps to the reference edge');
+
+    // Labels on any element, and the compact read mode agents need to find them.
+    textResult(
+      await mcp.send('tools/call', {
+        name: 'set_label',
+        arguments: { id: 'batch-line', text: 'depends on' },
+      }),
+    );
+    const summary = textResult(
+      await mcp.send('tools/call', {
+        name: 'get_board',
+        arguments: { summary: true },
+      }),
+    );
+    const summaryLine = summary.elements.find((element) => element.id === 'batch-line');
+    assert(summaryLine.label === 'depends on', 'get_board summary carries labels');
+    assert(
+      summaryLine.bounds && typeof summaryLine.bounds.width === 'number',
+      'get_board summary carries bounds',
+    );
+    assert(!('points' in summaryLine), 'get_board summary omits raw geometry');
+
+    textResult(
+      await mcp.send('tools/call', {
+        name: 'set_label',
+        arguments: { id: 'batch-line', text: '' },
+      }),
+    );
+    const cleared = (await fetchBoard()).elements.find(
+      (element) => element.id === 'batch-line',
+    );
+    assert(!cleared.text, 'an empty set_label clears the label');
+
     // Mermaid import: semantic text in, editable shapes with connectors out.
     const imported = textResult(
       await mcp.send('tools/call', {
@@ -532,8 +599,51 @@ async function main() {
     const importedEdge = importedBoard.elements.find((element) => element.id === imported.edges[0]);
     assert(importedEdge.startBinding && importedEdge.endBinding, 'imported connectors are attached');
 
+    // Regenerating with the same diagramId replaces the diagram in place.
+    const regenerated = textResult(
+      await mcp.send('tools/call', {
+        name: 'import_mermaid',
+        arguments: {
+          diagramId: imported.diagramId,
+          mermaid: [
+            'flowchart LR',
+            '  A[Client] -->|HTTPS| B(Server)',
+            '  B --> C((Storage))',
+          ].join('\n'),
+        },
+      }),
+    );
+    assert(regenerated.diagramId === imported.diagramId, 'regeneration keeps the diagram id');
+    assert(
+      regenerated.replaced === imported.nodes.length + imported.edges.length,
+      'regeneration reports the replaced elements',
+    );
+    assert(
+      regenerated.origin.x === imported.origin.x && regenerated.origin.y === imported.origin.y,
+      'regeneration keeps the diagram where it was',
+    );
+    const regeneratedBoard = await fetchBoard();
+    // Six old elements became five (three nodes, two edges): no duplicate copy.
+    assert(
+      regeneratedBoard.elements.length === importedBoard.elements.length - 1,
+      'regeneration does not duplicate the diagram',
+    );
+    assert(
+      imported.nodes.every(
+        (node) => !regeneratedBoard.elements.some((element) => element.id === node.id),
+      ),
+      'old diagram elements are removed',
+    );
+    assert(
+      regenerated.nodes.every((node) => {
+        const element = regeneratedBoard.elements.find((candidate) => candidate.id === node.id);
+        return element && element.groupId === imported.diagramId;
+      }),
+      'regenerated nodes carry the diagram id as their group',
+    );
+
     console.log(
-      'MCP E2E PASS: initialize -> tools -> edits -> resources -> connectors -> diagram -> mermaid',
+      'MCP E2E PASS: initialize -> tools -> edits -> resources -> connectors -> diagram -> mermaid -> regenerate',
     );
   } finally {
     mcp?.proc.kill('SIGTERM');
