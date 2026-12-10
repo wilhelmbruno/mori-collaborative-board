@@ -1,0 +1,54 @@
+/**
+ * Example customer extension.
+ *
+ * Copy this file to `customer.tsx` (drop the `.example` suffix) and edit it.
+ * Files ending in `.example` are ignored by the build.
+ */
+import { Sparkles } from 'lucide-react';
+
+import { defineExtension } from '../api';
+import type { Text } from '../../model/board';
+
+export default defineExtension({
+  id: 'customer',
+
+  menuItems: [
+    {
+      id: 'customer-help',
+      label: 'Customer help',
+      icon: <Sparkles className="h-4 w-4" />,
+      onSelect: () => window.open('https://example.com/help', '_blank', 'noopener'),
+    },
+  ],
+
+  // Replace the built-in swatches with your own. Fill colors should stay light
+  // enough for the black text drawn inside shapes.
+  palette: {
+    outline: ['#1e1e1e', '#e03131', '#1971c2', '#2f9e44'],
+    fill: ['#e9ecef', '#ffc9c9', '#a5d8ff', '#b2f2bb'],
+  },
+
+  tools: [
+    {
+      id: 'stamp',
+      label: 'Stamp',
+      key: 's',
+      icon: Sparkles,
+      cursor: 'copy',
+      onPointerDown(context, event) {
+        const element: Text = {
+          id: context.newId(),
+          type: 'text',
+          x: event.point.x,
+          y: event.point.y,
+          text: '★',
+          fontSize: 32,
+          horizontalAlign: 'left',
+          verticalAlign: 'top',
+        };
+        context.upsert(element);
+        context.setTool('select');
+      },
+    },
+  ],
+});

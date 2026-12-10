@@ -10,7 +10,10 @@ import type {
   Rectangle,
   TextStyle,
 } from './model/board';
-import type { Tool } from './tools';
+import type { Tool, BuiltInTool } from './tools';
+import { isBuiltInTool } from './tools';
+import type { ToolContext, ToolExtension, ToolPointerEvent } from './extensions/api';
+import { getToolExtension } from './extensions/registry';
 import { DRAWING_FONT } from './fonts';
 
 /**
@@ -199,7 +202,7 @@ export interface CanvasHandlers {
   onViewportChange?: (viewport: Point) => void;
 }
 
-type Mode = 'idle' | 'draw' | 'move' | 'marquee' | 'resize' | 'pan';
+type Mode = 'idle' | 'draw' | 'move' | 'marquee' | 'resize' | 'pan' | 'custom';
 type Handle = 'nw' | 'n' | 'ne' | 'e' | 'se' | 's' | 'sw' | 'w';
 
 interface HandleSpec {
@@ -578,7 +581,7 @@ function emptyBoard(): Board {
   };
 }
 
-const CURSORS: Record<Tool, string> = {
+const CURSORS: Record<BuiltInTool, string> = {
   select: 'default',
   hand: 'grab',
   rectangle: 'crosshair',
@@ -599,6 +602,8 @@ export class BoardCanvas {
   private viewport: Point = { x: 0, y: 0 };
   private panStart: Point | null = null;
   private panOrigin: Point = { x: 0, y: 0 };
+  /** Non-null when the active tool is supplied by an extension. */
+  private customTool: ToolExtension | null = null;
   private start: Point | null = null;
   private current: Point | null = null;
   private additive = false;
@@ -639,15 +644,23 @@ export class BoardCanvas {
 
   setTool(tool: Tool): void {
     this.tool = tool;
-    this.canvas.style.cursor = CURSORS[tool];
-    // Keep the selection when returning to Select, but always end a pan gesture.
-    if (tool !== 'select' || this.mode === 'pan') {
+    this.customTool = isBuiltInTool(tool) ? null : getToolExtension(tool) ?? null;
+    this.canvas.style.cursor = this.cursorFor(tool);
+    // Keep the selection when returning to Select, but always end a pan or
+    // custom-tool gesture.
+    if (tool !== 'select' || this.mode === 'pan' || this.mode === 'custom') {
       this.mode = 'idle';
       this.start = null;
       this.current = null;
       this.panStart = null;
     }
     this.render();
+  }
+
+  /** CSS cursor for a tool id, including extension tools. */
+  private cursorFor(tool: Tool): string {
+    if (this.customTool) return this.customTool.cursor ?? 'crosshair';
+    return isBuiltInTool(tool) ? CURSORS[tool] : 'default';
   }
 
   /** Center the viewport on the drawing's bounding box (no zoom). */
@@ -657,7 +670,7 @@ export class BoardCanvas {
     this.start = null;
     this.current = null;
     this.panStart = null;
-    this.canvas.style.cursor = CURSORS[this.tool];
+    this.canvas.style.cursor = this.cursorFor(this.tool);
 
     const bounds = unionBounds(this.board.elements);
     this.viewport = bounds
@@ -1157,6 +1170,13 @@ export class BoardCanvas {
     if (this.inlineEditor) return; // let the editor blur/commit first
     if (event.button !== 0) return; // left button only; right-click opens the menu
     const point = this.toPoint(event);
+    if (this.customTool) {
+      event.preventDefault();
+      this.mode = 'custom';
+      this.customTool.onPointerDown?.(this.toolContext(), this.toolEvent(event, point));
+      this.render();
+      return;
+    }
     switch (this.tool) {
       case 'select':
         this.onSelectDown(event, point);
@@ -1287,6 +1307,11 @@ export class BoardCanvas {
     }
     const point = this.toPoint(event);
     if (event.target === this.canvas) this.handlers.onCursorMove?.(point);
+    if (this.mode === 'custom') {
+      this.customTool?.onPointerMove?.(this.toolContext(), this.toolEvent(event, point));
+      this.render();
+      return;
+    }
     if (this.mode === 'idle') {
       if (this.tool === 'select') this.updateCursor(point);
       return;
@@ -1301,12 +1326,18 @@ export class BoardCanvas {
     this.render();
   };
 
-  private onUp = (): void => {
+  private onUp = (event: MouseEvent): void => {
     if (this.mode === 'draw') this.finishDraw();
     else if (this.mode === 'move') this.finishMove();
     else if (this.mode === 'marquee') this.finishMarquee();
     else if (this.mode === 'resize') this.finishResize();
     else if (this.mode === 'pan') this.finishPan();
+    else if (this.mode === 'custom') {
+      this.customTool?.onPointerUp?.(
+        this.toolContext(),
+        this.toolEvent(event, this.toPoint(event)),
+      );
+    }
 
     this.mode = 'idle';
     this.start = null;
@@ -1424,7 +1455,37 @@ export class BoardCanvas {
 
   private finishPan(): void {
     this.panStart = null;
-    this.canvas.style.cursor = CURSORS[this.tool];
+    this.canvas.style.cursor = this.cursorFor(this.tool);
+  }
+
+  /** Stable surface handed to extension tools. */
+  private toolContext(): ToolContext {
+    return {
+      getBoard: () => this.board,
+      newId: () => crypto.randomUUID(),
+      upsert: (element) => {
+        this.upsert(element);
+        this.handlers.onUpdate([element]);
+      },
+      remove: (id) => {
+        this.remove(id);
+        this.handlers.onDelete([id]);
+      },
+      setTool: (tool) => this.handlers.onToolChange?.(tool),
+      requestRender: () => this.render(),
+    };
+  }
+
+  private toolEvent(event: MouseEvent, point: Point): ToolPointerEvent {
+    return {
+      point,
+      screen: { x: event.clientX, y: event.clientY },
+      shiftKey: event.shiftKey,
+      altKey: event.altKey,
+      ctrlKey: event.ctrlKey,
+      metaKey: event.metaKey,
+      button: event.button,
+    };
   }
 
   private selectedElements(): Element[] {
@@ -1465,7 +1526,7 @@ export class BoardCanvas {
 
   private updateCursor(point: Point): void {
     const handle = this.hitHandle(point);
-    this.canvas.style.cursor = handle ? handle.cursor : CURSORS[this.tool];
+    this.canvas.style.cursor = handle ? handle.cursor : this.cursorFor(this.tool);
   }
 
   private groupOf(element: Element): string[] {
@@ -1494,6 +1555,7 @@ export class BoardCanvas {
       this.drawHandles();
     }
     this.drawPreview();
+    this.customTool?.drawOverlay?.(ctx, this.toolContext());
     ctx.restore();
   }
 

@@ -16,7 +16,7 @@ import {
 import { testUser, withIdentity } from './devIdentity';
 import { BoardCanvas, type CreateIntent } from './canvas';
 import { DRAWING_FONT } from './fonts';
-import { ToolController } from './tools';
+import { ToolController, allTools } from './tools';
 import { PresenceController } from './presence';
 import { ConnectionController } from './connection';
 import { RemoteCursors } from './remoteCursors';
@@ -309,7 +309,7 @@ async function main(): Promise<void> {
   };
 
   // React owns the UI chrome (toolbar, dialogs); the canvas stays imperative.
-  const tools = new ToolController();
+  const tools = new ToolController(allTools());
   tools.subscribe((tool) => canvas.setTool(tool));
 
   const presence = new PresenceController();

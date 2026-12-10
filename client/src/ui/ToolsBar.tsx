@@ -1,42 +1,21 @@
-import {
-  ArrowUpRight,
-  Circle,
-  Eraser,
-  Focus,
-  Hand,
-  Minus,
-  MousePointer2,
-  Square,
-  Type,
-  type LucideIcon,
-} from 'lucide-react';
+import { Focus } from 'lucide-react';
 
-import { TOOLS, type Tool } from '@/tools';
+import { type Tool, type ToolDef } from '@/tools';
 import { Button } from '@/components/ui/button';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 
-const ICONS: Record<Tool, LucideIcon> = {
-  select: MousePointer2,
-  hand: Hand,
-  rectangle: Square,
-  ellipse: Circle,
-  line: Minus,
-  arrow: ArrowUpRight,
-  text: Type,
-  eraser: Eraser,
-};
-
 interface ToolsBarProps {
   tool: Tool;
+  tools: readonly ToolDef[];
   onChange: (tool: Tool) => void;
   onCenterView: () => void;
 }
 
-export function ToolsBar({ tool, onChange, onCenterView }: ToolsBarProps) {
+export function ToolsBar({ tool, tools, onChange, onCenterView }: ToolsBarProps) {
   return (
     <div className="fixed left-1/2 top-3 z-10 flex -translate-x-1/2 gap-1 rounded-lg border bg-background/95 p-1.5 shadow-md backdrop-blur">
-      {TOOLS.map((def) => {
-        const Icon = ICONS[def.id];
+      {tools.map((def) => {
+        const Icon = def.icon;
         const active = def.id === tool;
         return (
           <Tooltip key={def.id}>

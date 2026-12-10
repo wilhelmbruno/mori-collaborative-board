@@ -1,36 +1,12 @@
 import { useEffect, useState } from 'react';
 
+import { DEFAULT_FILL_PALETTE, DEFAULT_OUTLINE_PALETTE } from '@/palette';
+import { paletteOverride } from '@/extensions/registry';
 import { registerColorMenu, resolveColorMenu, type ColorMenuPosition } from './bridge';
 
-const PALETTE = [
-  '#1e1e1e',
-  '#868e96',
-  '#e03131',
-  '#f08c00',
-  '#fcc419',
-  '#2f9e44',
-  '#1971c2',
-  '#7048e8',
-  '#c2255c',
-  '#0c8599',
-];
-
-/**
- * The same ten hues as `PALETTE`, tinted for shape backgrounds. Labels are
- * drawn in black, so fills stay light enough to keep text readable.
- */
-const FILL_PALETTE = [
-  '#e9ecef',
-  '#ced4da',
-  '#ffc9c9',
-  '#ffd8a8',
-  '#fff3bf',
-  '#b2f2bb',
-  '#a5d8ff',
-  '#d0bfff',
-  '#fcc2d7',
-  '#99e9f2',
-];
+const override = paletteOverride();
+const PALETTE = override.outline ?? DEFAULT_OUTLINE_PALETTE;
+const FILL_PALETTE = override.fill ?? DEFAULT_FILL_PALETTE;
 
 type Target = 'stroke' | 'fill';
 

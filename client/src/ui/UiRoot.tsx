@@ -84,6 +84,7 @@ export function UiRoot({
       <ConnectionStatus state={connectionState} />
       <ToolsBar
         tool={tool}
+        tools={controller.tools}
         onChange={(next) => controller.set(next)}
         onCenterView={onCenterView}
       />

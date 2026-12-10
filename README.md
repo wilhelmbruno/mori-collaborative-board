@@ -121,6 +121,24 @@ Create a token in the app (**menu → Agent token**), then configure your agent 
 
 See [`mcp/README.md`](mcp/README.md) for Zed/Claude Desktop configuration and the tool list, and [`docs/architecture/agent-integration.md`](docs/architecture/agent-integration.md) for the design.
 
+## Extending Mori (customer branches)
+
+Customer-specific menu items, tools, palette overrides, and stylesheets live in
+one directory and are auto-discovered at build time:
+
+```
+client/src/extensions/plugins/
+```
+
+A plugin is a `.ts`/`.tsx` file default-exporting `defineExtension(...)`; plain
+`.css` files in the same folder are loaded globally. Copy
+[`example.tsx.example`](client/src/extensions/plugins/example.tsx.example) to
+`customer.tsx` to start. Upstream core files stay untouched, so a customer branch
+can rebase onto `main` with minimal conflicts.
+
+See [`docs/extensions.md`](docs/extensions.md) for the API, rules, and branch
+workflow.
+
 ## Testing
 
 ```sh
@@ -141,6 +159,7 @@ The Playwright harness runs the real server in dev auth against a throwaway SQLi
 ```
 mori/
 ├── client/     TypeScript SPA (Canvas 2D board + React/shadcn UI chrome)
+│               Extensions: client/src/extensions/plugins/ (auto-discovered)
 ├── server/     Rust/axum/tokio server, protocol, auth, storage adapters
 ├── mcp/        MCP (stdio) adapter for AI agents
 ├── docs/       Architecture, auth, deployment, and ADRs
@@ -158,6 +177,7 @@ Start with [`docs/architecture/overview.md`](docs/architecture/overview.md), the
 - [Data layer](docs/architecture/data-layer.md)
 - [Board JSON format](docs/architecture/board-format.md)
 - [Agent integration](docs/architecture/agent-integration.md)
+- [Extensions](docs/extensions.md)
 - [Authentication (OIDC)](docs/auth/oidc.md)
 - [Deployment on OpenShift](docs/deployment/openshift.md)
 - [Single-container image](docs/deployment/image.md)

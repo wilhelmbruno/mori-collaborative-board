@@ -1,0 +1,5 @@
+/* Example stylesheet. Copy to `customer.css` (plain CSS) to apply globally. */
+
+:root {
+  --mori-customer-accent: #7048e8;
+}

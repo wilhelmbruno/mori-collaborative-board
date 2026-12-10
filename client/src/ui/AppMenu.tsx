@@ -1,6 +1,7 @@
 import { Bot, Download, FilePlus, Link as LinkIcon, LogOut, Menu, Pencil } from 'lucide-react';
 
 import { Button } from '@/components/ui/button';
+import { menuItems } from '@/extensions/registry';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -66,6 +67,22 @@ export function AppMenu({
             <Bot className="h-4 w-4" />
             Agent token
           </DropdownMenuItem>
+          {menuItems.length > 0 && (
+            <>
+              <DropdownMenuSeparator />
+              {menuItems.map((item) => (
+                <DropdownMenuItem key={item.id} onSelect={() => item.onSelect()}>
+                  {item.icon}
+                  {item.label}
+                  {item.shortcut && (
+                    <span className="ml-auto pl-4 text-xs tracking-widest text-muted-foreground">
+                      {item.shortcut}
+                    </span>
+                  )}
+                </DropdownMenuItem>
+              ))}
+            </>
+          )}
           {authMode === 'oidc' && (
             <>
               <DropdownMenuSeparator />

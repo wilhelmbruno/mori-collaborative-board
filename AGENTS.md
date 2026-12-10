@@ -34,6 +34,7 @@ mori/
 │   │   ├── board-format.md       # Native board JSON format (draft schema)
 │   │   ├── agent-integration.md  # AI agent attachment via MCP adapter
 │   │   └── protocol.md           # Network/wire protocol design
+│   ├── extensions.md             # Customer-branch extension API and workflow
 │   ├── deployment/
 │   │   ├── openshift.md          # Kubernetes/OpenShift deployment guidance
 │   │   ├── image.md              # Single-container image strategy
@@ -55,6 +56,7 @@ mori/
 - **Single image.** For the initial phase, server + client are shipped in one container image. Do not introduce a multi-image deployment without updating `docs/deployment/image.md`.
 - **Scale targets.** Code must not hard-limit concurrency, but initial capacity target is ~20 simultaneous sessions. Sizing guidance lives in `docs/deployment/openshift.md`.
 - **Security focus.** Auth is a first-class concern; personal-vs-shared access controls must be enforced server-side, never client-side.
+- **Extensions stay in one directory.** Customer-branch menu items, tools, palette overrides, and styles live in `client/src/extensions/plugins/` and are auto-discovered. Do not add customer-specific code to core files; see `docs/extensions.md`.
 
 ## Development commands
 
@@ -84,6 +86,7 @@ mori/
 - **Data layer / persistence:** `docs/architecture/data-layer.md`
 - **Board JSON format:** `docs/architecture/board-format.md`
 - **Agent integration (MCP):** `docs/architecture/agent-integration.md` (adapter usage: `mcp/README.md`; distribution: `mcp/PUBLISHING.md`)
+- **Extensions / customer branches:** `docs/extensions.md` (plugins live in `client/src/extensions/plugins/`)
 - **Deployment / OpenShift:** `docs/deployment/openshift.md`
 - **Docker Compose (local image + Postgres):** `docs/deployment/docker-compose.md`
 - **Container image strategy:** `docs/deployment/image.md`

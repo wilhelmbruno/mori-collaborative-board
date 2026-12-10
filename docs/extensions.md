@@ -1,0 +1,222 @@
+# Extensions (customer branches)
+
+Mori is designed so a fork or customer branch can add menu items, tools, a
+stylesheet, and a different color palette **without editing the core editor**.
+That keeps `git pull`/`git rebase` from `main` boring: upstream changes land in
+core files, customer changes land in one directory.
+
+## The rule
+
+All customer code goes in:
+
+```
+client/src/extensions/plugins/
+```
+
+Everything else is core. If a change cannot be expressed through the extension
+API below, prefer upstreaming a new hook rather than patching core files.
+
+## How discovery works
+
+`client/src/extensions/registry.ts` uses Vite's `import.meta.glob` to load:
+
+- every `*.ts` / `*.tsx` module in `plugins/` that default-exports a
+  `defineExtension(...)` object;
+- every plain `*.css` file in `plugins/`, as a global stylesheet.
+
+Adding a file is enough. No import, route, or build configuration needs to
+change. Modules are sorted by extension `id`, so ordering is deterministic.
+
+> Files ending in `.example` are ignored. The repository ships
+> [`example.tsx.example`](../client/src/extensions/plugins/example.tsx.example)
+> and [`example.css.example`](../client/src/extensions/plugins/example.css.example)
+> as templates — copy and rename them to activate.
+
+## API
+
+The public surface lives in
+[`client/src/extensions/api.ts`](../client/src/extensions/api.ts). Import it with
+a relative path from a plugin (`../api`).
+
+```ts
+import { defineExtension } from '../api';
+
+export default defineExtension({
+  id: 'acme',
+  menuItems: [],
+  tools: [],
+  palette: {},
+});
+```
+
+`EXTENSION_API_VERSION` is exported and will be bumped if the surface changes in
+a breaking way.
+
+### Menu items
+
+```tsx
+import { Sparkles } from 'lucide-react';
+import { defineExtension } from '../api';
+
+export default defineExtension({
+  id: 'acme',
+  menuItems: [
+    {
+      id: 'acme-help',
+      label: 'Acme help',
+      icon: <Sparkles className="h-4 w-4" />,
+      shortcut: '⌘K', // display-only hint
+      onSelect: () => window.open('https://example.com/help', '_blank', 'noopener'),
+    },
+  ],
+});
+```
+
+- Items render below the built-in app menu entries.
+- `icon` is optional and may be any React node.
+- `shortcut` is a hint only; it does not register a keybinding.
+- `onSelect` is a normal callback. A menu item does **not** receive the canvas;
+  use a custom tool if you need board access.
+
+### Color palette
+
+```ts
+export default defineExtension({
+  id: 'acme-brand',
+  palette: {
+    outline: ['#1e1e1e', '#e03131', '#1971c2', '#2f9e44'],
+    fill: ['#e9ecef', '#ffc9c9', '#a5d8ff', '#b2f2bb'],
+  },
+});
+```
+
+- `outline` replaces the outline swatches; `fill` replaces the fill swatches.
+- Keep fill colors light: labels are always drawn in black.
+- If several extensions override the palette, the last one in extension-`id`
+  order wins for each list. Put palette overrides in one extension when possible.
+
+### Stylesheet
+
+Drop `acme.css` in `plugins/`:
+
+```css
+:root {
+  --mori-acme-accent: #7048e8;
+}
+```
+
+Plain `.css` is applied globally. CSS-module class maps are not exposed by the
+loader, so use plain CSS in this folder.
+
+### Custom tools
+
+A tool gets a toolbar button, hotkey, cursor, and pointer hooks. While active,
+the canvas delegates gestures to it.
+
+```tsx
+import { Stamp } from 'lucide-react';
+import { defineExtension } from '../api';
+import type { Text } from '../../model/board';
+
+export default defineExtension({
+  id: 'acme-tools',
+  tools: [
+    {
+      id: 'stamp',
+      label: 'Stamp',
+      key: 's',
+      icon: Stamp,
+      cursor: 'copy',
+      onPointerDown(context, event) {
+        const element: Text = {
+          id: context.newId(),
+          type: 'text',
+          x: event.point.x,
+          y: event.point.y,
+          text: '★',
+          fontSize: 32,
+          horizontalAlign: 'left',
+          verticalAlign: 'top',
+        };
+        context.upsert(element);
+        context.setTool('select');
+      },
+    },
+  ],
+});
+```
+
+Rules and behavior:
+
+- Tool ids must not collide with built-ins (`select`, `hand`, `rectangle`,
+  `ellipse`, `line`, `arrow`, `text`, `eraser`). Built-ins win; duplicate
+  extension ids are ignored after the first one. Keep menu-item ids unique too.
+- Only primary-button gestures are forwarded to custom tools; right-click,
+  double-click, and the built-in editing shortcuts remain core behavior.
+- Hotkeys follow the built-in convention: one printable key, ignored while
+  typing in an input/textarea.
+- Pointer coordinates are already in board space and account for panning.
+- `onPointerMove` runs only while the pointer button is held.
+- `drawOverlay(ctx)` is called on every render while the tool is active. The
+  context is translated to board coordinates. Do not call `requestRender()` from
+  inside `drawOverlay` (use it from pointer hooks after changing state).
+- Use `context.upsert(...)` / `context.remove(...)` so changes are persisted and
+  broadcast through the same authoritative edit path as human edits.
+- Use `context.getBoard()` for a read-only board snapshot.
+- There is no zoom today; treat `event.point` as board coordinates only.
+
+## Customer branch workflow
+
+1. Branch from `main`:
+   ```sh
+   git checkout -b customer/acme main
+   ```
+2. Add one or more files under `client/src/extensions/plugins/` (and optional
+   `.css` files).
+3. Build and test:
+   ```sh
+   cd client
+   npm run typecheck
+   npm run build
+   npm run e2e
+   ```
+4. Commit. Keep core files untouched.
+5. Later, pull upstream:
+   ```sh
+   git fetch origin
+   git rebase origin/main   # or merge
+   ```
+
+Because upstream never edits your plugin files, conflicts are normally limited
+to cases where you deliberately modified core. If you must patch core, keep the
+patch small and isolated (and consider upstreaming the missing hook).
+
+If a plugin needs a new npm package, update `client/package.json` and the
+lockfile in a separate commit; upstream may also touch those files, so expect an
+occasional conflict there.
+
+## Limitations
+
+- Extensions are **client-side only**. There are no server hooks, new routes, or
+  protocol messages.
+- The API intentionally exposes a narrow board surface; it is not a way to
+  replace the renderer or editor wholesale.
+- Menu items are actions, not new dialogs/pages. A plugin can open its own UI,
+  but Mori does not provide a dialog host for extensions yet.
+- Tool overlays draw in board coordinates; there is no zoom, so no scale factor
+  is needed.
+
+## Validating extensions
+
+There is no separate plugin test harness yet. A plugin is type-checked and
+bundled with the client:
+
+```sh
+cd client
+npm run typecheck
+npm run build
+```
+
+If you add a plugin that changes behavior, add Playwright coverage in
+`client/e2e/` (or keep your customer-specific tests in a separate file so they
+do not conflict with upstream tests).
