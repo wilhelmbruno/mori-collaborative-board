@@ -53,6 +53,24 @@ const LABEL_PADDING = 6;
 /** Line spacing for explicit `\n` breaks in standalone text. */
 const TEXT_LINE_HEIGHT = 1.2;
 
+/**
+ * Font sizes the increase/decrease shortcuts step through. Snapping to a ladder
+ * keeps sizes tidy even when the current value came from a resize or an agent.
+ */
+const FONT_SIZE_STEPS = [6, 8, 10, 12, 14, 16, 18, 20, 24, 28, 32, 40, 48, 64, 80, 96, 128];
+
+/** The next (or previous) size on the ladder, clamped at both ends. */
+function stepFontSize(size: number, direction: 1 | -1): number {
+  if (direction > 0) {
+    return FONT_SIZE_STEPS.find((step) => step > size) ?? FONT_SIZE_STEPS[FONT_SIZE_STEPS.length - 1] ?? size;
+  }
+  for (let index = FONT_SIZE_STEPS.length - 1; index >= 0; index -= 1) {
+    const step = FONT_SIZE_STEPS[index];
+    if (step !== undefined && step < size) return step;
+  }
+  return FONT_SIZE_STEPS[0] ?? size;
+}
+
 /** Offscreen context used for text measurement. */
 let measureCtx: CanvasRenderingContext2D | null = null;
 function getMeasureCtx(): CanvasRenderingContext2D | null {
@@ -951,6 +969,42 @@ export class BoardCanvas {
     return changed;
   }
 
+  /**
+   * Grow or shrink the text of the selection: standalone text and shape/line
+   * labels. Snaps to a size ladder and returns the changed elements.
+   */
+  adjustFontSize(direction: 1 | -1): Element[] {
+    const changed: Element[] = [];
+    for (const element of this.board.elements) {
+      if (!this.selected.has(element.id)) continue;
+      if (element.type === 'text') {
+        const size = stepFontSize(element.fontSize ?? 20, direction);
+        if (size === (element.fontSize ?? 20)) continue;
+        const next: Element = { ...element, fontSize: size };
+        // Width/height/baseline are layout results; re-measure at the new size.
+        delete next.width;
+        delete next.height;
+        delete next.baseline;
+        changed.push(next);
+      } else if (element.text) {
+        const size = stepFontSize(element.text.fontSize ?? 20, direction);
+        if (size === (element.text.fontSize ?? 20)) continue;
+        changed.push({ ...element, text: { ...element.text, fontSize: size } });
+      }
+    }
+    if (changed.length === 0) return changed;
+
+    this.checkpoint();
+    for (const element of changed) {
+      const index = this.board.elements.findIndex((e) => e.id === element.id);
+      if (index >= 0) this.board.elements[index] = element;
+    }
+    this.render();
+    this.commitCheckpoint();
+    this.handlers.onUpdate(changed);
+    return changed;
+  }
+
   private resize(): void {
     this.canvas.width = window.innerWidth;
     this.canvas.height = window.innerHeight;
@@ -983,6 +1037,17 @@ export class BoardCanvas {
             event.preventDefault();
             if (event.shiftKey) this.handlers.onRedo?.();
             else this.handlers.onUndo?.();
+          }
+        } else if (event.shiftKey && event.code === 'Period' && this.selected.size > 0) {
+          // Layout-independent: Shift+Period is `>` on some layouts.
+          if (this.mode === 'idle') {
+            event.preventDefault();
+            this.adjustFontSize(1);
+          }
+        } else if (event.shiftKey && event.code === 'Comma' && this.selected.size > 0) {
+          if (this.mode === 'idle') {
+            event.preventDefault();
+            this.adjustFontSize(-1);
           }
         } else if (!event.shiftKey && key === 'c' && this.selected.size > 0) {
           event.preventDefault();

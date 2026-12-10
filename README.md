@@ -15,7 +15,7 @@ Boards are **personal by default**: only the owner sees a drawing until they exp
 - **Canvas-first editor** — select, move, resize, multi-select, group, z-order, copy/cut/paste, eraser, and inline text/labels.
 - **Tools with hotkeys** — `v` Select, `h` Hand (pan), `r` Rectangle, `o` Ellipse, `l` Line, `a` Arrow, `t` Text, `e` Eraser. The full keymap (including group/ungroup and z-order) is under **Menu → Shortcuts**, or press **`?`**.
 - **Infinite board without zoom** — the Hand tool (`h`) or two-finger trackpad scrolling pans; **Center drawing** (toolbar button or `0`) centers the view on the drawing's bounding box. Coordinates are unbounded and content can live outside the initial viewport.
-- **Wrapped, auto-fitting labels** — text inside shapes wraps and shrinks to fit; **Shift+Enter** inserts a line break in text and labels, and labels stay readable on the light fill palette.
+- **Wrapped, auto-fitting labels** — text inside shapes wraps and shrinks to fit; **Shift+Enter** inserts a line break in text and labels, and labels stay readable on the light fill palette. **Cmd/Ctrl+Shift+.** and **,** step the selected text or label up and down a font-size ladder.
 - **Live collaboration** — server-authoritative edits over WebSocket, presence roster, and remote cursors.
 - **Invitation links** — signed, expiring links grant collaborator access; the owner can reset them.
 - **OIDC authentication** — target Entra ID, works with any compliant provider. No passwords stored.

@@ -8,7 +8,8 @@ import { readFile } from 'node:fs/promises';
 interface BoardElement {
   id?: string;
   type: string;
-  text?: string | { text: string };
+  text?: string | { text: string; fontSize?: number };
+  fontSize?: number;
   x?: number;
   y?: number;
   width?: number;
@@ -959,4 +960,61 @@ test('redo restores a move and a new action clears the redo branch', async ({ pa
   await page.keyboard.press('Control+Shift+z');
   await expect.poll(position).toEqual({ x: 200, y: 200 });
   await expect.poll(async () => (await boardElements(page)).length).toBe(2);
+});
+
+test('font size shortcuts grow and shrink a standalone text', async ({ page }) => {
+  await page.goto('/?as=font-size-text');
+  const box = await canvasBox(page);
+  await page.getByRole('button', { name: 'Text' }).click();
+  await page.mouse.click(box.x + 200, box.y + 160);
+
+  const editor = page.locator('textarea');
+  await expect(editor).toBeVisible();
+  await editor.fill('Size');
+  await editor.press('Enter');
+
+  const size = async () => {
+    const element = (await boardElements(page)).find((el) => el.type === 'text');
+    return element?.fontSize;
+  };
+  await expect.poll(size).toBe(20);
+
+  // Select the text by clicking it, then step the size up and down.
+  await page.mouse.click(box.x + 210, box.y + 175);
+  await page.keyboard.press('Control+Shift+Period');
+  await expect.poll(size).toBe(24);
+
+  await page.keyboard.press('Control+Shift+Comma');
+  await page.keyboard.press('Control+Shift+Comma');
+  await expect.poll(size).toBe(18);
+
+  // Each step is its own undo entry.
+  await page.keyboard.press('Control+z');
+  await expect.poll(size).toBe(20);
+});
+
+test('font size shortcuts affect a shape label', async ({ page }) => {
+  await page.goto('/?as=font-size-label');
+  const box = await canvasBox(page);
+  await drawRect(page, box, { x: 200, y: 200 }, { width: 180, height: 90 });
+
+  // Double-click the shape to add a label.
+  await page.mouse.dblclick(box.x + 290, box.y + 245);
+  const editor = page.locator('textarea');
+  await expect(editor).toBeVisible();
+  await editor.fill('Label');
+  await editor.press('Enter');
+
+  const labelSize = async () => {
+    const rect = (await boardElements(page)).find((el) => el.type === 'rectangle');
+    return typeof rect?.text === 'object' ? rect.text.fontSize : undefined;
+  };
+  await expect.poll(labelSize).toBe(20);
+
+  await page.mouse.click(box.x + 215, box.y + 215);
+  await page.keyboard.press('Control+Shift+Period');
+  await expect.poll(labelSize).toBe(24);
+
+  await page.keyboard.press('Control+z');
+  await expect.poll(labelSize).toBe(20);
 });

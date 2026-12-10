@@ -72,6 +72,8 @@ export function ShortcutsDialog({ open, onOpenChange, tools }: ShortcutsDialogPr
               <Row keys={['Enter']}>Commit text</Row>
               <Row keys={['Shift', 'Enter']}>Line break while typing</Row>
               <Row keys={['Esc']}>Cancel editing</Row>
+              <Row keys={[mod, 'Shift', '.']}>Increase font size</Row>
+              <Row keys={[mod, 'Shift', ',']}>Decrease font size</Row>
             </Section>
 
             <Section title="Clipboard and history">
