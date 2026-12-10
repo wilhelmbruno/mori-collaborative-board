@@ -16,8 +16,8 @@ interface BoardElement {
   height?: number;
   points?: { x: number; y: number }[];
   fill?: { color?: string };
-  startBinding?: { elementId: string };
-  endBinding?: { elementId: string };
+  startBinding?: { elementId: string; side?: string };
+  endBinding?: { elementId: string; side?: string };
 }
 
 /** Read the persisted elements of the current user's board via the REST API. */
@@ -1064,6 +1064,8 @@ test('an arrow endpoint attaches to a shape and follows it', async ({ page }) =>
   await expect.poll(async () => (await boardOfType(page, 'line'))?.startBinding?.elementId).toBe(
     rectId,
   );
+  // Released inside the shape, away from any anchor handle: auto anchoring.
+  expect((await boardOfType(page, 'line'))?.startBinding?.side).toBeUndefined();
 
   const attached = (await boardOfType(page, 'line'))?.points?.[0];
   const rect = await boardOfType(page, 'rectangle');
@@ -1227,4 +1229,92 @@ test('a line drawn inside a single shape stays free', async ({ page }) => {
 
   await expect.poll(async () => (await boardOfType(page, 'line'))?.startBinding).toBeUndefined();
   await expect.poll(async () => (await boardOfType(page, 'line'))?.endBinding).toBeUndefined();
+});
+
+/** Draw a rectangle plus a vertical arrow below it, and select the arrow. */
+async function setupArrowBelowShape(
+  page: Page,
+  box: { x: number; y: number },
+): Promise<void> {
+  await drawRect(page, box, { x: 200, y: 200 }, { width: 160, height: 80 });
+  await page.getByRole('button', { name: 'Arrow' }).click();
+  await page.mouse.move(box.x + 280, box.y + 450);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 280, box.y + 520, { steps: 5 });
+  await page.mouse.up();
+  // Select the arrow by its body.
+  await page.mouse.click(box.x + 280, box.y + 485);
+}
+
+test('releasing on an anchor handle pins that side', async ({ page }) => {
+  await page.goto('/?as=attach-side-top');
+  const box = await canvasBox(page);
+  await setupArrowBelowShape(page, box);
+
+  // Drag the start endpoint onto the top anchor handle of the rectangle.
+  await page.mouse.move(box.x + 280, box.y + 450);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 280, box.y + 200, { steps: 6 });
+  await page.mouse.up();
+
+  const rectId = (await boardOfType(page, 'rectangle'))?.id;
+  await expect
+    .poll(async () => (await boardOfType(page, 'line'))?.startBinding)
+    .toEqual({ elementId: rectId, side: 'top' });
+  await expect
+    .poll(async () => round1((await boardOfType(page, 'line'))?.points?.[0]?.y))
+    .toBe(200);
+
+  // The pinned end stays on the top edge when the shape moves.
+  await page.mouse.move(box.x + 230, box.y + 215);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 270, box.y + 235, { steps: 5 });
+  await page.mouse.up();
+
+  await expect.poll(async () => (await boardOfType(page, 'rectangle'))?.y).toBe(220);
+  await expect
+    .poll(async () => round1((await boardOfType(page, 'line'))?.points?.[0]?.y))
+    .toBe(220);
+});
+
+test('releasing on the center handle pins the endpoint to the center', async ({ page }) => {
+  await page.goto('/?as=attach-side-center');
+  const box = await canvasBox(page);
+  await setupArrowBelowShape(page, box);
+
+  await page.mouse.move(box.x + 280, box.y + 450);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 280, box.y + 240, { steps: 6 });
+  await page.mouse.up();
+
+  const rectId = (await boardOfType(page, 'rectangle'))?.id;
+  await expect
+    .poll(async () => (await boardOfType(page, 'line'))?.startBinding)
+    .toEqual({ elementId: rectId, side: 'center' });
+  await expect.poll(async () => (await boardOfType(page, 'line'))?.points?.[0]).toEqual({
+    x: 280,
+    y: 240,
+  });
+});
+
+test('drawing from an anchor handle pins that side on creation', async ({ page }) => {
+  await page.goto('/?as=attach-create-side');
+  const box = await canvasBox(page);
+  await drawRect(page, box, { x: 200, y: 200 }, { width: 160, height: 80 });
+
+  // Start the arrow exactly on the rectangle's right anchor handle.
+  await page.getByRole('button', { name: 'Arrow' }).click();
+  await page.mouse.move(box.x + 360, box.y + 240);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 600, box.y + 240, { steps: 5 });
+  await page.mouse.up();
+
+  const rectId = (await boardOfType(page, 'rectangle'))?.id;
+  await expect
+    .poll(async () => (await boardOfType(page, 'line'))?.startBinding)
+    .toEqual({ elementId: rectId, side: 'right' });
+  await expect.poll(async () => (await boardOfType(page, 'line'))?.points?.[0]).toEqual({
+    x: 360,
+    y: 240,
+  });
 });

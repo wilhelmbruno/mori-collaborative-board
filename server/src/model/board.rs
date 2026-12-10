@@ -249,12 +249,26 @@ pub struct Ellipse {
 
 /// A connector endpoint attached to another element. The connector's `points`
 /// stay the source of truth for geometry; the binding is resolved by clients
-/// whenever the target changes (the point follows the target's boundary).
+/// whenever the target changes (the point follows the target). A missing `side`
+/// means automatic (the boundary point facing the other end).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ConnectorBinding {
     /// The element this endpoint is attached to.
     pub element_id: Id,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub side: Option<ConnectorSide>,
+}
+
+/// A fixed attachment side on the target element.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ConnectorSide {
+    Top,
+    Right,
+    Bottom,
+    Left,
+    Center,
 }
 
 /// A connector. Arrowheads are optional styling on either endpoint.
@@ -329,6 +343,7 @@ mod tests {
             start_binding: None,
             end_binding: Some(ConnectorBinding {
                 element_id: "r1".to_string(),
+                side: Some(ConnectorSide::Top),
             }),
             start_arrowhead: Arrowhead::None,
             end_arrowhead: Arrowhead::Solid,
@@ -337,6 +352,7 @@ mod tests {
 
         let json = serde_json::to_value(&line).unwrap();
         assert_eq!(json["endBinding"]["elementId"], "r1");
+        assert_eq!(json["endBinding"]["side"], "top");
         assert!(json.get("startBinding").is_none());
 
         let parsed: Element = serde_json::from_value(json).unwrap();

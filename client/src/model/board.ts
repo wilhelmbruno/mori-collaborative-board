@@ -57,13 +57,22 @@ export type Arrowhead = 'none' | 'solid' | 'open' | 'diamond' | 'circle';
  *
  * The endpoint's `points` entry stays the source of truth for geometry; the
  * binding is resolved whenever the target changes (the client recomputes the
- * point on the target's boundary facing the other end). Phase 1 stores no
- * anchor details: attachment is "auto".
+ * point on the target). With no `side` the attachment is "auto": the boundary
+ * point facing the other end.
  */
 export interface ConnectorBinding {
   /** Id of the element this endpoint is attached to. */
   elementId: Id;
+  /**
+   * Which part of the target to attach to. `top`/`right`/`bottom`/`left` keep
+   * the endpoint on that edge (sliding toward the other end); `center` pins it
+   * to the target's center. Absent means auto.
+   */
+  side?: ConnectorSide;
 }
+
+/** Fixed attachment sides; absence of a side means automatic. */
+export type ConnectorSide = 'top' | 'right' | 'bottom' | 'left' | 'center';
 
 /** A board document (the full serialized drawing). */
 export interface Board {

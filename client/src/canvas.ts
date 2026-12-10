@@ -4,6 +4,7 @@ import type {
   Arrowhead,
   Board,
   ConnectorBinding,
+  ConnectorSide,
   Element,
   Ellipse,
   Fill,
@@ -45,6 +46,9 @@ import {
  */
 const HANDLE_SIZE = 8;
 const HANDLE_HIT = 7;
+/** Hit radius for the anchor handles shown while attaching a connector. */
+const ANCHOR_HIT = 9;
+const ANCHOR_RADIUS = 4;
 const MIN_SIZE = 4;
 
 /** Embedded-label layout: wrap to the container's interior and shrink to fit. */
@@ -53,13 +57,34 @@ const LABEL_LINE_HEIGHT = 1.2;
 const LABEL_PADDING = 6;
 
 /**
- * Where a bound connector endpoint meets its target: the boundary point between
- * the target's center and the point it should point away from.
+ * Where a bound connector endpoint meets its target.
+ *
+ * - no side (auto): the boundary point between the target's center and the
+ *   point it should point away from;
+ * - `top`/`right`/`bottom`/`left`: that edge, sliding toward the other end;
+ * - `center`: the target's center (the line runs into the shape).
  */
-function attachmentPoint(target: Element, toward: Point): Point {
+function attachmentPoint(target: Element, toward: Point, side?: ConnectorSide): Point {
   const bounds = elementBounds(target);
   const cx = bounds.x + bounds.width / 2;
   const cy = bounds.y + bounds.height / 2;
+
+  if (side === 'center') return { x: cx, y: cy };
+  if (side) {
+    const x = Math.min(Math.max(toward.x, bounds.x), bounds.x + bounds.width);
+    const y = Math.min(Math.max(toward.y, bounds.y), bounds.y + bounds.height);
+    switch (side) {
+      case 'top':
+        return { x, y: bounds.y };
+      case 'bottom':
+        return { x, y: bounds.y + bounds.height };
+      case 'left':
+        return { x: bounds.x, y };
+      case 'right':
+        return { x: bounds.x + bounds.width, y };
+    }
+  }
+
   const dx = toward.x - cx;
   const dy = toward.y - cy;
   if (dx === 0 && dy === 0) return { x: cx, y: cy };
@@ -80,6 +105,19 @@ function attachmentPoint(target: Element, toward: Point): Point {
   return { x: cx + dx * scale, y: cy + dy * scale };
 }
 
+/** The five anchor handles on an element's bounds, in board coordinates. */
+function anchorPositions(bounds: DragRect): { side: ConnectorSide; position: Point }[] {
+  const cx = bounds.x + bounds.width / 2;
+  const cy = bounds.y + bounds.height / 2;
+  return [
+    { side: 'top', position: { x: cx, y: bounds.y } },
+    { side: 'right', position: { x: bounds.x + bounds.width, y: cy } },
+    { side: 'bottom', position: { x: cx, y: bounds.y + bounds.height } },
+    { side: 'left', position: { x: bounds.x, y: cy } },
+    { side: 'center', position: { x: cx, y: cy } },
+  ];
+}
+
 /**
  * Resolve a connector's bound endpoints against the current board. Returns the
  * same object when nothing changed; a binding whose target is gone (or is a
@@ -96,7 +134,7 @@ function resolveConnector(line: Line, byId: Map<string, Element>): Line {
     const target = byId.get(binding.elementId);
     if (!target || target.id === line.id || target.type === 'line') return undefined;
     const toward = points[index === 0 ? 1 : 0];
-    const point = attachmentPoint(target, toward);
+    const point = attachmentPoint(target, toward, binding.side);
     if (point.x !== points[index].x || point.y !== points[index].y) {
       points[index] = point;
       changed = true;
@@ -764,6 +802,8 @@ export class BoardCanvas {
   private historyPosition = 0;
   /** Board before the action in progress, if one has been checkpointed. */
   private pendingCheckpoint: BoardSnapshot | null = null;
+  /** Element whose anchor handles are shown during an attaching gesture. */
+  private anchorTargetId: string | null = null;
 
   private resizeKind: 'box' | 'line' | null = null;
   private resizeHandle: Handle | null = null;
@@ -795,6 +835,7 @@ export class BoardCanvas {
   setTool(tool: Tool): void {
     this.tool = tool;
     this.customTool = isBuiltInTool(tool) ? null : getToolExtension(tool) ?? null;
+    this.anchorTargetId = null;
     this.canvas.style.cursor = this.cursorFor(tool);
     // Keep the selection when returning to Select, but always end a pan or
     // custom-tool gesture.
@@ -1078,6 +1119,34 @@ export class BoardCanvas {
     return null;
   }
 
+  /** Which anchor handle (if any) a board point is over on the given element. */
+  private anchorSideAt(target: Element, point: Point): ConnectorSide | undefined {
+    for (const anchor of anchorPositions(elementBounds(target))) {
+      if (distance(anchor.position, point) <= ANCHOR_HIT) return anchor.side;
+    }
+    return undefined;
+  }
+
+  /**
+   * Resolve one endpoint of a connector against whatever it is over: the point
+   * snaps to the target's boundary (or its center), and releasing near an anchor
+   * handle pins that side.
+   */
+  private resolveEndpoint(
+    point: Point,
+    toward: Point,
+    excludedTargetId?: string,
+  ): { point: Point; binding?: ConnectorBinding; targetId: string | null } {
+    const target = this.hitAttachable(point);
+    if (!target || target.id === excludedTargetId) {
+      return { point: { ...point }, targetId: null };
+    }
+    const side = this.anchorSideAt(target, point);
+    const binding: ConnectorBinding = { elementId: target.id };
+    if (side) binding.side = side;
+    return { point: attachmentPoint(target, toward, side), binding, targetId: target.id };
+  }
+
   /**
    * Resolve a connector that is being drawn: an end started or released over an
    * element attaches to it (auto anchor), snapping the point to the element's
@@ -1092,31 +1161,23 @@ export class BoardCanvas {
     to: Point;
     startBinding?: ConnectorBinding;
     endBinding?: ConnectorBinding;
+    targetId: string | null;
   } {
     const startTarget = this.hitAttachable(from);
     const endTarget = this.hitAttachable(to);
     if (startTarget && endTarget && startTarget.id === endTarget.id) {
-      return { from: { ...from }, to: { ...to } };
+      return { from: { ...from }, to: { ...to }, targetId: endTarget.id };
     }
 
-    const start = { ...from };
-    const end = { ...to };
-    let startBinding: ConnectorBinding | undefined;
-    let endBinding: ConnectorBinding | undefined;
-
-    if (startTarget) {
-      const point = attachmentPoint(startTarget, end);
-      start.x = point.x;
-      start.y = point.y;
-      startBinding = { elementId: startTarget.id };
-    }
-    if (endTarget) {
-      const point = attachmentPoint(endTarget, start);
-      end.x = point.x;
-      end.y = point.y;
-      endBinding = { elementId: endTarget.id };
-    }
-    return { from: start, to: end, startBinding, endBinding };
+    const start = this.resolveEndpoint(from, to);
+    const end = this.resolveEndpoint(to, start.point, start.targetId ?? undefined);
+    return {
+      from: start.point,
+      to: end.point,
+      startBinding: start.binding,
+      endBinding: end.binding,
+      targetId: end.targetId ?? start.targetId,
+    };
   }
 
   /** Force a redraw (e.g. after a webfont finishes loading). */
@@ -1667,6 +1728,7 @@ export class BoardCanvas {
   private onDown = (event: MouseEvent): void => {
     if (this.inlineEditor) return; // let the editor blur/commit first
     if (event.button !== 0) return; // left button only; right-click opens the menu
+    this.anchorTargetId = null;
     const point = this.toPoint(event);
     if (this.customTool) {
       event.preventDefault();
@@ -1821,6 +1883,10 @@ export class BoardCanvas {
     } else {
       this.current = point;
     }
+    if (this.mode === 'draw' && (this.tool === 'line' || this.tool === 'arrow')) {
+      // Show the anchor handles of whatever the free end is currently over.
+      this.anchorTargetId = this.hitAttachable(this.current)?.id ?? null;
+    }
     if (this.mode === 'move') this.applyMove(point);
     else if (this.mode === 'resize') this.applyResize(point, event.shiftKey);
     this.render();
@@ -1840,6 +1906,7 @@ export class BoardCanvas {
     }
 
     this.commitCheckpoint();
+    this.anchorTargetId = null;
     this.mode = 'idle';
     this.start = null;
     this.current = null;
@@ -1921,16 +1988,29 @@ export class BoardCanvas {
       const idx = this.board.elements.findIndex((e) => e.id === this.resizeLineId);
       const element = idx >= 0 ? this.board.elements[idx] : undefined;
       if (!element || element.type !== 'line') return;
+      const index = this.resizeLineIndex;
+      const otherPoint = element.points[index === 0 ? 1 : 0];
+      const raw = shift ? this.constrainDraw(otherPoint, point, 'line', true) : point;
+
+      // Dragging an endpoint attaches it to whatever it is over: the point snaps
+      // to the target's boundary, and a nearby anchor handle pins that side.
+      // Two ends on the same element stay free so the line is not collapsed.
+      const otherBinding = index === 0 ? element.endBinding : element.startBinding;
+      const resolved = this.resolveEndpoint(raw, otherPoint, otherBinding?.elementId);
+
       const points: [Point, Point] = [{ ...element.points[0] }, { ...element.points[1] }];
-      const fixed = element.points[this.resizeLineIndex === 0 ? 1 : 0];
-      const target = shift ? this.constrainDraw(fixed, point, 'line', true) : point;
-      points[this.resizeLineIndex] = { x: target.x, y: target.y };
-      // Dragging an endpoint detaches it from whatever it was attached to; it
-      // is re-attached on release if it lands on an element.
+      points[index] = resolved.point;
       const next: Line = { ...element, points };
-      if (this.resizeLineIndex === 0) delete next.startBinding;
-      else delete next.endBinding;
+      if (resolved.binding) {
+        if (index === 0) next.startBinding = resolved.binding;
+        else next.endBinding = resolved.binding;
+      } else if (index === 0) {
+        delete next.startBinding;
+      } else {
+        delete next.endBinding;
+      }
       this.board.elements[idx] = next;
+      this.anchorTargetId = resolved.targetId;
       this.reflowConnectors();
       return;
     }
@@ -1955,26 +2035,12 @@ export class BoardCanvas {
     if (this.start.x === this.current.x && this.start.y === this.current.y) return;
 
     if (this.resizeKind === 'line') {
-      if (!this.resizeLineId || this.resizeLineIndex === null) return;
-      const index = this.resizeLineIndex;
+      if (!this.resizeLineId) return;
       const line = this.board.elements.find((e) => e.id === this.resizeLineId);
       if (!line || line.type !== 'line') return;
-
-      // Attach the endpoint if it was released over an element: the point snaps
-      // to the target's boundary facing the other end (auto anchoring).
-      const target = this.hitAttachable(this.current);
-      let next = line;
-      if (target) {
-        const points: [Point, Point] = [{ ...line.points[0] }, { ...line.points[1] }];
-        points[index] = attachmentPoint(target, points[index === 0 ? 1 : 0]);
-        next = { ...line, points };
-        if (index === 0) next.startBinding = { elementId: target.id };
-        else next.endBinding = { elementId: target.id };
-        this.board.elements = this.board.elements.map((e) => (e.id === next.id ? next : e));
-      }
-
-      const reflowed = this.reflowConnectors().filter((e) => e.id !== next.id);
-      this.handlers.onUpdate([next, ...reflowed]);
+      // The endpoint was resolved live while dragging; just persist the result.
+      const reflowed = this.reflowConnectors().filter((e) => e.id !== line.id);
+      this.handlers.onUpdate([line, ...reflowed]);
       return;
     }
 
@@ -2095,6 +2161,7 @@ export class BoardCanvas {
       this.drawHandles();
     }
     this.drawPreview();
+    this.drawAnchorHandles();
     this.customTool?.drawOverlay?.(ctx, this.toolContext());
     ctx.restore();
   }
@@ -2129,6 +2196,40 @@ export class BoardCanvas {
       const y = spec.position.y - HANDLE_SIZE / 2;
       ctx.fillRect(x, y, HANDLE_SIZE, HANDLE_SIZE);
       ctx.strokeRect(x, y, HANDLE_SIZE, HANDLE_SIZE);
+    }
+    ctx.restore();
+  }
+
+  /**
+   * Anchor handles on the element an endpoint is currently over: top, right,
+   * bottom, left and center. The one under the pointer is filled, which is the
+   * feedback that releasing there pins that side.
+   */
+  private drawAnchorHandles(): void {
+    if (!this.anchorTargetId || !this.current) return;
+    const target = this.board.elements.find((element) => element.id === this.anchorTargetId);
+    if (!target) return;
+
+    const bounds = elementBounds(target);
+    const hovered = this.anchorSideAt(target, this.current);
+    const { ctx } = this;
+    ctx.save();
+    ctx.setLineDash([4, 3]);
+    ctx.strokeStyle = SELECTION_COLOR[this.canvasTheme];
+    ctx.lineWidth = 1;
+    ctx.strokeRect(bounds.x - 1, bounds.y - 1, bounds.width + 2, bounds.height + 2);
+    ctx.setLineDash([]);
+    for (const anchor of anchorPositions(bounds)) {
+      ctx.beginPath();
+      ctx.arc(anchor.position.x, anchor.position.y, ANCHOR_RADIUS, 0, Math.PI * 2);
+      ctx.fillStyle =
+        anchor.side === hovered
+          ? SELECTION_COLOR[this.canvasTheme]
+          : HANDLE_FILL[this.canvasTheme];
+      ctx.fill();
+      ctx.strokeStyle = SELECTION_COLOR[this.canvasTheme];
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
     }
     ctx.restore();
   }

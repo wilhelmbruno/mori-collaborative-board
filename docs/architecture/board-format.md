@@ -90,21 +90,21 @@ A single element type for **connectors** between two points. Rather than a separ
   "points": [{ "x": 0, "y": 0 }, { "x": 300, "y": 200 }],
   "startArrowhead": "none",
   "endArrowhead": "solid",
-  "endBinding": { "elementId": "r1" }
+  "endBinding": { "elementId": "r1", "side": "top" }
 }
 ```
 
 - `points` — exactly two `{ x, y }` objects: the start and end of the connector.
-- `startBinding` / `endBinding` — optional. Present when the endpoint is **attached to another element**. `{ "elementId": "<id>" }`; omitted for a free end.
+- `startBinding` / `endBinding` — optional. Present when the endpoint is **attached to another element**: `{ "elementId": "<id>" }`, with an optional `side`. Omitted for a free end.
 - `startArrowhead` / `endArrowhead` — optional, default `"none"`. See Arrowheads.
 
 #### Attached endpoints
 
 - `points` stays **authoritative**: the stored point is always a usable coordinate, so consumers that do not understand bindings (older clients, exporters, agents) still draw a sensible connector.
 - A binding is created either by **drawing** a line/arrow from or onto an element (the end snaps to the boundary, and the preview shows it while drawing) or by **dragging** an existing endpoint onto one. Two ends on the same element stay free, so a short line drawn inside a shape is not collapsed.
-- A binding makes the endpoint **derived**: when the target moves, resizes or is restored, the client re-resolves the point to the target's boundary facing the other end ("auto" anchoring). Phase 1 stores no anchor details — the attachment follows the straight line between the two ends.
+- `side` pins the attachment: `"top"`, `"right"`, `"bottom"` or `"left"` keep the endpoint on that edge (sliding along it toward the other end), and `"center"` pins it to the element's center. Absent means **auto**: the boundary point on the line between the element's center and the other end. Release on one of the five anchor handles to pin a side.
+- A binding makes the endpoint **derived**: when the target moves, resizes or is restored, the client re-resolves the point. Because geometry is a deterministic function of the target and the side, **every client resolves the same point**: the mover persists reflowed connectors, and peers recompute on the incoming edit, so no extra messages are needed.
 - Only non-connector elements are valid targets. A binding whose target disappeared, or that points at another connector, is dropped by the client and the stored point is left in place.
-- Because geometry is a deterministic function of the target, **every client resolves the same point**: the mover persists reflowed connectors, and peers recompute on the incoming edit, so no extra messages are needed.
 - Copy/paste remaps bindings to the copied elements when the target was copied too; otherwise the binding keeps pointing at the original.
 
 #### Arrowheads

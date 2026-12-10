@@ -1,4 +1,4 @@
-# ADR-0011: Connector Anchoring (Phase 1 — Auto Attachment)
+# ADR-0011: Connector Anchoring
 
 - **Status:** Accepted
 - **Date:** 2026-12-10
@@ -16,7 +16,9 @@ Two things had to be decided: how attachments are **stored**, and **who keeps th
 - `Line` gains optional `startBinding` / `endBinding`: `{ elementId }`. Absent means a free end.
 - `points` remains required and is always a usable coordinate. The binding is a *constraint that resolves into* a point, not a replacement for it. This keeps older clients, the MCP adapter, exports and any consumer of the board JSON working unchanged.
 - Only non-connector elements are valid targets (no connector-to-connector graphs in this phase).
-- Phase 1 anchors are **auto**: the attached point is the target's boundary point lying on the line between the target's center and the other endpoint (ellipses use the ellipse's boundary). Explicit sides (top/right/bottom/left/center) and pinned positions are a later, additive phase.
+- Phase 1 anchors are **auto**: the attached point is the target's boundary point lying on the line between the target's center and the other endpoint (ellipses use the ellipse's boundary).
+- Phase 2 adds **explicit sides** on the binding: `side` is `top`, `right`, `bottom`, `left` or `center` (absent = auto). Edge sides keep the endpoint on that edge and let it **slide along it toward the other end**, so multiple connectors to one edge do not stack on a single point; `center` pins the endpoint to the element's center (the line runs into the shape).
+- The side is chosen **in place**: while dragging an endpoint over an element — or drawing a connector from/onto one — five anchor handles (four edge midpoints plus center) appear on the element, and the handle under the pointer fills. Releasing away from the handles gives auto; releasing on one pins that side.
 - Attachment happens both when an existing endpoint is dragged and **when a connector is drawn**: starting or finishing a line/arrow drag over an element attaches that end and snaps the point to the boundary (the preview shows the snap while drawing). A connector drawn entirely inside a single element stays free rather than collapsing onto one point.
 
 **Resolution — the client reflows; the geometry is a pure function of the target and the other endpoint.**
@@ -37,6 +39,6 @@ Two things had to be decided: how attachments are **stored**, and **who keeps th
 - **Attachments are resolved per client, not stored as outlines.** Two clients agreeing relies on the resolution function being identical; it lives in one place (`canvas.ts`) and must stay deterministic and side-effect free.
 - **Dragging an endpoint detaches first.** Dragging an attached endpoint frees it for the duration of the gesture and re-attaches only if released over an element — so the gesture's end state is always what the user sees. New anchors are one undo entry, like any other edit.
 - **Group moves, resizes and label/font changes** all reflow, because they all change target geometry or measured bounds.
-- **Not covered yet:** explicit anchor sides, attachment highlights/anchor handles while drawing, and connector-to-connector bindings.
+- **Not covered yet:** pinned positions *along* an edge (dragging between handles only pins the edge, it does not store a continuous offset), and connector-to-connector bindings.
 
 See `../architecture/board-format.md` (Attached endpoints) and `../architecture/client-technology.md` (UX direction).
