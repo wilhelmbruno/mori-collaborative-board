@@ -16,7 +16,7 @@ import {
 import { testUser, withIdentity } from './devIdentity';
 import { BoardCanvas, type CreateIntent } from './canvas';
 import { exportBoard } from './export';
-import { DRAWING_FONT } from './fonts';
+import { DRAWING_FONT, resolveDrawingFont } from './fonts';
 import { ToolController, allTools } from './tools';
 import { PresenceController } from './presence';
 import { ConnectionController } from './connection';
@@ -313,9 +313,10 @@ async function main(): Promise<void> {
   });
 
   // Redraw once the drawing webfont is available so text isn't rendered in a
-  // fallback face on first paint.
+  // fallback face on first paint. Resolve through the customer font override so
+  // a rebranded board font is loaded too.
   void document.fonts
-    .load(`20px "${DRAWING_FONT}"`)
+    .load(`20px ${resolveDrawingFont(undefined)}`)
     .then(() => canvas.refresh())
     .catch(() => undefined);
   void document.fonts.ready.then(() => canvas.refresh());

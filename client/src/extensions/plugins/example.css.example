@@ -3,3 +3,40 @@
 :root {
   --mori-customer-accent: #7048e8;
 }
+
+/* ---------------------------------------------------------------------------
+ * Board font (text elements and shape/connector labels)
+ * ---------------------------------------------------------------------------
+ * Drawing text is painted on a <canvas>, so no selector can style it. Instead
+ * set `--mori-drawing-font` to a CSS `font-family` list: the renderer, the
+ * inline text editor, and the draw.io export all follow it.
+ *
+ * Uncomment to try it. Leaving it unset keeps the bundled Patrick Hand font.
+ *
+ * :root {
+ *   --mori-drawing-font: 'Inter', 'Helvetica Neue', Arial, sans-serif;
+ * }
+ *
+ * To ship your own typeface instead of relying on the user's machine, bundle
+ * the file next to this stylesheet — Vite fingerprints the URL and includes it
+ * in the image. Never point at a CDN: the container must not need the internet.
+ *
+ * @font-face {
+ *   font-family: 'Acme Sans';
+ *   src: url('./acme-sans.woff2') format('woff2');
+ *   font-weight: 400;
+ *   font-display: swap;
+ * }
+ *
+ * :root {
+ *   --mori-drawing-font: 'Acme Sans', sans-serif;
+ * }
+ *
+ * Notes:
+ * - New and existing drawings both follow the override. Elements saved with the
+ *   default family ("Patrick Hand") resolve at render time; the board JSON keeps
+ *   the default, so documents stay portable and the change is reversible.
+ * - The client waits for the resolved family to load, then redraws, so a
+ *   `@font-face` swap does not leave text in a fallback face.
+ * - The value is read once at startup; rebuild the client after changing it.
+ */

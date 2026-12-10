@@ -157,6 +157,21 @@ test('text tool creates a text element and returns to select', async ({ page }) 
     .toBe('Hello Mori');
 });
 
+test('drawing text uses the bundled font by default', async ({ page }) => {
+  await page.goto('/?as=font-default');
+  await page.getByRole('button', { name: 'Text' }).click();
+
+  const box = await canvasBox(page);
+  await page.mouse.click(box.x + 200, box.y + 160);
+
+  // The inline editor shares the canvas font resolution, so this covers the
+  // default end of the `--mori-drawing-font` override used by customer CSS.
+  const editor = page.locator('textarea');
+  await expect(editor).toBeVisible();
+  const family = await editor.evaluate((el) => getComputedStyle(el).fontFamily);
+  expect(family).toContain('Patrick Hand');
+});
+
 test('standalone text supports explicit newlines', async ({ page }) => {
   await page.goto('/?as=text-newline');
   await page.getByRole('button', { name: 'Text' }).click();

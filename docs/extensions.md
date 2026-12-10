@@ -108,6 +108,28 @@ Drop `acme.css` in `plugins/`:
 Plain `.css` is applied globally. CSS-module class maps are not exposed by the
 loader, so use plain CSS in this folder.
 
+**Board font.** Drawing text is painted on a `<canvas>`, so no selector can
+style it. Set the `--mori-drawing-font` custom property to a CSS family list
+instead:
+
+```css
+:root {
+  --mori-drawing-font: 'Acme Sans', sans-serif;
+}
+```
+
+- The renderer, the inline text editor, and the draw.io export all use the
+  resolved family; leaving the property unset keeps the bundled **Patrick Hand**.
+- To ship a typeface, add an `@font-face` rule in the same stylesheet and bundle
+  the `.woff2` next to it (Vite fingerprints the URL). Do not reference a CDN —
+  the image must work without external network access.
+- The stored board JSON keeps the logical default (`"Patrick Hand"`), so the
+  override is a view/branding concern and stays reversible. Elements with an
+  explicit per-element family still win.
+- The value is read once at startup; rebuild the client after changing it.
+
+See `client/src/extensions/plugins/example.css.example` for a copyable example.
+
 ### Custom tools
 
 A tool gets a toolbar button, hotkey, cursor, and pointer hooks. While active,

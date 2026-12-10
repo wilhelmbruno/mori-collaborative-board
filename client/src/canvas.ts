@@ -26,7 +26,7 @@ import {
   transformStroke,
   type CanvasTheme,
 } from './theme/colors';
-import { DRAWING_FONT } from './fonts';
+import { DRAWING_FONT, resolveDrawingFont } from './fonts';
 
 /**
  * The board is drawn on an explicit "paper" surface. Its appearance is a
@@ -1170,9 +1170,10 @@ export class BoardCanvas {
     editor.wrap = wrap ? 'soft' : 'off';
     const editorColor = transformStroke(opts.color, this.canvasTheme);
     const editorBackground = CANVAS_BACKGROUND[this.canvasTheme];
+    const editorFont = resolveDrawingFont(fontFamily);
     editor.style.cssText =
       `position:fixed;left:${left}px;top:${top}px;width:${width}px;height:${height}px;` +
-      `font:${displaySize}px "${fontFamily}";color:${editorColor};text-align:${opts.align};` +
+      `font:${displaySize}px ${editorFont};color:${editorColor};text-align:${opts.align};` +
       `background:${editorBackground};border:1px solid #3b82f6;border-radius:2px;padding:2px 4px;margin:0;` +
       `outline:none;resize:none;overflow:hidden;line-height:${LABEL_LINE_HEIGHT};z-index:1000;box-sizing:border-box;` +
       (wrap ? 'white-space:pre-wrap;overflow-wrap:break-word;' : 'white-space:pre;');
@@ -1950,6 +1951,5 @@ function fontSpec(
   family: string | undefined,
 ): string {
   const w = weight === 'bold' ? 'bold ' : '';
-  const face = !family || family === 'sans-serif' ? DRAWING_FONT : family;
-  return `${w}${size ?? 20}px "${face}"`;
+  return `${w}${size ?? 20}px ${resolveDrawingFont(family)}`;
 }

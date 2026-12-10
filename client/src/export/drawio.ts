@@ -23,6 +23,7 @@ import {
   transformStroke,
   type CanvasTheme,
 } from '../theme/colors';
+import { resolveDrawingFont } from '../fonts';
 
 const XML_ESCAPES: Record<string, string> = {
   '&': '&amp;',
@@ -66,7 +67,7 @@ function labelStyles(text: TextStyle | undefined, theme: CanvasTheme): string[] 
   if (!text) return [];
   return [
     `fontSize=${text.fontSize ?? 20}`,
-    `fontFamily=${text.fontFamily ?? 'Patrick Hand'}`,
+    `fontFamily=${resolveDrawingFont(text.fontFamily)}`,
     `fontColor=${TEXT_COLOR[theme]}`,
   ];
 }
@@ -136,7 +137,7 @@ function textStyle(text: Text, theme: CanvasTheme): string {
       'verticalAlign=top',
       'whiteSpace=wrap',
       `fontSize=${text.fontSize ?? 20}`,
-      `fontFamily=${text.fontFamily ?? 'Patrick Hand'}`,
+      `fontFamily=${resolveDrawingFont(text.fontFamily)}`,
       `fontColor=${color}`,
     ].join(';') + ';'
   );
