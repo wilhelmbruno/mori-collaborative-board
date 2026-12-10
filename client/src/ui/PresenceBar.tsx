@@ -18,6 +18,8 @@ interface PresenceBarProps {
 }
 
 interface Entry {
+  /** Stable React key: one badge per user per kind. */
+  key: string;
   userId: string;
   name: string;
   initials: string;
@@ -103,7 +105,7 @@ export function PresenceBar({ participants, currentUserId, appearance }: Presenc
         className="invisible absolute right-0 top-0 flex w-max gap-1.5 whitespace-nowrap"
       >
         {entries.map((entry) => (
-          <NameBadge key={entry.userId} entry={entry} />
+          <NameBadge key={entry.key} entry={entry} />
         ))}
       </div>
       <div
@@ -112,7 +114,7 @@ export function PresenceBar({ participants, currentUserId, appearance }: Presenc
         className="invisible absolute right-0 top-0 flex w-max gap-1.5 whitespace-nowrap"
       >
         {entries.map((entry) => (
-          <InitialsBadge key={entry.userId} entry={entry} />
+          <InitialsBadge key={entry.key} entry={entry} />
         ))}
       </div>
       <div ref={overflowMeasureRef} aria-hidden className="invisible absolute right-0 top-0 w-max">
@@ -122,9 +124,9 @@ export function PresenceBar({ participants, currentUserId, appearance }: Presenc
       <div data-testid="presence-visible" className="flex justify-end gap-1.5 overflow-hidden">
         {shown.map((entry) =>
           layout.mode === 'full' ? (
-            <NameBadge key={entry.userId} entry={entry} />
+            <NameBadge key={entry.key} entry={entry} />
           ) : (
-            <InitialsBadge key={entry.userId} entry={entry} />
+            <InitialsBadge key={entry.key} entry={entry} />
           ),
         )}
         {hidden > 0 && (
@@ -227,7 +229,8 @@ function buildEntries(
     if (!byKey.has(key)) byKey.set(key, participant);
   }
 
-  const entries: Entry[] = [...byKey.values()].map((participant) => ({
+  const entries: Entry[] = [...byKey.entries()].map(([key, participant]) => ({
+    key,
     userId: participant.userId,
     name: participant.displayName,
     initials: initialsFor(participant.displayName),
