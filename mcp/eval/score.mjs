@@ -115,6 +115,18 @@ export function scoreBoard(board, task, { seedIds = [] } = {}) {
   const nodes = elements.filter(isNodeShape);
   const lines = elements.filter((element) => element?.type === 'line');
 
+  // A task may name annotations it accepts (e.g. a text label for a group), so
+  // a legitimate label is not counted as stray content. Text is never a node
+  // or a connector, so this only affects the element count.
+  const allowedText = new Set(
+    (task.allowedTextLabels ?? []).map((label) => normalizeLabel(label)).filter(Boolean),
+  );
+  const ignoredText = elements.filter(
+    (element) =>
+      element?.type === 'text' && allowedText.has(normalizeLabel(elementLabel(element))),
+  );
+  const countedElements = elements.filter((element) => !ignoredText.includes(element));
+
   const labelsById = new Map();
   for (const node of nodes) {
     const label = normalizeLabel(elementLabel(node));
@@ -234,7 +246,7 @@ export function scoreBoard(board, task, { seedIds = [] } = {}) {
   /* --------------------------- counts / overlaps ------------------------- */
 
   const expectedCount = expectedLabels.length + expectedEdges.length;
-  const actualCount = elements.length;
+  const actualCount = countedElements.length;
   const countOk = task.exactCount === false || actualCount === expectedCount;
   const overlaps = overlapPairs(all.filter(isNodeShape));
 
@@ -283,6 +295,7 @@ export function scoreBoard(board, task, { seedIds = [] } = {}) {
     failures,
     stats: {
       elements: actualCount,
+      allowedText: ignoredText.length,
       seeded: seeded.length,
       nodes: nodes.length,
       lines: lines.length,

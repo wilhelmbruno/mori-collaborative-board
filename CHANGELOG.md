@@ -66,7 +66,8 @@ patch releases are additive or fixes.
   stored board structurally: expected labels, both-ended connector bindings,
   direction, overlap, grouping and element count. `--mode both` compares the
   `diagram` and `draw` surfaces; `--provider mock` self-tests the harness
-  offline. Results and instructions are in `mcp/eval/README.md`.
+  offline. Results and instructions are in `mcp/eval/README.md`, including the
+  first on-prem LiteLLM A/B run.
 
 ### Upgrading
 

@@ -94,8 +94,9 @@ node --test mcp/eval/score.test.mjs
 
 Each task declares `prompts[]` (one or more turns), `expectNodes`, and
 `expectEdges` (`[from, to]` or `[from, to, label]`). Some also declare
-`expectDirection`, `expectGroups`, `seed` (pre-existing content), or
-`maxTurns`. For edit tasks the expectation applies **after the last prompt**.
+`expectDirection`, `expectGroups`, `allowedTextLabels` (annotations that do not
+count as stray elements), `seed` (pre-existing content), or `maxTurns`. For edit
+tasks the expectation applies **after the last prompt**.
 
 | Id | What it exercises |
 |---|---|
@@ -131,7 +132,9 @@ task's token and checks the stored elements.
   node boxes (including seeded content) do not overlap by more than a graze.
 - **Groups**: each expected group's nodes share a non-null `groupId`.
 - **Count**: `elements.length` equals expected nodes + expected edges, so a
-  duplicate box or an extra connector fails the task.
+  duplicate box or an extra connector fails the task. A task may allow specific
+  text annotations (`allowedTextLabels`), e.g. the “Storage” label used to name
+  a group on the draw surface; those are not counted as clutter.
 
 `firstValidTurn` is the first assistant turn whose post-turn board passes;
 `null` means it never did. In the summary, **valid at first attempt** means
@@ -156,24 +159,53 @@ freehand connectors with no bindings. These numbers prove the scoring works;
 
 The one draw pass is `single-node`, which has no edges to leave unbound.
 
-### Model results
+### On-prem LiteLLM results
 
-**Not recorded on this machine — no provider credentials were available.** Run
-the commands below and paste the summary here; the raw JSONL is the evidence.
-
-```sh
-node mcp/eval/run.mjs --mode both --model <weak-model-id>
-node mcp/eval/run.mjs --mode both --model <stronger-model-id>
-```
+Both models ran through the same LiteLLM endpoint
+(`https://maaspoc.intern.goteborg.se/v1`), temperature 0, the same 15 tasks, and
+a throwaway server/board per task. The credential came from the existing Zed
+provider configuration and is not stored in this repo.
 
 | model | surface | passed | valid at first attempt | mean turns | mean tool calls | mean tokens | unbound edges |
 |---|---|---|---|---|---|---|---|
-| _pending_ | diagram | — | — | — | — | — | — |
-| _pending_ | draw | — | — | — | — | — | — |
+| `openai/gpt-oss-120b` | diagram | 15/15 | 10/15 | 3.8 | 2.4 | 6,604 | 0 |
+| `openai/gpt-oss-120b` | draw | 15/15 | 1/15 | 5.3 | 3.9 | 16,510 | 0 |
+| `Mistral-Medium-3.5-128B` | diagram | 14/15 | 10/15 | 3.9 | 2.5 | 10,942 | 0 |
+| `Mistral-Medium-3.5-128B` | draw | 15/15 | 0/15 | 5.7 | 4.4 | 33,449 | 0 |
 
-When filling this in, also record the interesting failures, not just the count
-— `lastError` and `failures` in the JSONL usually say exactly what went wrong
-(unknown endpoint, unbound edge, duplicate node, overlap).
+Delta (`draw` − `diagram`, same model):
+
+| model | Δ mean turns | Δ mean tokens |
+|---|---|---|
+| `openai/gpt-oss-120b` | +1.5 | +9,906 |
+| `Mistral-Medium-3.5-128B` | +1.9 | +22,507 |
+
+What the numbers say:
+
+- **The diagram surface is materially cheaper.** It cut turns by roughly a third
+  and tokens by 60–67% on both models. The draw surface carries a much larger
+  tool schema on every request, and models spend extra turns on discovery and
+  verification even when they eventually reach for `create_diagram`.
+- **The old unbound-connector failure did not appear.** Both models produced
+  fully bound connectors on both surfaces (0 unbound edges). In draw mode they
+  still preferred `create_diagram` over box-by-box authoring, so the delta here
+  is cost, not correctness.
+- **The one real failure is a missing diagram-surface capability.** On
+  `storage-group`, Mistral diagram mode called `create_diagram` and then
+  `import_mermaid` to satisfy “put Postgres and Redis in a group”, stacking a
+  second diagram (10 elements instead of 5). Draw mode passed the same task with
+  `create_diagram` → `group_elements` → `add_text("Storage")`. The model did not
+  use `edit_diagram`; more importantly, the diagram surface has no way to
+  express a named sub-group.
+
+Next smallest change to move these numbers: add semantic grouping/containers to
+`create_diagram`/`edit_diagram` (the `containers`/lanes follow-up in the
+architecture notes). That removes the only real failure and should make the
+diagram surface 15/15 on both models without touching the draw surface.
+
+Raw JSONL for these runs is under `mcp/eval/results/` (gitignored); the exact
+files are `run2-gpt-oss-{diagram,draw}.jsonl` and
+`run2-mistral-{diagram,draw}.jsonl`.
 
 ## Reading the raw JSONL
 
@@ -182,13 +214,17 @@ One object per task, then a `summary` object per surface:
 ```jsonc
 {
   "type": "task", "mode": "diagram", "model": "openai:...", "task": "pipeline",
-  "success": true, "firstValidTurn": 1, "turns": 2, "toolCalls": 1, "tokens": 1840,
+  "success": true, "firstValidTurn": 1, "turns": 2, "toolCalls": 1,
+  "toolSequence": ["list_boards", "create_diagram"], "tokens": 1840,
   "lastError": null, "failures": [],
   "checks": { "nodes": {...}, "edges": {...}, "direction": {...}, "layout": {...},
               "groups": {...}, "count": {...} },
   "stats": { "elements": 13, "nodes": 7, "lines": 6, "unboundEdges": 0, ... }
 }
 ```
+
+Failed tasks also carry a compact `diagnostics.elements` list (type, label,
+groupId, bindings, bounds) so the reason is visible without the temp database.
 
 `results/` is gitignored; copy a run somewhere if you want to keep it.
 

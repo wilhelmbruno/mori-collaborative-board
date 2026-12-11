@@ -30,7 +30,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { createProvider, DEFAULT_ANTHROPIC_BASE, DEFAULT_OPENAI_BASE } from './models.mjs';
-import { scoreBoard } from './score.mjs';
+import { elementBounds, elementLabel, scoreBoard } from './score.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const repo = resolve(here, '../..');
@@ -498,11 +498,13 @@ async function runTask({ task, mode, base, provider, options }) {
     firstValidTurn: null,
     toolErrors: [],
     transportErrors: [],
+    toolSequence: [],
     aborted: false,
   };
   const transcript = [];
   let init;
   let tools;
+  let finalBoard;
   let finalScore;
 
   try {
@@ -543,6 +545,7 @@ async function runTask({ task, mode, base, provider, options }) {
         const results = [];
         for (const call of calls) {
           metrics.toolCalls += 1;
+          metrics.toolSequence.push(call.name);
           let result;
           if (call.parseError) {
             result = { isError: true, text: `could not use the tool call: ${call.parseError}` };
@@ -578,14 +581,29 @@ async function runTask({ task, mode, base, provider, options }) {
       if (metrics.aborted) break;
     }
 
-    const finalBoard = await fetchBoard(base, token, board.id);
-    finalScore = scoreBoard(finalBoard, task, { seedIds });
+    const finalBoardNow = await fetchBoard(base, token, board.id);
+    finalBoard = finalBoardNow;
+    finalScore = scoreBoard(finalBoardNow, task, { seedIds });
   } finally {
     await mcp.close();
   }
 
   const lastError =
     metrics.transportErrors.at(-1) ?? metrics.toolErrors.at(-1) ?? null;
+
+  const diagnostics = finalScore.pass
+    ? undefined
+    : {
+        elements: (finalBoard?.elements ?? []).slice(0, 50).map((element) => ({
+          id: element.id,
+          type: element.type,
+          label: elementLabel(element),
+          groupId: element.groupId ?? null,
+          startBinding: element.startBinding?.elementId ?? null,
+          endBinding: element.endBinding?.elementId ?? null,
+          bounds: elementBounds(element),
+        })),
+      };
 
   return {
     type: 'task',
@@ -599,6 +617,7 @@ async function runTask({ task, mode, base, provider, options }) {
     firstValidTurn: metrics.firstValidTurn,
     turns: metrics.turns,
     toolCalls: metrics.toolCalls,
+    toolSequence: metrics.toolSequence,
     tokens: metrics.tokens,
     wallMs: Date.now() - started,
     aborted: metrics.aborted,
@@ -608,6 +627,7 @@ async function runTask({ task, mode, base, provider, options }) {
     checks: finalScore.checks,
     stats: finalScore.stats,
     transportErrors: metrics.transportErrors.slice(0, 3),
+    ...(diagnostics ? { diagnostics } : {}),
   };
 }
 

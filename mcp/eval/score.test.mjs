@@ -99,6 +99,28 @@ test('excludes seeded elements from expectations but not from overlap checks', (
   assert.equal(overlapping.checks.layout.ok, false);
 });
 
+test('ignores a task-allowed text annotation in the element count', () => {
+  const task = {
+    expectNodes: ['A', 'B'],
+    expectEdges: [['A', 'B']],
+    allowedTextLabels: ['Storage'],
+  };
+  const base = [node('a', 'A'), node('b', 'B', { x: 300 }), edge('e', 'a', 'b')];
+  const annotation = {
+    id: 't',
+    type: 'text',
+    x: 100,
+    y: 20,
+    text: { text: 'Storage' },
+  };
+  assert.equal(scoreBoard(board([...base, annotation]), task).pass, true);
+
+  const stray = { ...annotation, id: 't2', text: { text: 'Not requested' } };
+  const result = scoreBoard(board([...base, stray]), task);
+  assert.equal(result.pass, false);
+  assert.equal(result.checks.count.ok, false);
+});
+
 test('checks flow direction', () => {
   const result = scoreBoard(
     board([node('a', 'A'), node('b', 'B', { x: -300 })]),
