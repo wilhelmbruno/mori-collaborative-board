@@ -10,6 +10,23 @@ patch releases are additive or fixes.
 
 ## [Unreleased]
 
+### Added
+
+- **Post-it note plugin** (`client/src/extensions/plugins/postit.ts`). Drag out a
+  light-yellow note with a folded top-right corner; its label editor opens the
+  moment you release, so you can type straight away. It is a *plugin*, built on
+  three new generic hooks rather than core knowledge of notes:
+  - `ElementBase.meta` — an opaque JSON object the server stores and returns
+    verbatim, so an extension can tag the elements it owns. The tag survives
+    reloads, undo/redo and copy/paste (board format v1, additive).
+  - `MoriExtension.drawShape(...)` — an extension paints the body of a rectangle
+    or ellipse tagged `meta.extension` with its id; Mori still draws the label,
+    selection and handles, and falls back to the default body if the renderer
+    throws.
+  - `ToolContext.editLabel(id)`, `themeFill()` and `themeStroke()` — start the
+    inline label editor from a tool, and get theme-correct colors for custom
+    rendering.
+
 ## [0.3.1] — 2026-12-11
 
 ### Changed

@@ -187,7 +187,76 @@ Rules and behavior:
 - Use `context.upsert(...)` / `context.remove(...)` so changes are persisted and
   broadcast through the same authoritative edit path as human edits.
 - Use `context.getBoard()` for a read-only board snapshot.
+- `context.editLabel(id)` opens the inline label editor for a shape or
+  connector — handy right after creating something, so the user can type
+  immediately instead of double-clicking.
+- `context.themeFill(color)` / `context.themeStroke(color)` return the
+  theme-corrected colors Mori would use, so a custom overlay or shape looks right
+  on the dark canvas too.
 - There is no zoom today; treat `event.point` as board coordinates only.
+
+### Elements with a custom look
+
+The `stamp` above is built from standard elements. When a tool needs a look that
+core does not have, tag the element with `meta` and teach the extension to paint
+it:
+
+1. Set `meta.extension` to your extension's `id` when you create the element.
+   `meta` is an opaque JSON object the server persists verbatim (see
+   `board-format.md`), so the tag survives reloads, undo/redo and copy/paste.
+2. Implement `drawShape(ctx, element, context)` on the extension. It is called
+   for every rectangle/ellipse carrying `meta.extension` = your id; return `true`
+   to replace Mori's default fill and outline. The label, selection box and
+   resize handles are still drawn by Mori.
+
+```tsx
+import { StickyNote } from 'lucide-react';
+import { defineExtension } from '../api';
+import type { Rectangle } from '../../model/board';
+
+export default defineExtension({
+  id: 'acme-notes',
+  tools: [
+    {
+      id: 'note',
+      label: 'Note',
+      key: 'n',
+      icon: StickyNote,
+      onPointerUp(context, event) {
+        const note: Rectangle = {
+          id: context.newId(),
+          type: 'rectangle',
+          x: event.point.x,
+          y: event.point.y,
+          width: 200,
+          height: 150,
+          fill: { color: '#fff3bf', opacity: 1 },
+          meta: { extension: 'acme-notes' },
+        };
+        context.upsert(note);
+        context.editLabel(note.id);
+      },
+    },
+  ],
+  drawShape(ctx, element, context) {
+    if (element.type !== 'rectangle') return false;
+    ctx.fillStyle = context.themeFill(element.fill?.color ?? '#fff3bf');
+    ctx.fillRect(element.x, element.y, element.width, element.height);
+    return true;
+  },
+});
+```
+
+A working example ships in the repository:
+[`postit.ts`](../client/src/extensions/plugins/postit.ts) — a post-it note tool
+with a folded corner that opens its editor on drop.
+
+- An extension renderer that throws falls back to the default body (and logs to
+  the console), so a broken plugin cannot blank the board.
+- PNG export renders through the same canvas code, so custom shapes appear in
+  the image. The **draw.io** export maps element types to draw.io shapes and does
+  not know about extension looks — a custom rectangle exports as a plain
+  rectangle.
 
 ## Customer branch workflow
 
@@ -243,4 +312,6 @@ npm run build
 
 If you add a plugin that changes behavior, add Playwright coverage in
 `client/e2e/` (or keep your customer-specific tests in a separate file so they
-do not conflict with upstream tests).
+do not conflict with upstream tests). `client/e2e/postit.spec.ts` is a worked
+example: it drives a plugin tool end to end, including a pixel check of the
+custom shape.
