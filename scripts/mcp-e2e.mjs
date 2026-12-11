@@ -653,8 +653,12 @@ async function main() {
     );
     assert(regenerated.diagramId === imported.diagramId, 'regeneration keeps the diagram id');
     assert(
-      regenerated.replaced === imported.nodes.length + imported.edges.length,
-      'regeneration reports the replaced elements',
+      regenerated.removed === 1,
+      `regeneration deletes only the elements it no longer produces (removed ${regenerated.removed})`,
+    );
+    assert(
+      regenerated.written === 1,
+      `regeneration writes only what changed (wrote ${regenerated.written})`,
     );
     assert(
       regenerated.origin.x === imported.origin.x && regenerated.origin.y === imported.origin.y,
@@ -666,12 +670,47 @@ async function main() {
       regeneratedBoard.elements.length === importedBoard.elements.length - 1,
       'regeneration does not duplicate the diagram',
     );
+    const databaseNode = imported.nodes.find((node) => node.label === 'Database');
+    const storageNode = regenerated.nodes.find((node) => node.label === 'Storage');
     assert(
-      imported.nodes.every(
-        (node) => !regeneratedBoard.elements.some((element) => element.id === node.id),
-      ),
-      'old diagram elements are removed',
+      databaseNode && storageNode && storageNode.id === databaseNode.id,
+      'a relabelled node keeps its element id',
     );
+    const droppedEdge = imported.edges.find(
+      (edge) => edge.from === 'Client' && edge.to === 'Database',
+    );
+    assert(
+      droppedEdge &&
+        !regeneratedBoard.elements.some((element) => element.id === droppedEdge.id),
+      'the dropped edge is deleted',
+    );
+    const clientNode = imported.nodes.find((node) => node.label === 'Client');
+    assert(
+      clientNode && regeneratedBoard.elements.some((element) => element.id === clientNode.id),
+      'unchanged nodes keep their element id',
+    );
+
+    // A diagram from before node keys were stored: strip `meta` so the diagram
+    // mode phase has to fall back to labels.
+    const legacy = textResult(
+      await mcp.send('tools/call', {
+        name: 'create_diagram',
+        arguments: { boardId: board.id, nodes: ['Alpha', 'Beta'], edges: [['Alpha', 'Beta']] },
+      }),
+    );
+    const legacyDiagramId = legacy.diagramId;
+    for (const element of (await fetchBoard()).elements.filter(
+      (candidate) => candidate.groupId === legacyDiagramId,
+    )) {
+      const stripped = { ...element };
+      delete stripped.meta;
+      textResult(
+        await mcp.send('tools/call', {
+          name: 'update_element',
+          arguments: { boardId: board.id, element: stripped },
+        }),
+      );
+    }
     assert(
       regenerated.nodes.every((node) => {
         const element = regeneratedBoard.elements.find((candidate) => candidate.id === node.id);
@@ -706,7 +745,15 @@ async function main() {
       .sort();
     assert(
       briefTools.join(',') ===
-        ['create_board', 'create_diagram', 'get_board', 'import_mermaid', 'list_boards', 'set_label']
+        [
+          'create_board',
+          'create_diagram',
+          'edit_diagram',
+          'get_board',
+          'import_mermaid',
+          'list_boards',
+          'set_label',
+        ]
           .sort()
           .join(','),
       `diagram mode exposes only the authoring surface (got ${briefTools.join(', ')})`,
@@ -764,8 +811,111 @@ async function main() {
     );
     assert(briefRegen.diagramId === brief.diagramId, 'regeneration keeps the diagram id');
     assert(
-      briefRegen.replaced === brief.nodes.length + brief.edges.length,
-      'regeneration replaces the previous elements',
+      briefRegen.removed === 0,
+      `adding a node removes nothing (removed ${briefRegen.removed})`,
+    );
+    assert(
+      briefRegen.written === 2,
+      `adding one node and one edge writes only those (wrote ${briefRegen.written})`,
+    );
+    const idsByKey = new Map(briefRegen.nodes.map((node) => [node.key, node.id]));
+    assert(
+      brief.nodes.every((node) => idsByKey.get(node.key) === node.id),
+      'existing nodes keep their element ids',
+    );
+
+    // Semantic editing: rename, add a branch, prune it — by name, not by id.
+    const edited = textResult(
+      await mcp.send('tools/call', {
+        name: 'edit_diagram',
+        arguments: {
+          boardId: board.id,
+          diagramId: brief.diagramId,
+          renameNodes: [{ node: 'Transform', label: 'Normalize' }],
+          addNodes: ['Publish'],
+          addEdges: [['Archive', 'Publish', 'export']],
+        },
+      }),
+    );
+    const renamed = edited.nodes.find((node) => node.label === 'Normalize');
+    assert(renamed, 'renameNodes relabels the node');
+    assert(
+      renamed.id === brief.nodes[1].id,
+      'renaming keeps the element id (the key does not change)',
+    );
+    assert(
+      edited.edges.some((edge) => edge.from === 'Archive' && edge.to === 'Publish'),
+      'addEdges adds an edge between existing and new nodes',
+    );
+    assert(
+      edited.ranks.some((rank) => rank.includes('Publish')),
+      'the new node is laid out in a rank',
+    );
+
+    const pruned = textResult(
+      await mcp.send('tools/call', {
+        name: 'edit_diagram',
+        arguments: { boardId: board.id, diagramId: brief.diagramId, removeNodes: ['Publish'] },
+      }),
+    );
+    assert(pruned.removedNodes.includes('Publish'), 'removeNodes reports the node');
+    assert(
+      pruned.removedEdges.some((edge) => edge.includes('Publish')),
+      'edges of a removed node go with it',
+    );
+    assert(
+      !pruned.nodes.some((node) => node.label === 'Publish'),
+      'the removed node is gone from the diagram',
+    );
+
+    const unchanged = textResult(
+      await mcp.send('tools/call', {
+        name: 'edit_diagram',
+        arguments: {
+          boardId: board.id,
+          diagramId: brief.diagramId,
+          renameNodes: [{ node: 'Ingest', label: 'Ingest' }],
+        },
+      }),
+    );
+    assert(
+      unchanged.written === 0 && unchanged.removed === 0,
+      `a no-op edit writes nothing (wrote ${unchanged.written}, removed ${unchanged.removed})`,
+    );
+
+    const unknownEdit = await mcp.send('tools/call', {
+      name: 'edit_diagram',
+      arguments: { boardId: board.id, diagramId: brief.diagramId, removeNodes: ['Nope'] },
+    });
+    assert(
+      unknownEdit.isError && unknownEdit.content[0].text.includes('matches no node'),
+      'edit_diagram names unknown nodes',
+    );
+
+    const missingDiagram = await mcp.send('tools/call', {
+      name: 'edit_diagram',
+      arguments: { boardId: board.id, diagramId: 'no-such-diagram', removeNodes: ['Ingest'] },
+    });
+    assert(
+      missingDiagram.isError && missingDiagram.content[0].text.includes('no diagram'),
+      'an unknown diagram id is an error',
+    );
+
+    // Diagrams made before node keys were stored still edit: keys fall back to
+    // the labels (the draw phase stripped `meta` from one).
+    const legacyEdit = textResult(
+      await mcp.send('tools/call', {
+        name: 'edit_diagram',
+        arguments: {
+          boardId: board.id,
+          diagramId: legacyDiagramId,
+          renameNodes: [{ node: 'Alpha', label: 'First' }],
+        },
+      }),
+    );
+    assert(
+      legacyEdit.nodes.some((node) => node.label === 'First'),
+      'edit_diagram falls back to labels for diagrams without stored keys',
     );
 
     const unknownNode = await mcp.send('tools/call', {
@@ -792,7 +942,7 @@ async function main() {
     );
 
     console.log(
-      'MCP E2E PASS: draw mode -> edits -> connectors -> diagram -> mermaid -> regenerate; diagram mode -> terse spec -> ranks -> regenerate -> loud errors',
+      'MCP E2E PASS: draw mode -> edits -> connectors -> diagram -> mermaid -> stable ids; diagram mode -> terse spec -> ranks -> regenerate -> edit by name -> loud errors',
     );
   } finally {
     mcp?.proc.kill('SIGTERM');

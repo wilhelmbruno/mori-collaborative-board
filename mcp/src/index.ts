@@ -29,14 +29,6 @@ function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-/** Human-facing label of an element: standalone text, or an embedded label. */
-function elementLabel(element: ElementRecord): string | null {
-  const raw = element.text;
-  if (typeof raw === 'string') return raw;
-  if (raw && typeof raw === 'object' && typeof raw.text === 'string') return raw.text;
-  return null;
-}
-
 function ok(value: unknown) {
   const text = typeof value === 'string' ? value : JSON.stringify(value, null, 2);
   return { content: [{ type: 'text' as const, text }] };
@@ -107,9 +99,10 @@ attaches both ends of every edge.
 - boardId is required on every mutation; find it with list_boards.
 
 The response returns diagramId, nodes (key and label), ranks, an outline and the
-edges — check the outline against what was asked. To change the diagram, call
-create_diagram again with the same diagramId and the complete new node/edge list:
-it replaces the diagram in place. import_mermaid takes a Mermaid flowchart instead.
+edges — check the outline against what was asked. To change a diagram, call
+edit_diagram with that diagramId and the change by name (add, rename or remove a
+node, or add/remove an edge): keys and element ids stay stable, so only what
+changed is rewritten. import_mermaid takes a Mermaid flowchart instead.
 `;
 
 const DRAW_INSTRUCTIONS = `You are connected to Mori, a collaborative whiteboard.
@@ -188,13 +181,13 @@ async function main(): Promise<void> {
     'get_board',
     {
       description:
-        'Read a board snapshot as native Mori JSON. Pass summary:true for a compact per-element list (id, type, label, bounds) — cheaper to read on a large board. Use it to verify writes: every diagram connector should show startBinding and endBinding.',
+        'Read a board snapshot as native Mori JSON. Pass summary:true for a compact per-element list (id, type, label, bounds, groupId) — cheaper to read on a large board, and a way to find a diagram id (elements of one diagram share a groupId).',
       inputSchema: {
         boardId: optionalBoardId,
         summary: z
           .boolean()
           .optional()
-          .describe('Return { id, type, label, bounds } per element instead of full JSON'),
+          .describe('Return { id, type, label, bounds, groupId } per element instead of full JSON'),
       },
       annotations: { readOnlyHint: true },
     },
@@ -208,8 +201,9 @@ async function main(): Promise<void> {
           elements: board.elements.map((element) => ({
             id: element.id,
             type: element.type,
-            label: elementLabel(element),
+            label: diagram.elementLabel(element),
             bounds: anchors.elementBounds(element),
+            groupId: element.groupId ?? null,
           })),
         };
       }),
@@ -271,33 +265,87 @@ async function main(): Promise<void> {
     };
   };
 
-  /** Lay out a semantic diagram, persist it, and report the created elements. */
-  const createDiagram = async (
+  /** Elements the adapter owns inside a diagram: shapes, and lines bound at both ends. */
+  const isDiagramElement = (element: ElementRecord): boolean =>
+    element.type === 'rectangle' ||
+    element.type === 'ellipse' ||
+    (element.type === 'line' && !!element.startBinding && !!element.endBinding);
+
+  /**
+   * Structural equality with defaults normalised away, so an unchanged element
+   * is not rewritten on every edit (each write is an undo step for a human).
+   */
+  const canonical = (value: unknown): string => {
+    if (Array.isArray(value)) return `[${value.map(canonical).join(',')}]`;
+    if (value && typeof value === 'object') {
+      const entries = Object.entries(value as Record<string, unknown>)
+        .filter(([key, item]) => {
+          if (item === undefined || item === null) return false;
+          if (key === 'rotation' && item === 0) return false;
+          return true;
+        })
+        .sort(([a], [b]) => a.localeCompare(b))
+        .map(([key, item]) => `${key}:${canonical(item)}`);
+      return `{${entries.join(',')}}`;
+    }
+    return JSON.stringify(value ?? null);
+  };
+
+  /**
+   * Write a diagram to the board. Every element gets a deterministic id, so
+   * unchanged elements keep their identity and are skipped; elements that the
+   * diagram no longer produces are deleted. Other elements in the group (text
+   * annotations, detached lines) are left alone.
+   */
+  const writeDiagram = async (
     boardId: string,
     spec: diagram.DiagramSpec,
+    diagramId: string,
     origin?: { x: number; y: number },
-    diagramId: string = crypto.randomUUID(),
   ) => {
     const board = await client.getBoard(boardId);
-    // Elements carry the diagram id as their group id, so a second call with the
-    // same id replaces the diagram rather than stacking a duplicate below it.
-    const existing = board.elements.filter((element) => element.groupId === diagramId);
-    const placement = origin ?? contentOrigin(existing) ?? freeOrigin(board);
+    const inGroup = board.elements.filter((element) => element.groupId === diagramId);
+    const placement = origin ?? contentOrigin(inGroup) ?? freeOrigin(board);
     const result = diagram.buildDiagram(spec, placement);
-    // Regenerating keeps the diagram where it is (or where `origin` says).
-    for (const element of existing) {
-      await client.edit(boardId, { op: 'delete_element', id: element.id });
-    }
-    for (const element of result.elements) {
-      element.groupId = diagramId;
-      await client.edit(boardId, { op: 'upsert_element', element });
+    diagram.assignStableIds(result, spec, diagramId);
+
+    const existing = new Map(board.elements.map((element) => [element.id as string, element]));
+    const keep = new Set(result.elements.map((element) => element.id as string));
+
+    let removed = 0;
+    for (const element of inGroup) {
+      const id = element.id as string;
+      if (keep.has(id) || !isDiagramElement(element)) continue;
+      await client.edit(boardId, { op: 'delete_element', id });
+      removed += 1;
     }
 
+    let written = 0;
+    for (const element of result.elements) {
+      element.groupId = diagramId;
+      const id = element.id as string;
+      const current = existing.get(id);
+      if (current && canonical(current) === canonical(element)) continue;
+      await client.edit(boardId, { op: 'upsert_element', element });
+      written += 1;
+    }
+
+    return { placement, result, removed, written };
+  };
+
+  /** The structured, self-checkable summary every diagram call returns. */
+  const describeDiagram = (
+    spec: diagram.DiagramSpec,
+    result: diagram.DiagramResult,
+    placement: { x: number; y: number },
+    diagramId: string,
+    removed: number,
+    written: number,
+  ) => {
     const labelOf = new Map(spec.nodes.map((node) => [node.key, node.label]));
     const label = (key: string): string => labelOf.get(key) ?? key;
     return {
       diagramId,
-      replaced: existing.length,
       direction: spec.direction,
       origin: placement,
       bounds: result.bounds,
@@ -324,7 +372,25 @@ async function main(): Promise<void> {
             `${label(edge.from)} → ${label(edge.to)}${edge.label ? ` (${edge.label})` : ''}`,
         )
         .join('\n'),
+      removed,
+      written,
     };
+  };
+
+  /** Lay out a semantic diagram, persist it, and report what changed. */
+  const createDiagram = async (
+    boardId: string,
+    spec: diagram.DiagramSpec,
+    origin?: { x: number; y: number },
+    diagramId: string = crypto.randomUUID(),
+  ) => {
+    const { placement, result, removed, written } = await writeDiagram(
+      boardId,
+      spec,
+      diagramId,
+      origin,
+    );
+    return describeDiagram(spec, result, placement, diagramId, removed, written);
   };
 
   // Element primitives are only registered on the draw surface. Diagram mode
@@ -562,6 +628,87 @@ async function main(): Promise<void> {
           args.x !== undefined && args.y !== undefined ? { x: args.x, y: args.y } : undefined;
         const created = await createDiagram(id, parsed, origin, args.diagramId);
         return { ...created, imported: { nodes: parsed.nodes.length, edges: parsed.edges.length } };
+      }),
+  );
+
+  server.registerTool(
+    'edit_diagram',
+    {
+      description:
+        'Change an existing diagram by node name — no ids, no coordinates, no need to resend the whole diagram. Add nodes, rename them, remove them (their edges go too), add or remove edges. Keys and element ids are stable, so only what changed is rewritten. Returns the same structure as create_diagram plus removedNodes/removedEdges.',
+      inputSchema: {
+        boardId,
+        diagramId: z
+          .string()
+          .min(1)
+          .describe('The diagram to edit (returned by create_diagram, or a groupId from get_board)'),
+        addNodes: z
+          .array(nodeSpecSchema)
+          .optional()
+          .describe('Nodes to add; a label, or {label, shape, id}'),
+        removeNodes: z
+          .array(z.string())
+          .optional()
+          .describe('Nodes to remove, by label or key; their edges are removed too'),
+        renameNodes: z
+          .array(z.object({ node: z.string(), label: z.string() }))
+          .optional()
+          .describe('{node, label} pairs: relabel a node by name, keeping its identity'),
+        addEdges: z
+          .array(edgeSpecSchema)
+          .optional()
+          .describe('Edges to add: [from, to, label?] or {from, to, label?}'),
+        removeEdges: z
+          .array(z.union([z.array(z.string()).min(2).max(2), z.object({ from: z.string(), to: z.string() })]))
+          .optional()
+          .describe('[from, to] pairs to remove; every matching edge goes'),
+        direction: z
+          .enum(['right', 'down'])
+          .optional()
+          .describe('Change the flow direction (defaults to the existing layout)'),
+      },
+    },
+    async (args) =>
+      run(async () => {
+        const id = client.resolveBoardId(args.boardId);
+        const board = await client.getBoard(id);
+        const inGroup = board.elements.filter((element) => element.groupId === args.diagramId);
+        if (inGroup.length === 0) {
+          const groups = [
+            ...new Set(
+              board.elements
+                .map((element) => element.groupId)
+                .filter((groupId): groupId is string => typeof groupId === 'string'),
+            ),
+          ];
+          throw new Error(
+            `no diagram with id "${args.diagramId}" on this board. ` +
+              (groups.length > 0
+                ? `Diagram ids on this board: ${groups.join(', ')}.`
+                : 'The board has no diagrams yet — use create_diagram.'),
+          );
+        }
+
+        const spec = diagram.specFromElements(inGroup);
+        const changed = diagram.patchSpec(spec, {
+          addNodes: args.addNodes,
+          removeNodes: args.removeNodes,
+          renameNodes: args.renameNodes,
+          addEdges: args.addEdges,
+          removeEdges: args.removeEdges,
+          direction: args.direction,
+        });
+        // Keep the diagram where it is: its own content sets the origin.
+        const { placement, result, removed, written } = await writeDiagram(
+          id,
+          spec,
+          args.diagramId,
+          contentOrigin(inGroup) ?? undefined,
+        );
+        return {
+          ...describeDiagram(spec, result, placement, args.diagramId, removed, written),
+          ...changed,
+        };
       }),
   );
 

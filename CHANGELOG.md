@@ -13,8 +13,8 @@ patch releases are additive or fixes.
 ### Changed
 
 - **The MCP now defaults to a diagramming surface.** `MORI_MCP_MODE=diagram` (the
-  default) exposes six tools — `list_boards`, `create_board`, `get_board`,
-  `create_diagram`, `import_mermaid`, `set_label` — and sends a short authoring
+  default) exposes seven tools — `list_boards`, `create_board`, `get_board`,
+  `create_diagram`, `edit_diagram`, `import_mermaid`, `set_label` — and sends a short authoring
   recipe as MCP `instructions` at initialize. There are no shape primitives on
   that surface, so a weaker model cannot fall into “create one box, thread its
   id, connect it”.
@@ -27,6 +27,19 @@ patch releases are additive or fixes.
 - `MORI_MCP_MODE=draw` restores the element primitives (`add_rectangle`,
   `add_line`, `move_element`, `group_elements`, …) for touch-ups and freeform work.
   Prompts that call `add_diagram` by name must use `create_diagram`.
+
+### Added
+
+- **`edit_diagram`.** Change a diagram by node name: `addNodes`, `renameNodes`,
+  `removeNodes`, `addEdges`, `removeEdges`, optional `direction`. Removing a node
+  takes its edges with it and the response reports both. Unknown or ambiguous
+  names are errors that list the candidates. Diagrams created before node keys
+  were stored still edit, with keys falling back to the labels.
+- **Deterministic element ids.** Diagram elements get `uuidv5(diagramId, key)`
+  ids, and regeneration writes only elements that actually changed (reported as
+  `removed`/`written`, replacing the old `replaced` field). Unchanged elements
+  keep their identity, so a human's selection, attachments and undo history
+  survive an agent's edit.
 
 ### Added
 

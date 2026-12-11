@@ -45,8 +45,9 @@ flowchart LR
 
 The adapter exposes two tool sets, chosen with `MORI_MCP_MODE`:
 
-- **`diagram` (default)** — the narrow authoring contract, six tools: `list_boards`,
-  `create_board`, `get_board`, `create_diagram`, `import_mermaid`, `set_label`.
+- **`diagram` (default)** — the narrow authoring contract, seven tools: `list_boards`,
+  `create_board`, `get_board`, `create_diagram`, `edit_diagram`, `import_mermaid`,
+  `set_label`.
   A diagram is authored in **one call from meaning** (labels and edges, no ids or
   coordinates); the adapter owns layout, sizing, bindings and group identity. The
   tool list deliberately contains no shape primitives, because a weaker model
@@ -65,6 +66,7 @@ per diagram; regenerate with `diagramId`; verify against the returned outline).
 | `create_board` | both | Create a board and select it | REST (`POST /api/boards`) |
 | `get_board` | both | Read a board snapshot (`summary: true` → `{ id, type, label, bounds }` per element) | REST get (or `WELCOME`) |
 | `create_diagram` | both | Author a whole diagram in one call from labels + edges (terse `[from, to, label]` tuples accepted); returns nodes, edges, `ranks`, an `outline` and a `diagramId` for in-place regeneration | `Edit::UpsertElement` |
+| `edit_diagram` | both | Change a diagram by node name (`addNodes` / `renameNodes` / `removeNodes`, `addEdges` / `removeEdges`); keys and element ids stay stable, so only what changed is rewritten | `Edit::UpsertElement` |
 | `import_mermaid` | both | Import a Mermaid flowchart as shapes + attached connectors; same response and `diagramId` semantics | `Edit::UpsertElement` |
 | `set_label` | both | Label a shape, connector or text element (empty clears a label) | `Edit::UpsertElement` |
 | `use_board` | draw | Select the default board for reads | REST get |
@@ -87,8 +89,11 @@ per diagram; regenerate with `diagramId`; verify against the returned outline).
 > end (bound `fromId`/`toId`, or freehand coordinates) and rejects a mix; sides
 > and anchors require an element id; it always returns the resulting
 > `startBinding`/`endBinding`. Mutations on unknown ids fail instead of silently
-> succeeding. These constraints exist because a literal-minded model cannot
-> recover from a call that returns success without doing anything.
+> succeeding. Element ids inside a diagram are **deterministic** (`uuidv5` of the
+> diagram id and the node key), so regenerating a diagram keeps element identity
+> and rewrites only what actually changed. These constraints exist because a
+> literal-minded model cannot recover from a call that returns success without
+> doing anything.
 
 ### Resources (reads)
 

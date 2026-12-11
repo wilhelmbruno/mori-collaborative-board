@@ -7,6 +7,8 @@
  * padded rather than exact.
  */
 
+import { createHash } from 'node:crypto';
+
 import * as anchors from './anchors.js';
 import * as shapes from './elements.js';
 import type { ElementRecord } from './moriClient.js';
@@ -53,6 +55,14 @@ function slugLabel(label: string): string {
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-+|-+$/g, '');
   return slug || 'node';
+}
+
+/** Human-facing label of an element: standalone text, or an embedded label. */
+export function elementLabel(element: ElementRecord): string | null {
+  const raw = element.text;
+  if (typeof raw === 'string') return raw;
+  if (raw && typeof raw === 'object' && typeof raw.text === 'string') return raw.text;
+  return null;
 }
 
 /**
@@ -351,4 +361,270 @@ export function buildDiagram(
       height: Math.round(maxY - minY),
     },
   };
+}
+
+/* --------------------------- element identity --------------------------- */
+
+/**
+ * Fixed namespace for deterministic element ids. The same diagram + key always
+ * produces the same element id, so regenerating or editing a diagram keeps
+ * element identity: selections, attachments and a human's undo history survive,
+ * and unchanged elements are simply not rewritten.
+ */
+const NAMESPACE = '8f0d6a52-0c4b-4f3e-9a1e-5f0b8d2c7e14';
+
+/** RFC 4122 version 5 (SHA-1) UUID from the fixed Mori namespace. */
+function uuidV5(name: string): string {
+  const namespace = Buffer.from(NAMESPACE.replace(/-/g, ''), 'hex');
+  const hash = createHash('sha1')
+    .update(Buffer.concat([namespace, Buffer.from(name, 'utf8')]))
+    .digest();
+  const bytes = Buffer.from(hash.subarray(0, 16));
+  bytes[6] = (bytes[6]! & 0x0f) | 0x50;
+  bytes[8] = (bytes[8]! & 0x3f) | 0x80;
+  const hex = bytes.toString('hex');
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
+/** Deterministic id for a node or edge of a diagram. */
+export function stableElementId(diagramId: string, key: string): string {
+  return uuidV5(`${diagramId}/${key}`);
+}
+
+/**
+ * Give a built diagram deterministic ids and record each node's key in its
+ * `meta` so the diagram can be reconstructed later. Node bindings are remapped
+ * from the ids `buildDiagram` minted to the stable ones.
+ */
+export function assignStableIds(
+  result: DiagramResult,
+  spec: DiagramSpec,
+  diagramId: string,
+): void {
+  const remap = new Map<string, string>();
+  for (const [key, element] of result.nodes) {
+    const stable = stableElementId(diagramId, `node:${key}`);
+    remap.set(element.id as string, stable);
+    element.id = stable;
+    element.meta = { ...(element.meta ?? {}), diagramKey: key };
+  }
+
+  const seen = new Map<string, number>();
+  result.edges.forEach((element, index) => {
+    const edge = spec.edges[index];
+    if (!edge) return;
+    const base = `edge:${edge.from}->${edge.to}`;
+    const count = (seen.get(base) ?? 0) + 1;
+    seen.set(base, count);
+    element.id = stableElementId(diagramId, count === 1 ? base : `${base}#${count}`);
+    const start = element.startBinding?.elementId as string | undefined;
+    if (start && remap.has(start)) element.startBinding!.elementId = remap.get(start)!;
+    const end = element.endBinding?.elementId as string | undefined;
+    if (end && remap.has(end)) element.endBinding!.elementId = remap.get(end)!;
+  });
+}
+
+/* ------------------------- reconstruct and patch ------------------------ */
+
+/** Which way the flow runs, from the rank positions of an existing diagram. */
+function inferDirection(
+  nodes: DiagramNodeSpec[],
+  edges: DiagramEdgeSpec[],
+  centers: Map<string, { x: number; y: number }>,
+): DiagramDirection {
+  const rank = assignRanks(
+    nodes.map((node) => node.key),
+    edges,
+  );
+  const values = [...new Set(rank.values())].sort((a, b) => a - b);
+  if (values.length < 2) return 'right';
+
+  const centroid = (value: number): { x: number; y: number } | null => {
+    const keys = nodes.filter((node) => rank.get(node.key) === value).map((node) => node.key);
+    const points = keys.map((key) => centers.get(key)).filter((point): point is { x: number; y: number } => !!point);
+    if (points.length === 0) return null;
+    return {
+      x: points.reduce((sum, point) => sum + point.x, 0) / points.length,
+      y: points.reduce((sum, point) => sum + point.y, 0) / points.length,
+    };
+  };
+
+  const first = centroid(values[0]!);
+  const second = centroid(values[1]!);
+  if (!first || !second) return 'right';
+  return Math.abs(second.x - first.x) >= Math.abs(second.y - first.y) ? 'right' : 'down';
+}
+
+/**
+ * Rebuild a spec from the elements of an existing diagram. Node keys come from
+ * `meta.diagramKey` when present, otherwise from the label — so diagrams made by
+ * an older adapter can still be edited. Edges are matched through their
+ * bindings; a detached or freehand line is not part of the managed diagram.
+ */
+export function specFromElements(elements: ElementRecord[]): DiagramSpec {
+  const nodes: DiagramNodeSpec[] = [];
+  const keyByElement = new Map<string, string>();
+  const keys = new Set<string>();
+  const centers = new Map<string, { x: number; y: number }>();
+
+  for (const element of elements) {
+    if (element.type !== 'rectangle' && element.type !== 'ellipse') continue;
+    const label = elementLabel(element) ?? 'Untitled';
+    const stored = typeof element.meta?.diagramKey === 'string' ? element.meta.diagramKey : null;
+    let key = stored ?? slugLabel(label);
+    if (!stored) {
+      const base = key;
+      let suffix = 2;
+      while (keys.has(key)) {
+        key = `${base}-${suffix}`;
+        suffix += 1;
+      }
+    }
+    keys.add(key);
+    nodes.push({
+      key,
+      label,
+      shape: element.type === 'ellipse' ? 'ellipse' : 'rectangle',
+    });
+    keyByElement.set(element.id as string, key);
+    const box = anchors.elementBounds(element);
+    if (box) centers.set(key, { x: box.x + box.width / 2, y: box.y + box.height / 2 });
+  }
+
+  const edges: DiagramEdgeSpec[] = [];
+  for (const element of elements) {
+    if (element.type !== 'line') continue;
+    const from = keyByElement.get(element.startBinding?.elementId);
+    const to = keyByElement.get(element.endBinding?.elementId);
+    if (!from || !to) continue;
+    edges.push({
+      from,
+      to,
+      label: elementLabel(element) ?? undefined,
+      arrow: (element.endArrowhead ?? 'solid') !== 'none',
+    });
+  }
+
+  return { direction: inferDirection(nodes, edges, centers), nodes, edges };
+}
+
+/** A semantic change to a diagram, addressed by node key or label. */
+export interface DiagramPatch {
+  addNodes?: DiagramInput['nodes'];
+  removeNodes?: string[];
+  renameNodes?: Array<{ node: string; label: string }>;
+  addEdges?: DiagramInput['edges'];
+  removeEdges?: Array<string[] | { from: string; to: string }>;
+  direction?: DiagramDirection;
+}
+
+export interface DiagramPatchResult {
+  /** Labels of nodes the patch removed (including nodes dropped for edges). */
+  removedNodes: string[];
+  /** `From → To` of edges the patch removed. */
+  removedEdges: string[];
+}
+
+/**
+ * Apply a patch to a spec in place. Every reference is by key or label, and an
+ * unknown or ambiguous reference is an error that names the candidates — the
+ * adapter never guesses which node was meant.
+ */
+export function patchSpec(spec: DiagramSpec, patch: DiagramPatch): DiagramPatchResult {
+  const nodes: DiagramNodeSpec[] = spec.nodes.map((node) => ({ ...node }));
+  let edges: DiagramEdgeSpec[] = spec.edges.map((edge) => ({ ...edge }));
+
+  const keyOf = (reference: string): string => {
+    const value = reference.trim();
+    if (nodes.some((node) => node.key === value)) return value;
+    const matches = nodes.filter((node) => node.label.toLowerCase() === value.toLowerCase());
+    if (matches.length === 1) return matches[0]!.key;
+    if (matches.length > 1) {
+      throw new Error(
+        `"${value}" is ambiguous: ${matches.map((node) => node.key).join(', ')}. Use the node ids.`,
+      );
+    }
+    const known = nodes.map((node) => `"${node.label}"`).join(', ');
+    throw new Error(`"${value}" matches no node. Nodes are: ${known || '(none)'}.`);
+  };
+
+  const labelOf = (key: string): string => nodes.find((node) => node.key === key)?.label ?? key;
+  const edgeText = (edge: DiagramEdgeSpec): string =>
+    `${labelOf(edge.from)} → ${labelOf(edge.to)}${edge.label ? ` (${edge.label})` : ''}`;
+  const labelTaken = (label: string, exceptKey?: string): boolean =>
+    nodes.some(
+      (node) => node.key !== exceptKey && node.label.toLowerCase() === label.toLowerCase(),
+    );
+
+  for (const node of normalizeSpec({ nodes: patch.addNodes ?? [], edges: [] }).nodes) {
+    if (nodes.some((candidate) => candidate.key === node.key)) {
+      throw new Error(`a node with id "${node.key}" already exists; pass a different id`);
+    }
+    if (labelTaken(node.label)) {
+      throw new Error(`a node labelled "${node.label}" already exists; labels are unique`);
+    }
+    nodes.push(node);
+  }
+
+  for (const rename of patch.renameNodes ?? []) {
+    const key = keyOf(rename.node);
+    const label = rename.label.trim();
+    if (!label) throw new Error('a rename needs a non-empty label');
+    if (labelTaken(label, key)) throw new Error(`another node is already labelled "${label}"`);
+    nodes.find((node) => node.key === key)!.label = label;
+  }
+
+  const removedNodes: string[] = [];
+  const removedEdges: string[] = [];
+
+  const drop = new Set((patch.removeNodes ?? []).map(keyOf));
+  if (drop.size > 0) {
+    for (const key of drop) removedNodes.push(labelOf(key));
+    // Collect the edge texts before the nodes leave, so the report uses labels.
+    const remaining: DiagramEdgeSpec[] = [];
+    for (const edge of edges) {
+      if (drop.has(edge.from) || drop.has(edge.to)) removedEdges.push(edgeText(edge));
+      else remaining.push(edge);
+    }
+    const kept = nodes.filter((node) => !drop.has(node.key));
+    nodes.length = 0;
+    nodes.push(...kept);
+    edges = remaining;
+  }
+
+  for (const edge of patch.addEdges ?? []) {
+    const parsed = Array.isArray(edge)
+      ? { from: edge[0] ?? '', to: edge[1] ?? '', label: edge[2], arrow: undefined }
+      : edge;
+    if (!parsed.from || !parsed.to) throw new Error('an edge needs from and to');
+    edges.push({
+      from: keyOf(parsed.from),
+      to: keyOf(parsed.to),
+      label: parsed.label || undefined,
+      arrow: Array.isArray(edge) ? undefined : (edge as { arrow?: boolean }).arrow,
+    });
+  }
+
+  for (const reference of patch.removeEdges ?? []) {
+    const from = keyOf(Array.isArray(reference) ? (reference[0] ?? '') : reference.from);
+    const to = keyOf(Array.isArray(reference) ? (reference[1] ?? '') : reference.to);
+    const before = edges.length;
+    edges = edges.filter((edge) => {
+      const match = edge.from === from && edge.to === to;
+      if (match) removedEdges.push(edgeText(edge));
+      return !match;
+    });
+    if (edges.length === before) {
+      throw new Error(`no edge from "${labelOf(from)}" to "${labelOf(to)}"`);
+    }
+  }
+
+  if (nodes.length === 0) {
+    throw new Error('edit_diagram cannot remove every node; delete the diagram instead');
+  }
+
+  spec.nodes = nodes;
+  spec.edges = edges;
+  if (patch.direction) spec.direction = patch.direction;
+  return { removedNodes, removedEdges };
 }

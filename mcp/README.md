@@ -132,8 +132,9 @@ the server also sends a short recipe as MCP `instructions`.
 |---|---|
 | `list_boards` | List accessible boards (auto-selects if exactly one) |
 | `create_board` | Create a board and select it |
-| `get_board` | Read the board snapshot (`summary: true` returns `{ id, type, label, bounds }` per element) |
+| `get_board` | Read the board snapshot (`summary: true` returns `{ id, type, label, bounds, groupId }` per element — a diagram's elements share a `groupId`) |
 | `create_diagram` | Author a whole diagram in one call |
+| `edit_diagram` | Change a diagram by node name (add, rename, remove, rewire) |
 | `import_mermaid` | Import a Mermaid flowchart instead |
 | `set_label` | Label an existing shape or connector (touch-ups) |
 
@@ -231,9 +232,39 @@ One call, meaning only. Both terse and explicit forms are accepted, and they mix
 - **Check the `outline` and `ranks` in the response** against what was asked; the
   layout is in `ranks`, not in coordinates you would have to read.
 - Every call returns a **`diagramId`**, stored as the group id of its elements.
-  Pass it back (with the complete new nodes/edges) to **regenerate the diagram in
-  place**: the old elements are replaced where the diagram currently sits, so
-  iterating never stacks duplicates or drifts down the board.
+  Element ids inside a diagram are deterministic (derived from the diagram id and
+  the node key), so regenerating keeps the identity of everything that stayed the
+  same and rewrites only what changed. A human with the board open keeps their
+  selection, and undo steps stay small.
+- Call `create_diagram` again with an existing `diagramId` to **replace** the
+  diagram wholesale — handy when the structure changed too much for an edit.
+
+### Editing a diagram
+
+Change an existing diagram by name — no ids, and no need to resend the whole
+thing:
+
+```jsonc
+// edit_diagram
+{
+  "boardId": "<board-id>",
+  "diagramId": "<from create_diagram>",
+  "renameNodes": [{ "node": "Transform", "label": "Normalize" }],
+  "addNodes": ["Publish"],
+  "addEdges": [["Archive", "Publish", "export"]],
+  "removeEdges": [["Client", "Mori server"]]
+}
+```
+
+- `addNodes`, `removeNodes`, `renameNodes`, `addEdges`, `removeEdges` and
+  `direction` are all optional; apply only what you mean.
+- Removing a node removes its edges too, and the response reports both
+  (`removedNodes`, `removedEdges`).
+- A rename keeps the node's key and therefore its element id.
+- Unknown or ambiguous names are errors that list the candidates, and a call that
+  changes nothing writes nothing (the response reports `removed`/`written`).
+- The flow direction is inferred from the existing layout unless you pass
+  `direction`.
 
 Back edges and same-rank pairs use auto anchoring; arrowheads default to on.
 
