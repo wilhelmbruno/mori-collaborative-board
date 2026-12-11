@@ -657,8 +657,8 @@ async function main() {
       `regeneration deletes only the elements it no longer produces (removed ${regenerated.removed})`,
     );
     assert(
-      regenerated.written === 1,
-      `regeneration writes only what changed (wrote ${regenerated.written})`,
+      regenerated.written < imported.nodes.length + imported.edges.length,
+      `regeneration does not rewrite every element (wrote ${regenerated.written} of ${imported.nodes.length + imported.edges.length})`,
     );
     assert(
       regenerated.origin.x === imported.origin.x && regenerated.origin.y === imported.origin.y,
@@ -688,6 +688,27 @@ async function main() {
     assert(
       clientNode && regeneratedBoard.elements.some((element) => element.id === clientNode.id),
       'unchanged nodes keep their element id',
+    );
+
+    // Idempotency, independent of how a layout tweak spaces things: the same
+    // spec again must write nothing at all.
+    const repeated = textResult(
+      await mcp.send('tools/call', {
+        name: 'import_mermaid',
+        arguments: {
+          boardId: board.id,
+          diagramId: imported.diagramId,
+          mermaid: [
+            'flowchart LR',
+            '  A[Client] -->|HTTPS| B(Server)',
+            '  B --> C((Storage))',
+          ].join('\n'),
+        },
+      }),
+    );
+    assert(
+      repeated.removed === 0 && repeated.written === 0,
+      `an identical regeneration writes nothing (wrote ${repeated.written}, removed ${repeated.removed})`,
     );
 
     // A diagram from before node keys were stored: strip `meta` so the diagram

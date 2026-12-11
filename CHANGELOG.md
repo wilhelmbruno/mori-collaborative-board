@@ -10,6 +10,8 @@ patch releases are additive or fixes.
 
 ## [Unreleased]
 
+## [0.4.2] — 2026-12-11
+
 ### Added
 
 - **Drag modifiers.** **Shift**+drag constrains a move to the nearest 45°
@@ -20,6 +22,13 @@ patch releases are additive or fixes.
   and a duplicate-drag is a single undo step. A Shift-click that never moves
   still toggles the element out of the selection, and both modifiers are listed
   in the in-app Shortcuts dialog.
+
+### Fixed
+
+- The MCP e2e's regeneration check no longer hardcodes how many elements a layout
+  tweak happens to rewrite (the 0.4.1 spacing change moved that number).
+  Idempotency is asserted by re-running an identical spec and expecting
+  `removed: 0, written: 0`, which does not depend on the layout.
 
 ## [0.4.1] — 2026-12-11
 
