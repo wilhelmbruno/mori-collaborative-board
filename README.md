@@ -191,7 +191,7 @@ Start with [`docs/architecture/overview.md`](docs/architecture/overview.md), the
 
 ## Versioning
 
-Releases follow [semantic versioning](https://semver.org/spec/v2.0.0.html) for the **product** — the git tag (`v0.4.0`), the container image, and the MCP package, which move together. See [`CHANGELOG.md`](CHANGELOG.md); the current release is **0.4.0**.
+Releases follow [semantic versioning](https://semver.org/spec/v2.0.0.html) for the **product** — the git tag (`v0.4.1`), the container image, and the MCP package, which move together. See [`CHANGELOG.md`](CHANGELOG.md); the current release is **0.4.1**.
 
 While the product is `0.x`, a minor bump may include breaking changes; patch releases are additive or fixes.
 

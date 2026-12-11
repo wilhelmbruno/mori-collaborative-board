@@ -10,6 +10,8 @@ patch releases are additive or fixes.
 
 ## [Unreleased]
 
+## [0.4.1] — 2026-12-11
+
 ### Changed
 
 - **MCP diagram layout spacing.** Rank and lane gaps now grow to fit connector
