@@ -10,6 +10,8 @@ patch releases are additive or fixes.
 
 ## [Unreleased]
 
+## [0.3.1] — 2026-12-11
+
 ### Changed
 
 - **Narrower, louder MCP contract** (aimed at weaker models that follow the
@@ -22,6 +24,13 @@ patch releases are additive or fixes.
   reporting a silent success. `mcp/README.md` now carries the connector
   contract, a canonical anchored-arrow example, side/anchor semantics and a
   verification step (`get_board` → both bindings present).
+
+### Upgrading
+
+- **Adapter callers must pass `boardId`** on mutating tools; `MORI_BOARD_ID` and
+  `use_board` now only resolve reads. Boards themselves, the wire protocol and
+  the board format are unchanged — no data migration, and existing boards,
+  tokens and image tags keep working.
 
 ## [0.3.0] — 2026-12-10
 

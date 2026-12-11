@@ -85,7 +85,7 @@ async function main(): Promise<void> {
     defaultBoardId: process.env.MORI_BOARD_ID,
   });
 
-  const server = new McpServer({ name: 'mori', version: '0.3.0' });
+  const server = new McpServer({ name: 'mori', version: '0.3.1' });
 
   /* ------------------------------- boards -------------------------------- */
 
