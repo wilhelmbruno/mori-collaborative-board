@@ -27,3 +27,6 @@ client/.playwright/
 
 # OS
 .DS_Store
+
+# Local agent handoff notes (never committed)
+.handoff/
