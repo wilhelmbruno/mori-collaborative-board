@@ -618,6 +618,8 @@ test('shortcuts dialog lists every keybinding and opens with "?"', async ({ page
   await expect(dialog.getByText('Group / ungroup')).toBeVisible();
   await expect(dialog.getByText('Bring to front')).toBeVisible();
   await expect(dialog.getByText('Send to back')).toBeVisible();
+  await expect(dialog.getByText('Constrain the move to 45° steps')).toBeVisible();
+  await expect(dialog.getByText('Duplicate instead of moving')).toBeVisible();
   await expect(dialog.getByText('Undo')).toBeVisible();
   // Tools come from the toolbar registry, so they are listed here too.
   await expect(dialog.getByText('Rectangle')).toBeVisible();

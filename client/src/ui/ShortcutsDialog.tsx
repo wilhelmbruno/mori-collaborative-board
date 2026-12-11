@@ -23,8 +23,14 @@ function modifierKey(): string {
   return /Mac|iPhone|iPad/.test(navigator.platform) ? 'Cmd' : 'Ctrl';
 }
 
+/** `Option` on Apple platforms, `Alt` elsewhere. */
+function altKey(): string {
+  return /Mac|iPhone|iPad/.test(navigator.platform) ? 'Option' : 'Alt';
+}
+
 export function ShortcutsDialog({ open, onOpenChange, tools }: ShortcutsDialogProps) {
   const mod = modifierKey();
+  const alt = altKey();
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -57,6 +63,8 @@ export function ShortcutsDialog({ open, onOpenChange, tools }: ShortcutsDialogPr
               <Row keys={['Click']}>Select</Row>
               <Row keys={['Shift', 'Click']}>Add to / remove from selection</Row>
               <Row keys={['Drag', 'empty space']}>Marquee select</Row>
+              <Row keys={['Shift', 'drag']}>Constrain the move to 45° steps</Row>
+              <Row keys={[alt, 'drag']}>Duplicate instead of moving</Row>
               <Row keys={['Delete']}>Delete (also Backspace)</Row>
               <Row keys={['G']}>Group / ungroup</Row>
               <Row keys={['+']}>Bring to front</Row>

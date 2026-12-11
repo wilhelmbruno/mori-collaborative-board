@@ -507,6 +507,31 @@ function distance(a: Point, b: Point): number {
   return Math.hypot(a.x - b.x, a.y - b.y);
 }
 
+/**
+ * Snap a drag delta to the nearest 45° direction (0°, 45°, 90°, …) and keep the
+ * distance travelled along it. Shift-drag: axis-aligned moves stay on the axis,
+ * and a rough diagonal becomes an exact one.
+ */
+function constrainToDirections(dx: number, dy: number): { dx: number; dy: number } {
+  if (dx === 0 && dy === 0) return { dx: 0, dy: 0 };
+  const step = Math.PI / 4;
+  const index = ((Math.round(Math.atan2(dy, dx) / step) % 8) + 8) % 8;
+  const diagonal = Math.SQRT1_2;
+  const directions: Array<[number, number]> = [
+    [1, 0],
+    [diagonal, diagonal],
+    [0, 1],
+    [-diagonal, diagonal],
+    [-1, 0],
+    [-diagonal, -diagonal],
+    [0, -1],
+    [diagonal, -diagonal],
+  ];
+  const [ux, uy] = directions[index]!;
+  const length = dx * ux + dy * uy;
+  return { dx: length * ux, dy: length * uy };
+}
+
 function distanceToSegment(p: Point, a: Point, b: Point): number {
   const dx = b.x - a.x;
   const dy = b.y - a.y;
@@ -882,6 +907,12 @@ export class BoardCanvas {
   private additive = false;
   private selected = new Set<string>();
   private dragOrigin = new Map<string, Element>();
+  /** Alt was held when the drag started: duplicate the selection on first move. */
+  private pendingDuplicate = false;
+  /** Ids a Shift-click would toggle off; applied on release only if it was a click. */
+  private pendingShiftDeselect: string[] | null = null;
+  /** The delta the current move actually applied, after Shift constraints. */
+  private appliedDelta = { x: 0, y: 0 };
   private clipboard: Element[] = [];
   private pasteCount = 0;
   private inlineEditor: HTMLTextAreaElement | null = null;
@@ -942,6 +973,9 @@ export class BoardCanvas {
       // longer describes this board, so drop it instead of letting it swallow
       // whatever happens next.
       this.pendingCheckpoint = null;
+      this.pendingDuplicate = false;
+      this.pendingShiftDeselect = null;
+      this.appliedDelta = { x: 0, y: 0 };
     }
     this.render();
     this.settle();
@@ -1516,28 +1550,46 @@ export class BoardCanvas {
     this.pasteCount += 1;
     this.checkpoint();
     const offset = 12 * this.pasteCount;
+    const pasted = this.cloneElements(this.clipboard, offset, offset);
+
+    this.board.elements.push(...pasted);
+    this.selected = new Set(pasted.map((e) => e.id));
+    // Resolve attachments on pasted connectors (a bound end snaps back to its
+    // target; a target copied in the same batch was already offset with it).
+    this.reflowConnectors();
+    const ids = new Set(pasted.map((e) => e.id));
+    this.render();
+    this.handlers.onUpdate(this.board.elements.filter((e) => ids.has(e.id)));
+    this.commitCheckpoint();
+  }
+
+  /**
+   * Deep-clone elements with fresh ids, remapped group ids, and bindings that
+   * follow copies made in the same batch. A binding to something outside the
+   * batch keeps pointing at the original. Clones are offset by (dx, dy); new
+   * groups are registered on the board.
+   */
+  private cloneElements(sources: readonly Element[], dx: number, dy: number): Element[] {
     const groupMap = new Map<string, string>();
     const idMap = new Map<string, string>();
-    const pasted: Element[] = [];
+    const clones: Element[] = [];
 
-    for (const source of this.clipboard) {
+    for (const source of sources) {
       const clone = JSON.parse(JSON.stringify(source)) as Element;
       clone.id = crypto.randomUUID();
       idMap.set(source.id, clone.id);
       if (clone.groupId) {
-        let newGroup = groupMap.get(clone.groupId);
-        if (!newGroup) {
-          newGroup = crypto.randomUUID();
-          groupMap.set(clone.groupId, newGroup);
+        let group = groupMap.get(clone.groupId);
+        if (!group) {
+          group = crypto.randomUUID();
+          groupMap.set(clone.groupId, group);
         }
-        clone.groupId = newGroup;
+        clone.groupId = group;
       }
-      pasted.push(translateElement(clone, offset, offset));
+      clones.push(translateElement(clone, dx, dy));
     }
 
-    // Attachments to elements that were copied along move to the copies; an
-    // endpoint attached to something outside the clipboard keeps that target.
-    for (const element of pasted) {
+    for (const element of clones) {
       if (element.type !== 'line') continue;
       const remap = (binding: ConnectorBinding | undefined) => {
         const nextId = binding ? idMap.get(binding.elementId) : undefined;
@@ -1549,22 +1601,16 @@ export class BoardCanvas {
       if (end) element.endBinding = end;
     }
 
-    if (!this.board.groups) this.board.groups = [];
-    for (const groupId of groupMap.values()) {
-      if (!this.board.groups.some((g) => g.id === groupId)) {
-        this.board.groups.push({ id: groupId });
+    if (groupMap.size > 0) {
+      if (!this.board.groups) this.board.groups = [];
+      for (const groupId of groupMap.values()) {
+        if (!this.board.groups.some((group) => group.id === groupId)) {
+          this.board.groups.push({ id: groupId });
+        }
       }
     }
 
-    this.board.elements.push(...pasted);
-    this.selected = new Set(pasted.map((e) => e.id));
-    // Resolve attachments on pasted connectors (a bound end snaps back to its
-    // target; a target copied in the same batch was already offset with it).
-    this.reflowConnectors();
-    const ids = new Set(pasted.map((e) => e.id));
-    this.render();
-    this.handlers.onUpdate(this.board.elements.filter((e) => ids.has(e.id)));
-    this.commitCheckpoint();
+    return clones;
   }
 
   private onDoubleClick = (event: MouseEvent): void => {
@@ -1983,9 +2029,12 @@ export class BoardCanvas {
     }
 
     const groupIds = this.groupOf(hit);
+    this.pendingShiftDeselect = null;
     if (event.shiftKey) {
       if (this.selected.has(hit.id)) {
-        for (const id of groupIds) this.selected.delete(id);
+        // Do not toggle yet: Shift-drag is a constrained move, while a Shift
+        // click with no movement toggles the element out. Decide on release.
+        this.pendingShiftDeselect = groupIds;
       } else {
         for (const id of groupIds) this.selected.add(id);
       }
@@ -1998,6 +2047,10 @@ export class BoardCanvas {
       this.mode = 'move';
       this.start = point;
       this.current = point;
+      // Alt-drag duplicates instead of moving the originals; the clones are
+      // created on the first move, so an Alt-click stays a no-op.
+      this.pendingDuplicate = event.altKey;
+      this.appliedDelta = { x: 0, y: 0 };
       this.dragOrigin.clear();
       for (const element of this.board.elements) {
         if (this.selected.has(element.id)) this.dragOrigin.set(element.id, element);
@@ -2045,12 +2098,14 @@ export class BoardCanvas {
       this.anchorTargetId = resolved.targetId;
       this.anchorPreview = resolved.targetId ? resolved.to : null;
     }
-    if (this.mode === 'move') this.applyMove(point);
+    if (this.mode === 'move') this.applyMove(point, event.shiftKey);
     else if (this.mode === 'resize') this.applyResize(point, event.shiftKey);
     this.render();
   };
 
   private onUp = (event: MouseEvent): void => {
+    const moved =
+      this.mode === 'move' && (this.appliedDelta.x !== 0 || this.appliedDelta.y !== 0);
     if (this.mode === 'draw') this.finishDraw();
     else if (this.mode === 'move') this.finishMove();
     else if (this.mode === 'marquee') this.finishMarquee();
@@ -2062,6 +2117,15 @@ export class BoardCanvas {
         this.toolEvent(event, this.toPoint(event)),
       );
     }
+
+    // A Shift-click that never moved is a selection toggle; a Shift-drag was a
+    // constrained move instead, so the element stays selected.
+    if (this.pendingShiftDeselect && !moved) {
+      for (const id of this.pendingShiftDeselect) this.selected.delete(id);
+    }
+    this.pendingShiftDeselect = null;
+    this.pendingDuplicate = false;
+    this.appliedDelta = { x: 0, y: 0 };
 
     this.commitCheckpoint();
     this.anchorTargetId = null;
@@ -2106,10 +2170,17 @@ export class BoardCanvas {
     }
   }
 
-  private applyMove(point: Point): void {
+  private applyMove(point: Point, constrain: boolean): void {
     if (!this.start) return;
-    const dx = point.x - this.start.x;
-    const dy = point.y - this.start.y;
+    let dx = point.x - this.start.x;
+    let dy = point.y - this.start.y;
+    if (constrain) ({ dx, dy } = constrainToDirections(dx, dy));
+
+    // Alt-drag: clone the selection (in place) on the first real movement and
+    // drag the clones from then on. The originals never move.
+    if (this.pendingDuplicate && (dx !== 0 || dy !== 0)) this.duplicateSelection();
+
+    this.appliedDelta = { x: dx, y: dy };
     for (const [id, origin] of this.dragOrigin) {
       const idx = this.board.elements.findIndex((e) => e.id === id);
       if (idx >= 0) this.board.elements[idx] = translateElement(origin, dx, dy);
@@ -2118,11 +2189,27 @@ export class BoardCanvas {
     this.reflowConnectors();
   }
 
+  /**
+   * Alt-drag: replace the drag set with fresh clones of the selection, leaving
+   * the originals where they are. The caller's checkpoint makes this part of the
+   * same undo step as the move.
+   */
+  private duplicateSelection(): void {
+    this.pendingDuplicate = false;
+    const sources = this.selectedElements();
+    if (sources.length === 0) return;
+    const clones = this.cloneElements(sources, 0, 0);
+    this.board.elements.push(...clones);
+    this.selected = new Set(clones.map((element) => element.id));
+    this.dragOrigin.clear();
+    for (const element of clones) this.dragOrigin.set(element.id, element);
+    this.reflowConnectors();
+    this.render();
+  }
+
   private finishMove(): void {
-    if (!this.start || !this.current) return;
-    const dx = this.current.x - this.start.x;
-    const dy = this.current.y - this.start.y;
-    if (dx === 0 && dy === 0) return;
+    const { x: dx, y: dy } = this.appliedDelta;
+    if (!this.start || !this.current || (dx === 0 && dy === 0)) return;
     const moved: Element[] = [];
     for (const id of this.dragOrigin.keys()) {
       const element = this.board.elements.find((e) => e.id === id);

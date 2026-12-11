@@ -10,6 +10,17 @@ patch releases are additive or fixes.
 
 ## [Unreleased]
 
+### Added
+
+- **Drag modifiers.** **Shift**+drag constrains a move to the nearest 45°
+  direction (0°, 45°, 90°, …) and keeps the distance travelled along it, so a
+  rough diagonal becomes an exact one. **Alt/Option**+drag duplicates the
+  selection and drags the copy, leaving the originals in place; the duplicate is
+  created on the first movement, so an Alt-click stays a no-op. The two combine,
+  and a duplicate-drag is a single undo step. A Shift-click that never moves
+  still toggles the element out of the selection, and both modifiers are listed
+  in the in-app Shortcuts dialog.
+
 ## [0.4.1] — 2026-12-11
 
 ### Changed
