@@ -156,11 +156,16 @@ npm install -g "$TARBALL"
 # No global install? Download once and run it from the cache instead:
 curl -fLO "$TARBALL"
 npm exec --yes --package="$PWD/mori-mcp.tgz" -- mori-mcp
+
+# Or install into a directory you choose (no PATH changes at all):
+DEST="$HOME/.local/share/mori-mcp"
+npm install --prefix "$DEST" "$TARBALL"
+# → the binary is "$DEST/node_modules/.bin/mori-mcp"
 ```
 
 The installed package provides the `mori-mcp` binary (`dist/index.js`). Point the
 agent host at it and pass the environment below — e.g. for Zed (after the global
-install above):
+install above; use the absolute path if you installed into a custom directory):
 
 ```jsonc
 {

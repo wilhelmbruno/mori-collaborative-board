@@ -38,6 +38,10 @@ npm install -g "$MORI_URL/downloads/mori-mcp.tgz"
 # or run it without a global install
 curl -fLO "$MORI_URL/downloads/mori-mcp.tgz"
 npm exec --yes --package="$PWD/mori-mcp.tgz" -- mori-mcp
+
+# or install into a directory of your choosing
+npm install --prefix "$HOME/.local/share/mori-mcp" "$MORI_URL/downloads/mori-mcp.tgz"
+# → $HOME/.local/share/mori-mcp/node_modules/.bin/mori-mcp
 ```
 
 The full walkthrough (including what the URL serves after an upgrade) is in
