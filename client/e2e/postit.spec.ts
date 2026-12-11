@@ -168,6 +168,48 @@ test('shift keeps the note square', async ({ page }) => {
     .toEqual({ width: 160, height: 160 });
 });
 
+test('editing and clearing the label keeps the folded corner', async ({ page }) => {
+  await page.goto('/?as=postit-relabel');
+  await page.getByRole('button', { name: 'Post-it note' }).click();
+
+  const box = await canvasBox(page);
+  await drawNote(page, box, { x: 200, y: 200 }, { x: 460, y: 400 });
+  const editor = page.locator('textarea');
+  await expect(editor).toBeVisible();
+  await editor.fill('One');
+  await editor.press('Enter');
+  await expect(editor).toHaveCount(0);
+
+  // Re-open the note and change its text.
+  await page.mouse.dblclick(box.x + 240, box.y + 240);
+  await expect(editor).toBeVisible();
+  await editor.fill('Two');
+  await editor.press('Enter');
+  await expect(editor).toHaveCount(0);
+
+  // Deselect so resize handles cannot cover the corner, then look.
+  await page.mouse.click(box.x + 700, box.y + 600);
+  expect(await pixelAt(page, { x: box.x + 450, y: box.y + 208 })).toBe('#ffffff');
+  expect(await pixelAt(page, { x: box.x + 230, y: box.y + 330 })).toBe('#fff3bf');
+
+  // Blank the label: the note must stay a note.
+  await page.mouse.dblclick(box.x + 240, box.y + 240);
+  await expect(editor).toBeVisible();
+  await editor.fill('');
+  await editor.press('Enter');
+  await expect(editor).toHaveCount(0);
+
+  await expect
+    .poll(async () => {
+      const note = (await boardElements(page)).find((element) => element.type === 'rectangle');
+      return note ? { marker: note.meta?.extension, text: note.text ?? null } : null;
+    })
+    .toEqual({ marker: 'postit', text: null });
+
+  await page.mouse.click(box.x + 700, box.y + 600);
+  expect(await pixelAt(page, { x: box.x + 450, y: box.y + 208 })).toBe('#ffffff');
+});
+
 test('a pasted note keeps its note marker', async ({ page }) => {
   await page.goto('/?as=postit-paste');
   await page.getByRole('button', { name: 'Post-it note' }).click();

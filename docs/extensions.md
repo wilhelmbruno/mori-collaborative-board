@@ -253,6 +253,14 @@ with a folded corner that opens its editor on drop.
 
 - An extension renderer that throws falls back to the default body (and logs to
   the console), so a broken plugin cannot blank the board.
+- **`meta` needs a server that knows the field** (Mori 0.4 and later). Deploy the
+  server before shipping a plugin that relies on it: an older server treats
+  `meta` as an unknown field and drops it silently, so the element loses its
+  custom look as soon as the server echoes your edit back. Same server-first rule
+  as the other additive element fields.
+- An element whose `meta` was lost cannot be recognised afterwards — the tag is
+  the only thing that says "this is a note". Recreate such elements (or restore
+  the tag with `update_element`).
 - PNG export renders through the same canvas code, so custom shapes appear in
   the image. The **draw.io** export maps element types to draw.io shapes and does
   not know about extension looks — a custom rectangle exports as a plain

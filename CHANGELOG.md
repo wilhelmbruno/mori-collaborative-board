@@ -27,6 +27,13 @@ patch releases are additive or fixes.
     inline label editor from a tool, and get theme-correct colors for custom
     rendering.
 
+### Upgrading
+
+- **Deploy the server first.** `meta` is additive, but a server that predates it
+  drops the field silently (unknown fields are not persisted), so an existing
+  client would lose the element's custom look on the first edit. Upgrade the
+  server before the client, as with the other additive element fields.
+
 ## [0.3.1] — 2026-12-11
 
 ### Changed
