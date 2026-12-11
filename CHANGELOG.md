@@ -10,6 +10,8 @@ patch releases are additive or fixes.
 
 ## [Unreleased]
 
+## [0.4.0] — 2026-12-11
+
 ### Changed
 
 - **The MCP now defaults to a diagramming surface.** `MORI_MCP_MODE=diagram` (the
