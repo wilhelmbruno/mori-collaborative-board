@@ -448,6 +448,7 @@ mod tests {
                     rotation: 0.0,
                     stroke: None,
                     fill: None,
+                    meta: None,
                     group_id: None,
                 },
                 bounds: crate::model::Bounds {

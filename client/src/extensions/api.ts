@@ -54,6 +54,18 @@ export interface ToolContext {
   setTool(tool: string): void;
   /** Schedule a canvas redraw after changing internal preview state. */
   requestRender(): void;
+  /**
+   * Open the inline label editor for an existing shape or connector, e.g. right
+   * after creating it so the user can type immediately.
+   */
+  editLabel(id: string): void;
+  /**
+   * Theme-correct fill color: light fills are dimmed on the dark canvas exactly
+   * like Mori paints them. Use it in `drawShape`/`drawOverlay`.
+   */
+  themeFill(color: string): string;
+  /** Theme-correct stroke/text color (dark ink is lightened on the dark canvas). */
+  themeStroke(color: string): string;
 }
 
 /**
@@ -94,6 +106,21 @@ export interface MoriExtension {
   menuItems?: MenuItemExtension[];
   tools?: ToolExtension[];
   palette?: PaletteOverride;
+  /**
+   * Paint the body (fill and outline) of a rectangle or ellipse this extension
+   * owns. Return `true` to replace Mori's default body; the label, selection and
+   * handles are still drawn by Mori.
+   *
+   * Ownership is declared by the element itself: set
+   * `element.meta.extension` to this extension's `id` when you create it. That
+   * marker is persisted verbatim by the server, so the element keeps its custom
+   * look after reloads, undo/redo and copy/paste.
+   */
+  drawShape?(
+    ctx: CanvasRenderingContext2D,
+    element: Element,
+    context: ToolContext,
+  ): boolean;
 }
 
 /** Identity helper that gives plugin files type-checking and autocomplete. */

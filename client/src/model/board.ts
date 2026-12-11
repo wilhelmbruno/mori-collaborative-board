@@ -9,6 +9,13 @@
 /** A stable, unique element/group id. */
 export type Id = string;
 
+/**
+ * Extension-owned element metadata, persisted verbatim by the server. By
+ * convention `meta.extension` names the extension that owns the element's
+ * appearance (it may render the element itself).
+ */
+export type ElementMeta = Record<string, unknown>;
+
 /** A 2D point in board coordinates. */
 export interface Point {
   x: number;
@@ -107,6 +114,11 @@ export interface ElementBase {
   fill?: Fill;
   text?: TextStyle;
   groupId?: Id;
+  /**
+   * Opaque, extension-owned metadata. Mori stores and returns it verbatim and
+   * never interprets it; see `docs/extensions.md`.
+   */
+  meta?: ElementMeta;
 }
 
 /** Geometry shared by bounding-box shapes. */

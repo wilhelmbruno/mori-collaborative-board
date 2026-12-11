@@ -17,7 +17,7 @@ import type {
 import type { Tool, BuiltInTool } from './tools';
 import { isBuiltInTool } from './tools';
 import type { ToolContext, ToolExtension, ToolPointerEvent } from './extensions/api';
-import { getToolExtension } from './extensions/registry';
+import { getExtension, getToolExtension } from './extensions/registry';
 import {
   CANVAS_BACKGROUND,
   HANDLE_FILL,
@@ -1645,6 +1645,12 @@ export class BoardCanvas {
     });
   }
 
+  /** Open the inline label editor for an element (used by extension tools). */
+  beginLabelEdit(id: string): void {
+    const element = this.board.elements.find((candidate) => candidate.id === id);
+    if (element) this.editLabel(element);
+  }
+
   /** Edit a shape/connector label inline; clearing removes the label. */
   private editLabel(element: Element): void {
     if (
@@ -2234,6 +2240,9 @@ export class BoardCanvas {
       },
       setTool: (tool) => this.handlers.onToolChange?.(tool),
       requestRender: () => this.render(),
+      editLabel: (id) => this.beginLabelEdit(id),
+      themeFill: (color) => transformFill(color, this.canvasTheme),
+      themeStroke: (color) => transformStroke(color, this.canvasTheme),
     };
   }
 
@@ -2476,28 +2485,32 @@ export class BoardCanvas {
     ctx.save();
     switch (element.type) {
       case 'rectangle': {
-        this.fillBox(element);
-        ctx.lineWidth = element.stroke?.width ?? 2;
-        ctx.strokeStyle = this.themeStroke(element.stroke?.color);
-        ctx.strokeRect(element.x, element.y, element.width, element.height);
+        if (!this.drawExtensionShape(element)) {
+          this.fillBox(element);
+          ctx.lineWidth = element.stroke?.width ?? 2;
+          ctx.strokeStyle = this.themeStroke(element.stroke?.color);
+          ctx.strokeRect(element.x, element.y, element.width, element.height);
+        }
         if (element.text && !this.isHidingLabel(element.id)) {
           this.drawLabel(element.text, element);
         }
         break;
       }
       case 'ellipse': {
-        const rx = Math.abs(element.width / 2);
-        const ry = Math.abs(element.height / 2);
-        ctx.beginPath();
-        ctx.ellipse(element.x + element.width / 2, element.y + element.height / 2, rx, ry, 0, 0, Math.PI * 2);
-        const color = this.themeFill(element.fill);
-        if (color) {
-          ctx.fillStyle = color;
-          ctx.fill();
+        if (!this.drawExtensionShape(element)) {
+          const rx = Math.abs(element.width / 2);
+          const ry = Math.abs(element.height / 2);
+          ctx.beginPath();
+          ctx.ellipse(element.x + element.width / 2, element.y + element.height / 2, rx, ry, 0, 0, Math.PI * 2);
+          const color = this.themeFill(element.fill);
+          if (color) {
+            ctx.fillStyle = color;
+            ctx.fill();
+          }
+          ctx.lineWidth = element.stroke?.width ?? 2;
+          ctx.strokeStyle = this.themeStroke(element.stroke?.color);
+          ctx.stroke();
         }
-        ctx.lineWidth = element.stroke?.width ?? 2;
-        ctx.strokeStyle = this.themeStroke(element.stroke?.color);
-        ctx.stroke();
         if (element.text && !this.isHidingLabel(element.id)) {
           this.drawLabel(element.text, element);
         }
@@ -2547,6 +2560,25 @@ export class BoardCanvas {
     if (color) {
       this.ctx.fillStyle = color;
       this.ctx.fillRect(element.x, element.y, element.width, element.height);
+    }
+  }
+
+  /**
+   * Let an extension paint an element's body (fill and outline). Ownership is
+   * the element's own `meta.extension`, so a custom look is data rather than
+   * tool state: it survives reloads, undo/redo and copy/paste. A renderer that
+   * throws falls back to the default body instead of breaking the frame.
+   */
+  private drawExtensionShape(element: Element): boolean {
+    const owner = element.meta?.extension;
+    if (typeof owner !== 'string') return false;
+    const render = getExtension(owner)?.drawShape;
+    if (!render) return false;
+    try {
+      return render(this.ctx, element, this.toolContext());
+    } catch (error) {
+      console.error(`extension "${owner}" could not draw element ${element.id}`, error);
+      return false;
     }
   }
 

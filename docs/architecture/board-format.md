@@ -58,6 +58,12 @@ All elements share a base shape:
 - `stroke`, `fill` — style objects above.
 - `text` — optional embedded label (see Text below) or `null`.
 - `groupId` — optional group membership (see Grouping and z-order).
+- `meta` — optional JSON object owned by **client extensions**. Mori never
+  interprets it; the server stores and returns it verbatim. By convention
+  `meta.extension` names the extension that owns the element's appearance (an
+  extension can render such elements itself). Keep it small: it is part of every
+  stored element and every broadcast edit. A document without `meta` is
+  unchanged, so this is additive within format v1.
 
 ```json
 {

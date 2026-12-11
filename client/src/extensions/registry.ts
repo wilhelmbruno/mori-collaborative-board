@@ -50,6 +50,11 @@ export function getToolExtension(id: string): ToolExtension | undefined {
   return toolExtensions.find((tool) => tool.id === id);
 }
 
+/** Find a loaded extension by id (used for element renderers). */
+export function getExtension(id: string): MoriExtension | undefined {
+  return extensions.find((extension) => extension.id === id);
+}
+
 /**
  * Resolve palette overrides. When several extensions provide a palette, the
  * last one in id order wins for each list.

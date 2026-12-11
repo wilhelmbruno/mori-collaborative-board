@@ -338,6 +338,7 @@ mod tests {
                 rotation: 0.0,
                 stroke: None,
                 fill: None,
+                meta: None,
                 group_id: group.map(str::to_string),
             },
             bounds: Bounds {

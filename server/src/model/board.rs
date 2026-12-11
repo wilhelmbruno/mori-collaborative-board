@@ -219,6 +219,11 @@ pub struct ElementBase {
     pub stroke: Option<Stroke>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fill: Option<Fill>,
+    /// Opaque, extension-owned metadata. Mori never interprets it; it is stored
+    /// and returned verbatim so a client extension can tag the elements it
+    /// renders itself (see `docs/extensions.md`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub meta: Option<serde_json::Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub group_id: Option<Id>,
 }
@@ -333,6 +338,46 @@ mod tests {
     use super::*;
 
     #[test]
+    fn round_trips_extension_meta_verbatim() {
+        let json = serde_json::json!({
+            "type": "rectangle",
+            "id": "n1",
+            "x": 0.0,
+            "y": 0.0,
+            "width": 10.0,
+            "height": 10.0,
+            "meta": { "extension": "postit", "nested": [1, 2] }
+        });
+        let element: Element = serde_json::from_value(json).expect("element parses");
+        let stored = serde_json::to_value(&element).expect("element serialises");
+        assert_eq!(stored["meta"]["extension"], "postit");
+        assert_eq!(stored["meta"]["nested"][1], 2);
+    }
+
+    #[test]
+    fn elements_without_meta_serialise_without_the_field() {
+        let element = Element::Rectangle(Rectangle {
+            base: ElementBase {
+                id: "r1".to_string(),
+                rotation: 0.0,
+                stroke: None,
+                fill: None,
+                meta: None,
+                group_id: None,
+            },
+            bounds: Bounds {
+                x: 0.0,
+                y: 0.0,
+                width: 10.0,
+                height: 10.0,
+            },
+            text: None,
+        });
+        let stored = serde_json::to_value(&element).expect("element serialises");
+        assert!(stored.get("meta").is_none());
+    }
+
+    #[test]
     fn round_trips_a_connector_binding() {
         let line = Element::Line(Line {
             base: ElementBase {
@@ -340,6 +385,7 @@ mod tests {
                 rotation: 0.0,
                 stroke: None,
                 fill: None,
+                meta: None,
                 group_id: None,
             },
             points: [Point { x: 10.0, y: 20.0 }, Point { x: 210.0, y: 120.0 }],
@@ -388,6 +434,7 @@ mod tests {
                             color: "#fff3bf".to_string(),
                             opacity: 1.0,
                         }),
+                        meta: None,
                         group_id: Some("g1".to_string()),
                     },
                     bounds: Bounds {
@@ -412,6 +459,7 @@ mod tests {
                         rotation: 0.0,
                         stroke: None,
                         fill: None,
+                        meta: None,
                         group_id: None,
                     },
                     points: [Point { x: 0.0, y: 0.0 }, Point { x: 300.0, y: 200.0 }],
@@ -442,6 +490,7 @@ mod tests {
                 rotation: 0.0,
                 stroke: None,
                 fill: None,
+                meta: None,
                 group_id: None,
             },
             x: 10.0,
