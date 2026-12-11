@@ -31,10 +31,24 @@ export interface DiagramEdgeSpec {
   arrow?: boolean;
 }
 
+/**
+ * A named group of nodes. Mori groups are flat (one group id per element), so a
+ * container gives its member nodes their own group id and adds a visible label
+ * above their bounding box. A node belongs to at most one container.
+ */
+export interface DiagramContainerSpec {
+  /** Stable key (not the group id); survives a label change. */
+  key: string;
+  label: string;
+  /** Member node keys, in declaration order. */
+  nodes: string[];
+}
+
 export interface DiagramSpec {
   direction: DiagramDirection;
   nodes: DiagramNodeSpec[];
   edges: DiagramEdgeSpec[];
+  containers: DiagramContainerSpec[];
 }
 
 /**
@@ -45,6 +59,7 @@ export interface DiagramInput {
   direction?: DiagramDirection;
   nodes: Array<string | { id?: string; label: string; shape?: DiagramShape }>;
   edges?: Array<string[] | { from: string; to: string; label?: string; arrow?: boolean }>;
+  containers?: Array<{ id?: string; label: string; nodes: string[] }>;
 }
 
 /** A key derived from a label: `Socket handler` -> `socket-handler`. */
@@ -130,7 +145,46 @@ export function normalizeSpec(input: DiagramInput): DiagramSpec {
     };
   });
 
-  return { direction: input.direction ?? 'right', nodes, edges };
+  const containers: DiagramContainerSpec[] = [];
+  const containerKeys = new Set<string>();
+  const containerLabels = new Set<string>();
+  const containerOf = new Map<string, string>();
+  for (const container of input.containers ?? []) {
+    const label = container.label.trim();
+    if (!label) throw new Error('every container needs a non-empty label');
+    const folded = label.toLowerCase();
+    if (containerLabels.has(folded)) throw new Error(`duplicate container label "${label}"`);
+    containerLabels.add(folded);
+
+    const explicit = container.id?.trim();
+    let key = explicit || slugLabel(label);
+    if (containerKeys.has(key)) {
+      if (explicit) throw new Error(`duplicate container id "${key}"`);
+      let suffix = 2;
+      while (containerKeys.has(`${key}-${suffix}`)) suffix += 1;
+      key = `${key}-${suffix}`;
+    }
+    containerKeys.add(key);
+
+    const members: string[] = [];
+    for (const reference of container.nodes ?? []) {
+      const nodeKey = resolve(reference);
+      const previous = containerOf.get(nodeKey);
+      if (previous && previous !== key) {
+        throw new Error(
+          `node "${reference}" is in more than one container ("${previous}", "${key}")`,
+        );
+      }
+      if (!members.includes(nodeKey)) members.push(nodeKey);
+      containerOf.set(nodeKey, key);
+    }
+    if (members.length === 0) {
+      throw new Error(`container "${label}" needs at least one node`);
+    }
+    containers.push({ key, label, nodes: members });
+  }
+
+  return { direction: input.direction ?? 'right', nodes, edges, containers };
 }
 
 export interface DiagramBounds {
@@ -140,10 +194,24 @@ export interface DiagramBounds {
   height: number;
 }
 
+export const DIAGRAM_META_ID = 'diagramId';
+export const CONTAINER_META_KEY = 'diagramContainerKey';
+export const CONTAINER_META_LABEL = 'diagramContainerLabel';
+export const CONTAINER_LABEL_KIND = 'diagram-container-label';
+
+export interface DiagramContainerResult {
+  key: string;
+  label: string;
+  groupId: string;
+  labelElement: ElementRecord;
+  nodes: string[];
+}
+
 export interface DiagramResult {
   elements: ElementRecord[];
   nodes: Map<string, ElementRecord>;
   edges: ElementRecord[];
+  containers: Map<string, DiagramContainerResult>;
   bounds: DiagramBounds;
   /** Node keys grouped by rank (layer along the flow), in declaration order. */
   ranks: string[][];
@@ -234,6 +302,27 @@ export function buildDiagram(
     }
   }
 
+  const containerOf = new Map<string, DiagramContainerSpec>();
+  for (const container of spec.containers) {
+    if (container.nodes.length === 0) {
+      throw new Error(`container "${container.label}" needs at least one node`);
+    }
+    for (const key of container.nodes) {
+      if (!seen.has(key)) {
+        throw new Error(
+          `container "${container.label}" references an unknown node: ${key}`,
+        );
+      }
+      if (containerOf.has(key)) {
+        throw new Error(
+          `node "${key}" is in more than one container ` +
+            `("${containerOf.get(key)?.label}", "${container.label}")`,
+        );
+      }
+      containerOf.set(key, container);
+    }
+  }
+
   const keys = spec.nodes.map((node) => node.key);
   const rank = assignRanks(keys, spec.edges);
   const sizes = new Map(spec.nodes.map((node) => [node.key, measureNode(node.label)]));
@@ -296,25 +385,78 @@ export function buildDiagram(
   }
   const offsetX = Math.round(origin.x - minX);
   const offsetY = Math.round(origin.y - minY);
+  const width = maxX - minX;
+  const height = maxY - minY;
   for (const [key, box] of boxes) {
     boxes.set(key, { ...box, x: box.x + offsetX, y: box.y + offsetY });
   }
+  minX = origin.x;
+  minY = origin.y;
+  maxX = origin.x + width;
+  maxY = origin.y + height;
 
   const nodes = new Map<string, ElementRecord>();
   for (const node of spec.nodes) {
     const box = boxes.get(node.key);
     if (!box) continue;
     const create = node.shape === 'ellipse' ? shapes.ellipse : shapes.rectangle;
-    nodes.set(
-      node.key,
-      create({
-        x: Math.round(box.x),
-        y: Math.round(box.y),
-        width: Math.round(box.width),
-        height: Math.round(box.height),
-        text: node.label,
-      }),
-    );
+    const element = create({
+      x: Math.round(box.x),
+      y: Math.round(box.y),
+      width: Math.round(box.width),
+      height: Math.round(box.height),
+      text: node.label,
+    });
+    const container = containerOf.get(node.key);
+    if (container) {
+      element.meta = {
+        ...(element.meta ?? {}),
+        [CONTAINER_META_KEY]: container.key,
+        [CONTAINER_META_LABEL]: container.label,
+      };
+    }
+    nodes.set(node.key, element);
+  }
+
+  // A container is a group plus a visible label. The label is a text element
+  // above the member boxes, grouped with them so selecting the group includes it.
+  const containers = new Map<string, DiagramContainerResult>();
+  const containerLabels: ElementRecord[] = [];
+  for (const container of spec.containers) {
+    const memberBoxes = container.nodes
+      .map((key) => boxes.get(key))
+      .filter((box): box is Box => !!box);
+    if (memberBoxes.length === 0) continue;
+    const left = Math.min(...memberBoxes.map((box) => box.x));
+    const top = Math.min(...memberBoxes.map((box) => box.y));
+    const labelElement = shapes.text({
+      x: Math.round(left),
+      y: Math.round(top - 30),
+      text: container.label,
+      fontSize: 18,
+    });
+    labelElement.meta = {
+      ...(labelElement.meta ?? {}),
+      [CONTAINER_META_KEY]: container.key,
+      [CONTAINER_META_LABEL]: container.label,
+      kind: CONTAINER_LABEL_KIND,
+    };
+    containerLabels.push(labelElement);
+    containers.set(container.key, {
+      key: container.key,
+      label: container.label,
+      groupId: '',
+      labelElement,
+      nodes: [...container.nodes],
+    });
+
+    const labelBounds = anchors.elementBounds(labelElement);
+    if (labelBounds) {
+      minX = Math.min(minX, labelBounds.x);
+      minY = Math.min(minY, labelBounds.y);
+      maxX = Math.max(maxX, labelBounds.x + labelBounds.width);
+      maxY = Math.max(maxY, labelBounds.y + labelBounds.height);
+    }
   }
 
   const edges: ElementRecord[] = [];
@@ -350,13 +492,14 @@ export function buildDiagram(
   }
 
   return {
-    elements: [...nodes.values(), ...edges],
+    elements: [...nodes.values(), ...containerLabels, ...edges],
     nodes,
     edges,
+    containers,
     ranks: orderedRanks.map((value) => lanes.get(value) ?? []),
     bounds: {
-      x: Math.round(origin.x),
-      y: Math.round(origin.y),
+      x: Math.round(minX),
+      y: Math.round(minY),
       width: Math.round(maxX - minX),
       height: Math.round(maxY - minY),
     },
@@ -391,6 +534,11 @@ export function stableElementId(diagramId: string, key: string): string {
   return uuidV5(`${diagramId}/${key}`);
 }
 
+/** Deterministic group id for a semantic container. */
+export function containerGroupId(diagramId: string, key: string): string {
+  return stableElementId(diagramId, `container:${key}`);
+}
+
 /**
  * Give a built diagram deterministic ids and record each node's key in its
  * `meta` so the diagram can be reconstructed later. Node bindings are remapped
@@ -402,11 +550,44 @@ export function assignStableIds(
   diagramId: string,
 ): void {
   const remap = new Map<string, string>();
+  const containerByNode = new Map<string, DiagramContainerSpec>();
+  for (const container of spec.containers) {
+    for (const key of container.nodes) containerByNode.set(key, container);
+  }
   for (const [key, element] of result.nodes) {
     const stable = stableElementId(diagramId, `node:${key}`);
     remap.set(element.id as string, stable);
     element.id = stable;
-    element.meta = { ...(element.meta ?? {}), diagramKey: key };
+    const container = containerByNode.get(key);
+    element.meta = {
+      ...(element.meta ?? {}),
+      [DIAGRAM_META_ID]: diagramId,
+      diagramKey: key,
+      ...(container
+        ? {
+            [CONTAINER_META_KEY]: container.key,
+            [CONTAINER_META_LABEL]: container.label,
+          }
+        : {}),
+    };
+    if (container) {
+      element.groupId = containerGroupId(diagramId, container.key);
+    }
+  }
+
+  for (const container of spec.containers) {
+    const info = result.containers.get(container.key);
+    if (!info) continue;
+    info.groupId = containerGroupId(diagramId, container.key);
+    info.labelElement.id = stableElementId(diagramId, `container:${container.key}:label`);
+    info.labelElement.groupId = info.groupId;
+    info.labelElement.meta = {
+      ...(info.labelElement.meta ?? {}),
+      [DIAGRAM_META_ID]: diagramId,
+      [CONTAINER_META_KEY]: container.key,
+      [CONTAINER_META_LABEL]: container.label,
+      kind: CONTAINER_LABEL_KIND,
+    };
   }
 
   const seen = new Map<string, number>();
@@ -417,6 +598,7 @@ export function assignStableIds(
     const count = (seen.get(base) ?? 0) + 1;
     seen.set(base, count);
     element.id = stableElementId(diagramId, count === 1 ? base : `${base}#${count}`);
+    element.meta = { ...(element.meta ?? {}), [DIAGRAM_META_ID]: diagramId };
     const start = element.startBinding?.elementId as string | undefined;
     if (start && remap.has(start)) element.startBinding!.elementId = remap.get(start)!;
     const end = element.endBinding?.elementId as string | undefined;
@@ -505,7 +687,27 @@ export function specFromElements(elements: ElementRecord[]): DiagramSpec {
     });
   }
 
-  return { direction: inferDirection(nodes, edges, centers), nodes, edges };
+  const containers = new Map<string, DiagramContainerSpec>();
+  for (const element of elements) {
+    if (element.type !== 'rectangle' && element.type !== 'ellipse') continue;
+    const key = keyByElement.get(element.id as string);
+    const containerKey = element.meta?.[CONTAINER_META_KEY];
+    const containerLabel = element.meta?.[CONTAINER_META_LABEL];
+    if (!key || typeof containerKey !== 'string' || typeof containerLabel !== 'string') continue;
+    let container = containers.get(containerKey);
+    if (!container) {
+      container = { key: containerKey, label: containerLabel, nodes: [] };
+      containers.set(containerKey, container);
+    }
+    if (!container.nodes.includes(key)) container.nodes.push(key);
+  }
+
+  return {
+    direction: inferDirection(nodes, edges, centers),
+    nodes,
+    edges,
+    containers: [...containers.values()],
+  };
 }
 
 /** A semantic change to a diagram, addressed by node key or label. */
@@ -516,6 +718,8 @@ export interface DiagramPatch {
   addEdges?: DiagramInput['edges'];
   removeEdges?: Array<string[] | { from: string; to: string }>;
   direction?: DiagramDirection;
+  /** Replace the container groups; omitted keeps them, `[]` removes them all. */
+  containers?: DiagramInput['containers'];
 }
 
 export interface DiagramPatchResult {
@@ -523,6 +727,8 @@ export interface DiagramPatchResult {
   removedNodes: string[];
   /** `From → To` of edges the patch removed. */
   removedEdges: string[];
+  /** Labels of containers the patch removed. */
+  removedContainers: string[];
 }
 
 /**
@@ -533,6 +739,11 @@ export interface DiagramPatchResult {
 export function patchSpec(spec: DiagramSpec, patch: DiagramPatch): DiagramPatchResult {
   const nodes: DiagramNodeSpec[] = spec.nodes.map((node) => ({ ...node }));
   let edges: DiagramEdgeSpec[] = spec.edges.map((edge) => ({ ...edge }));
+  let containers: DiagramContainerSpec[] = (spec.containers ?? []).map((container) => ({
+    ...container,
+    nodes: [...container.nodes],
+  }));
+  const beforeContainers = new Map(containers.map((container) => [container.key, container.label]));
 
   const keyOf = (reference: string): string => {
     const value = reference.trim();
@@ -590,6 +801,12 @@ export function patchSpec(spec: DiagramSpec, patch: DiagramPatch): DiagramPatchR
     nodes.length = 0;
     nodes.push(...kept);
     edges = remaining;
+    containers = containers
+      .map((container) => ({
+        ...container,
+        nodes: container.nodes.filter((key) => !drop.has(key)),
+      }))
+      .filter((container) => container.nodes.length > 0);
   }
 
   for (const edge of patch.addEdges ?? []) {
@@ -623,8 +840,21 @@ export function patchSpec(spec: DiagramSpec, patch: DiagramPatch): DiagramPatchR
     throw new Error('edit_diagram cannot remove every node; delete the diagram instead');
   }
 
+  if (patch.containers !== undefined) {
+    containers = normalizeSpec({
+      nodes: nodes.map((node) => ({ id: node.key, label: node.label, shape: node.shape })),
+      edges: [],
+      containers: patch.containers,
+    }).containers;
+  }
+  const afterContainerKeys = new Set(containers.map((container) => container.key));
+  const removedContainers = [...beforeContainers]
+    .filter(([key]) => !afterContainerKeys.has(key))
+    .map(([, label]) => label);
+
   spec.nodes = nodes;
   spec.edges = edges;
+  spec.containers = containers;
   if (patch.direction) spec.direction = patch.direction;
-  return { removedNodes, removedEdges };
+  return { removedNodes, removedEdges, removedContainers };
 }

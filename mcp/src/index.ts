@@ -87,6 +87,16 @@ const edgeSpecSchema = z.union([
   }),
 ]);
 
+/** A named group of nodes: a visible label plus the nodes it contains. */
+const containerSpecSchema = z.object({
+  id: z
+    .string()
+    .optional()
+    .describe('Container key; defaults to a slug of the label (stable across renames)'),
+  label: z.string().describe('Visible container label'),
+  nodes: z.array(z.string()).min(1).describe('Node labels or keys to group'),
+});
+
 const DIAGRAM_INSTRUCTIONS = `You are connected to Mori, a collaborative whiteboard.
 
 Author a diagram in ONE create_diagram call. Do not create shapes one by one and do
@@ -95,22 +105,27 @@ attaches both ends of every edge.
 
 - nodes: ["Client", "Server"] or [{ "label": "Database", "shape": "ellipse" }]
 - edges: [["Client", "Server", "HTTPS"]] or [{ "from", "to", "label" }]
+- containers: [{ "label": "Storage", "nodes": ["Postgres", "Redis"] }] groups
+  nodes under one group id and adds a visible label. A node is in at most one
+  container; omit containers when grouping is not needed.
 - direction: "right" (default) or "down"
 - boardId is required on every mutation; find it with list_boards.
 
-The response returns diagramId, nodes (key and label), ranks, an outline and the
-edges — check the outline against what was asked. To change a diagram, call
-edit_diagram with that diagramId and the change by name (add, rename or remove a
-node, or add/remove an edge): keys and element ids stay stable, so only what
-changed is rewritten. import_mermaid takes a Mermaid flowchart instead.
+The response returns diagramId, nodes (key and label), containers, ranks, an
+outline and the edges — check the outline against what was asked. To change a
+diagram, call edit_diagram with that diagramId and the change by name (add,
+rename or remove a node, add/remove an edge, or replace the containers): keys and
+element ids stay stable, so only what changed is rewritten. import_mermaid takes
+a Mermaid flowchart instead.
 `;
 
 const DRAW_INSTRUCTIONS = `You are connected to Mori, a collaborative whiteboard.
 
-For diagrams, call create_diagram ONCE with nodes and edges; it lays out the
-diagram and attaches the connectors, so no coordinates or ids are needed. The
-element tools (add_rectangle, add_line, move_element, ...) are for touch-ups on an
-existing board and freeform work. Every mutation requires boardId.
+For diagrams, call create_diagram ONCE with nodes and edges (and containers for
+groups); it lays out the diagram and attaches the connectors, so no coordinates
+or ids are needed. The element tools (add_rectangle, add_line, move_element, ...)
+are for touch-ups on an existing board and freeform work. Every mutation requires
+boardId.
 `;
 
 async function main(): Promise<void> {
@@ -181,7 +196,7 @@ async function main(): Promise<void> {
     'get_board',
     {
       description:
-        'Read a board snapshot as native Mori JSON. Pass summary:true for a compact per-element list (id, type, label, bounds, groupId) — cheaper to read on a large board, and a way to find a diagram id (elements of one diagram share a groupId).',
+        'Read a board snapshot as native Mori JSON. Pass summary:true for a compact per-element list (id, type, label, bounds, groupId, diagramId, container) — cheaper to read on a large board, and a way to find a diagram id (elements of one diagram share a diagramId).',
       inputSchema: {
         boardId: optionalBoardId,
         summary: z
@@ -204,6 +219,14 @@ async function main(): Promise<void> {
             label: diagram.elementLabel(element),
             bounds: anchors.elementBounds(element),
             groupId: element.groupId ?? null,
+            diagramId:
+              typeof element.meta?.[diagram.DIAGRAM_META_ID] === 'string'
+                ? element.meta[diagram.DIAGRAM_META_ID]
+                : null,
+            container:
+              typeof element.meta?.[diagram.CONTAINER_META_LABEL] === 'string'
+                ? element.meta[diagram.CONTAINER_META_LABEL]
+                : null,
           })),
         };
       }),
@@ -251,11 +274,18 @@ async function main(): Promise<void> {
     };
   };
 
+  /** A text element the adapter adds to make a container's name visible. */
+  const isContainerLabel = (element: ElementRecord): boolean =>
+    element.type === 'text' && element.meta?.kind === diagram.CONTAINER_LABEL_KIND;
+
   /**
    * Top-left corner of a set of elements, or null when none has bounds.
+   * Container labels sit above their group, so they are excluded: the node grid
+   * (not the annotation) is the stable origin for an in-place edit.
    */
   const contentOrigin = (elements: ElementRecord[]): { x: number; y: number } | null => {
     const boxes = elements
+      .filter((element) => !isContainerLabel(element))
       .map((element) => anchors.elementBounds(element))
       .filter((box): box is NonNullable<typeof box> => box !== null);
     if (boxes.length === 0) return null;
@@ -265,10 +295,11 @@ async function main(): Promise<void> {
     };
   };
 
-  /** Elements the adapter owns inside a diagram: shapes, and lines bound at both ends. */
+  /** Elements the adapter owns inside a diagram: shapes, container labels, and bound lines. */
   const isDiagramElement = (element: ElementRecord): boolean =>
     element.type === 'rectangle' ||
     element.type === 'ellipse' ||
+    isContainerLabel(element) ||
     (element.type === 'line' && !!element.startBinding && !!element.endBinding);
 
   /**
@@ -304,7 +335,11 @@ async function main(): Promise<void> {
     origin?: { x: number; y: number },
   ) => {
     const board = await client.getBoard(boardId);
-    const inGroup = board.elements.filter((element) => element.groupId === diagramId);
+    const inGroup = board.elements.filter(
+      (element) =>
+        element.groupId === diagramId ||
+        element.meta?.[diagram.DIAGRAM_META_ID] === diagramId,
+    );
     const placement = origin ?? contentOrigin(inGroup) ?? freeOrigin(board);
     const result = diagram.buildDiagram(spec, placement);
     diagram.assignStableIds(result, spec, diagramId);
@@ -322,7 +357,14 @@ async function main(): Promise<void> {
 
     let written = 0;
     for (const element of result.elements) {
-      element.groupId = diagramId;
+      element.meta = { ...(element.meta ?? {}), [diagram.DIAGRAM_META_ID]: diagramId };
+      const containerKey = element.meta?.[diagram.CONTAINER_META_KEY];
+      // Container members (and their label) carry the container's group id;
+      // everything else stays in the diagram group for selection.
+      element.groupId =
+        typeof containerKey === 'string'
+          ? diagram.containerGroupId(diagramId, containerKey)
+          : diagramId;
       const id = element.id as string;
       const current = existing.get(id);
       if (current && canonical(current) === canonical(element)) continue;
@@ -354,6 +396,12 @@ async function main(): Promise<void> {
         id: element.id as string,
         label: label(key),
         shape: element.type,
+      })),
+      containers: spec.containers.map((container) => ({
+        key: container.key,
+        id: result.containers.get(container.key)?.groupId || null,
+        label: container.label,
+        nodes: container.nodes.map((key) => label(key)),
       })),
       edges: result.edges.map((element, index) => {
         const edge = spec.edges[index];
@@ -572,7 +620,7 @@ async function main(): Promise<void> {
     'create_diagram',
     {
       description:
-        'Create a diagram in ONE call, from meaning only — no coordinates and no element ids. Nodes are labels or {label, shape}; edges are [from, to, label?] tuples or {from, to, label?}. Edges may refer to a node by label or by key. The adapter lays out the diagram, sizes the boxes and attaches both ends. Returns diagramId, nodes, edges, ranks and an outline; pass diagramId back to replace the diagram in place.',
+        'Create a diagram in ONE call, from meaning only — no coordinates and no element ids. Nodes are labels or {label, shape}; edges are [from, to, label?] tuples or {from, to, label?}; containers are {label, nodes} groups. Edges may refer to a node by label or key. The adapter lays out the diagram, sizes the boxes, groups container members under the container’s own group id, adds a visible container label, and attaches both ends of every edge. Returns diagramId, nodes, containers, edges, ranks and an outline; pass diagramId back to replace the diagram in place.',
       inputSchema: {
         boardId,
         diagramId: z
@@ -583,6 +631,10 @@ async function main(): Promise<void> {
           ),
         nodes: z.array(nodeSpecSchema).min(1),
         edges: z.array(edgeSpecSchema).optional(),
+        containers: z
+          .array(containerSpecSchema)
+          .optional()
+          .describe('Named groups of nodes; a node may be in at most one container'),
         direction: z.enum(['right', 'down']).optional().describe('Flow direction (default right)'),
         x: z.number().optional(),
         y: z.number().optional(),
@@ -595,6 +647,7 @@ async function main(): Promise<void> {
           direction: args.direction,
           nodes: args.nodes,
           edges: args.edges,
+          containers: args.containers,
         });
         const origin =
           args.x !== undefined && args.y !== undefined ? { x: args.x, y: args.y } : undefined;
@@ -635,7 +688,7 @@ async function main(): Promise<void> {
     'edit_diagram',
     {
       description:
-        'Change an existing diagram by node name — no ids, no coordinates, no need to resend the whole diagram. Add nodes, rename them, remove them (their edges go too), add or remove edges. Keys and element ids are stable, so only what changed is rewritten. Returns the same structure as create_diagram plus removedNodes/removedEdges.',
+        'Change an existing diagram by node name — no ids, no coordinates, no need to resend the whole diagram. Add nodes, rename them, remove them (their edges go too), add or remove edges, or replace the container groups. Keys and element ids are stable, so only what changed is rewritten. Returns the same structure as create_diagram plus removedNodes/removedEdges/removedContainers.',
       inputSchema: {
         boardId,
         diagramId: z
@@ -662,6 +715,10 @@ async function main(): Promise<void> {
           .array(z.union([z.array(z.string()).min(2).max(2), z.object({ from: z.string(), to: z.string() })]))
           .optional()
           .describe('[from, to] pairs to remove; every matching edge goes'),
+        containers: z
+          .array(containerSpecSchema)
+          .optional()
+          .describe('Replace the container groups; omit to keep them, [] to remove them'),
         direction: z
           .enum(['right', 'down'])
           .optional()
@@ -672,12 +729,19 @@ async function main(): Promise<void> {
       run(async () => {
         const id = client.resolveBoardId(args.boardId);
         const board = await client.getBoard(id);
-        const inGroup = board.elements.filter((element) => element.groupId === args.diagramId);
+        const inGroup = board.elements.filter(
+          (element) =>
+            element.groupId === args.diagramId ||
+            element.meta?.[diagram.DIAGRAM_META_ID] === args.diagramId,
+        );
         if (inGroup.length === 0) {
           const groups = [
             ...new Set(
               board.elements
-                .map((element) => element.groupId)
+                .map(
+                  (element) =>
+                    element.meta?.[diagram.DIAGRAM_META_ID] ?? element.groupId,
+                )
                 .filter((groupId): groupId is string => typeof groupId === 'string'),
             ),
           ];
@@ -696,6 +760,7 @@ async function main(): Promise<void> {
           renameNodes: args.renameNodes,
           addEdges: args.addEdges,
           removeEdges: args.removeEdges,
+          containers: args.containers,
           direction: args.direction,
         });
         // Keep the diagram where it is: its own content sets the origin.

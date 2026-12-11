@@ -14,12 +14,20 @@
  * nearest node takes part in the edge).
  */
 
-import type { DiagramDirection, DiagramEdgeSpec, DiagramNodeSpec, DiagramShape } from './diagram.js';
+import type {
+  DiagramContainerSpec,
+  DiagramDirection,
+  DiagramEdgeSpec,
+  DiagramNodeSpec,
+  DiagramShape,
+  DiagramSpec,
+} from './diagram.js';
 
-export interface ParsedMermaid {
+export interface ParsedMermaid extends DiagramSpec {
   direction: DiagramDirection;
   nodes: DiagramNodeSpec[];
   edges: DiagramEdgeSpec[];
+  containers: DiagramContainerSpec[];
 }
 
 const HEADER = /^(?:graph|flowchart)\s+(TB|TD|BT|RL|LR)\b/i;
@@ -115,5 +123,5 @@ export function parseMermaid(source: string): ParsedMermaid {
   if (nodes.size === 0) {
     throw new Error('no Mermaid nodes found — expected `flowchart TD` plus `A[Label] --> B[Label]` lines');
   }
-  return { direction, nodes: [...nodes.values()], edges };
+  return { direction, nodes: [...nodes.values()], edges, containers: [] };
 }

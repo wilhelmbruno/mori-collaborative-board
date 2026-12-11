@@ -794,6 +794,157 @@ async function main() {
       'terse edges are bound at both ends',
     );
 
+    // Semantic containers: nodes share a container group id, get a visible
+    // label, and stay inside the managed diagram through edits.
+    const containerDiagram = textResult(
+      await mcp.send('tools/call', {
+        name: 'create_diagram',
+        arguments: {
+          boardId: board.id,
+          nodes: ['Gateway', 'Postgres', 'Redis'],
+          edges: [
+            ['Gateway', 'Postgres'],
+            ['Gateway', 'Redis'],
+          ],
+          containers: [
+            { id: 'storage', label: 'Storage', nodes: ['Postgres', 'Redis'] },
+          ],
+        },
+      }),
+    );
+    assert(
+      containerDiagram.containers.length === 1 &&
+        containerDiagram.containers[0].label === 'Storage' &&
+        containerDiagram.containers[0].nodes.length === 2,
+      'create_diagram returns the container',
+    );
+    const groupedBoard = await fetchBoard();
+    const gateway = groupedBoard.elements.find(
+      (element) => element.id === containerDiagram.nodes.find((node) => node.label === 'Gateway').id,
+    );
+    const postgres = groupedBoard.elements.find(
+      (element) => element.id === containerDiagram.nodes.find((node) => node.label === 'Postgres').id,
+    );
+    const redis = groupedBoard.elements.find(
+      (element) => element.id === containerDiagram.nodes.find((node) => node.label === 'Redis').id,
+    );
+    assert(gateway && postgres && redis, 'container nodes persisted');
+    assert(
+      postgres.groupId === redis.groupId && postgres.groupId === containerDiagram.containers[0].id,
+      'container members share the container group id',
+    );
+    assert(
+      postgres.groupId !== gateway.groupId,
+      'a container group is distinct from the diagram group',
+    );
+    const storageLabel = groupedBoard.elements.find(
+      (element) => element.type === 'text' && element.meta?.kind === 'diagram-container-label',
+    );
+    assert(
+      storageLabel && storageLabel.groupId === postgres.groupId,
+      'the container label is grouped with its members',
+    );
+    assert(
+      storageLabel.meta?.diagramId === containerDiagram.diagramId,
+      'container elements carry the diagram id in meta',
+    );
+
+    const groupedSummary = textResult(
+      await mcp.send('tools/call', { name: 'get_board', arguments: { summary: true } }),
+    );
+    const postgresSummary = groupedSummary.elements.find(
+      (element) => element.id === postgres.id,
+    );
+    assert(
+      postgresSummary.diagramId === containerDiagram.diagramId &&
+        postgresSummary.container === 'Storage',
+      'get_board summary exposes diagramId and container',
+    );
+
+    const containerEdit = textResult(
+      await mcp.send('tools/call', {
+        name: 'edit_diagram',
+        arguments: {
+          boardId: board.id,
+          diagramId: containerDiagram.diagramId,
+          containers: [
+            { id: 'storage', label: 'Data stores', nodes: ['Postgres', 'Redis'] },
+          ],
+        },
+      }),
+    );
+    assert(
+      containerEdit.containers[0].label === 'Data stores',
+      'edit_diagram relabels a container',
+    );
+    const renamedBoard = await fetchBoard();
+    const postgresAfterRename = renamedBoard.elements.find(
+      (element) => element.id === postgres.id,
+    );
+    const renamedLabel = renamedBoard.elements.find(
+      (element) => element.type === 'text' && element.meta?.kind === 'diagram-container-label',
+    );
+    assert(
+      postgresAfterRename.groupId === postgres.groupId,
+      'a container rename keeps the group id',
+    );
+    assert(
+      postgresAfterRename.x === postgres.x && postgresAfterRename.y === postgres.y,
+      'a container rename does not move the node grid',
+    );
+    assert(
+      renamedLabel &&
+        renamedLabel.groupId === postgres.groupId &&
+        (renamedLabel.text === 'Data stores' || renamedLabel.text?.text === 'Data stores'),
+      'the visible label follows the rename',
+    );
+
+    const containerRemoved = textResult(
+      await mcp.send('tools/call', {
+        name: 'edit_diagram',
+        arguments: { boardId: board.id, diagramId: containerDiagram.diagramId, containers: [] },
+      }),
+    );
+    assert(
+      containerRemoved.removedContainers.includes('Data stores'),
+      'edit_diagram reports removed containers',
+    );
+    const ungroupedBoard = await fetchBoard();
+    const postgresUngrouped = ungroupedBoard.elements.find(
+      (element) => element.id === postgres.id,
+    );
+    assert(
+      postgresUngrouped.groupId === containerDiagram.diagramId,
+      'removing a container returns its members to the diagram group',
+    );
+    assert(
+      !ungroupedBoard.elements.some((element) => element.id === renamedLabel.id),
+      'removing a container deletes its visible label',
+    );
+    const groupedEdge = ungroupedBoard.elements.find(
+      (element) => element.id === containerDiagram.edges[0].id,
+    );
+    assert(
+      groupedEdge.startBinding && groupedEdge.endBinding,
+      'container edits do not detach edges',
+    );
+
+    const twoContainers = await mcp.send('tools/call', {
+      name: 'create_diagram',
+      arguments: {
+        boardId: board.id,
+        nodes: ['A', 'B'],
+        containers: [
+          { label: 'One', nodes: ['A'] },
+          { label: 'Two', nodes: ['A', 'B'] },
+        ],
+      },
+    });
+    assert(
+      twoContainers.isError && twoContainers.content[0].text.includes('more than one container'),
+      'a node cannot be in two containers',
+    );
+
     const briefRegen = textResult(
       await mcp.send('tools/call', {
         name: 'create_diagram',
@@ -942,7 +1093,7 @@ async function main() {
     );
 
     console.log(
-      'MCP E2E PASS: draw mode -> edits -> connectors -> diagram -> mermaid -> stable ids; diagram mode -> terse spec -> ranks -> regenerate -> edit by name -> loud errors',
+      'MCP E2E PASS: draw mode -> edits -> connectors -> diagram -> mermaid -> stable ids; diagram mode -> terse spec -> ranks -> regenerate -> edit by name -> containers -> loud errors',
     );
   } finally {
     mcp?.proc.kill('SIGTERM');

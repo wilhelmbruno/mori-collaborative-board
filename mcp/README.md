@@ -132,8 +132,8 @@ the server also sends a short recipe as MCP `instructions`.
 |---|---|
 | `list_boards` | List accessible boards (auto-selects if exactly one) |
 | `create_board` | Create a board and select it |
-| `get_board` | Read the board snapshot (`summary: true` returns `{ id, type, label, bounds, groupId }` per element — a diagram's elements share a `groupId`) |
-| `create_diagram` | Author a whole diagram in one call |
+| `get_board` | Read the board snapshot (`summary: true` returns `{ id, type, label, bounds, groupId, diagramId, container }` per element — use `diagramId` to find a diagram's elements) |
+| `create_diagram` | Author a whole diagram in one call, including named containers |
 | `edit_diagram` | Change a diagram by node name (add, rename, remove, rewire) |
 | `import_mermaid` | Import a Mermaid flowchart instead |
 | `set_label` | Label an existing shape or connector (touch-ups) |
@@ -218,9 +218,11 @@ One call, meaning only. Both terse and explicit forms are accepted, and they mix
   "boardId": "<board-id>",
   "nodes": ["Client", { "label": "Mori server" }, { "label": "Database", "shape": "ellipse" }],
   "edges": [["Client", "Mori server", "HTTP · WSS"], ["Mori server", "Database", "SQL"]],
+  "containers": [{ "label": "Storage", "nodes": ["Database"] }],
   "direction": "right"
 }
-// → { diagramId, nodes: [{ key, id, label, shape }], edges: [{ id, from, to, label }],
+// → { diagramId, nodes: [{ key, id, label, shape }], containers: [{ key, id, label, nodes }],
+//     edges: [{ id, from, to, label }],
 //     ranks: [["Client"], ["Mori server"], ["Database"]],
 //     outline: "Client → Mori server (HTTP · WSS)\nMori server → Database (SQL)", bounds, origin }
 ```
@@ -231,15 +233,21 @@ One call, meaning only. Both terse and explicit forms are accepted, and they mix
   that names the candidates — the adapter never guesses.
 - Nodes are layered by longest path along the flow (`right` or `down`); every edge
   is attached to the facing edges of its shapes.
+- `containers` are **semantic groups with a visible label**: members share a
+  container group id (so selecting one selects the group), the container's name
+  is drawn above its member boxes, and the response returns a container `id`.
+  A node belongs to at most one container; a container spanning ranks is fine.
+  Pass `id` on a container to keep its key (and group id) across a label change.
 - Without `x`/`y` the diagram is placed **below existing content**, aligned with
   its left edge, so it never lands on top of another drawing.
 - **Check the `outline` and `ranks` in the response** against what was asked; the
   layout is in `ranks`, not in coordinates you would have to read.
-- Every call returns a **`diagramId`**, stored as the group id of its elements.
-  Element ids inside a diagram are deterministic (derived from the diagram id and
-  the node key), so regenerating keeps the identity of everything that stayed the
-  same and rewrites only what changed. A human with the board open keeps their
-  selection, and undo steps stay small.
+- Every call returns a **`diagramId`**, stored in each element's `meta.diagramId`
+  (and as the group id for elements outside a container). Element ids inside a
+  diagram are deterministic (derived from the diagram id and the node key), so
+  regenerating keeps the identity of everything that stayed the same and rewrites
+  only what changed. A human with the board open keeps their selection, and undo
+  steps stay small.
 - Call `create_diagram` again with an existing `diagramId` to **replace** the
   diagram wholesale — handy when the structure changed too much for an edit.
 
@@ -256,12 +264,17 @@ thing:
   "renameNodes": [{ "node": "Transform", "label": "Normalize" }],
   "addNodes": ["Publish"],
   "addEdges": [["Archive", "Publish", "export"]],
-  "removeEdges": [["Client", "Mori server"]]
+  "removeEdges": [["Client", "Mori server"]],
+  "containers": [{ "id": "storage", "label": "Data stores", "nodes": ["Database"] }]
 }
 ```
 
-- `addNodes`, `removeNodes`, `renameNodes`, `addEdges`, `removeEdges` and
-  `direction` are all optional; apply only what you mean.
+- `addNodes`, `removeNodes`, `renameNodes`, `addEdges`, `removeEdges`,
+  `containers` and `direction` are all optional; apply only what you mean.
+- `containers` **replaces** the container set: send the full list you want,
+  omit it to keep the existing groups, or send `[]` to ungroup everything.
+  Removing a container returns its members to the diagram group and deletes the
+  container's visible label (reported in `removedContainers`).
 - Removing a node removes its edges too, and the response reports both
   (`removedNodes`, `removedEdges`).
 - A rename keeps the node's key and therefore its element id.

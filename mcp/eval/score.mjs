@@ -123,7 +123,9 @@ export function scoreBoard(board, task, { seedIds = [] } = {}) {
   );
   const ignoredText = elements.filter(
     (element) =>
-      element?.type === 'text' && allowedText.has(normalizeLabel(elementLabel(element))),
+      element?.type === 'text' &&
+      (allowedText.has(normalizeLabel(elementLabel(element))) ||
+        element.meta?.kind === 'diagram-container-label'),
   );
   const countedElements = elements.filter((element) => !ignoredText.includes(element));
 

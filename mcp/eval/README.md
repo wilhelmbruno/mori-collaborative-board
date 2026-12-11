@@ -134,7 +134,9 @@ task's token and checks the stored elements.
 - **Count**: `elements.length` equals expected nodes + expected edges, so a
   duplicate box or an extra connector fails the task. A task may allow specific
   text annotations (`allowedTextLabels`), e.g. the “Storage” label used to name
-  a group on the draw surface; those are not counted as clutter.
+  a group on the draw surface; those are not counted as clutter. Text elements
+  tagged `meta.kind = "diagram-container-label"` are always treated as the
+  adapter's container labels, not as nodes or stray content.
 
 `firstValidTurn` is the first assistant turn whose post-turn board passes;
 `null` means it never did. In the summary, **valid at first attempt** means
@@ -164,48 +166,48 @@ The one draw pass is `single-node`, which has no edges to leave unbound.
 Both models ran through the same LiteLLM endpoint
 (`https://maaspoc.intern.goteborg.se/v1`), temperature 0, the same 15 tasks, and
 a throwaway server/board per task. The credential came from the existing Zed
-provider configuration and is not stored in this repo.
+provider configuration and is not stored in this repo. These runs include the
+semantic-container surface.
 
 | model | surface | passed | valid at first attempt | mean turns | mean tool calls | mean tokens | unbound edges |
 |---|---|---|---|---|---|---|---|
-| `openai/gpt-oss-120b` | diagram | 15/15 | 10/15 | 3.8 | 2.4 | 6,604 | 0 |
-| `openai/gpt-oss-120b` | draw | 15/15 | 1/15 | 5.3 | 3.9 | 16,510 | 0 |
-| `Mistral-Medium-3.5-128B` | diagram | 14/15 | 10/15 | 3.9 | 2.5 | 10,942 | 0 |
-| `Mistral-Medium-3.5-128B` | draw | 15/15 | 0/15 | 5.7 | 4.4 | 33,449 | 0 |
+| `openai/gpt-oss-120b` | diagram | 15/15 | 10/15 | 3.8 | 2.4 | 7,520 | 0 |
+| `openai/gpt-oss-120b` | draw | 15/15 | 0/15 | 5.4 | 4.0 | 17,956 | 0 |
+| `Mistral-Medium-3.5-128B` | diagram | 15/15 | 10/15 | 3.8 | 2.4 | 12,093 | 0 |
+| `Mistral-Medium-3.5-128B` | draw | 15/15 | 1/15 | 5.7 | 4.3 | 34,911 | 0 |
 
 Delta (`draw` − `diagram`, same model):
 
 | model | Δ mean turns | Δ mean tokens |
 |---|---|---|
-| `openai/gpt-oss-120b` | +1.5 | +9,906 |
-| `Mistral-Medium-3.5-128B` | +1.9 | +22,507 |
+| `openai/gpt-oss-120b` | +1.6 | +10,436 |
+| `Mistral-Medium-3.5-128B` | +1.9 | +22,818 |
 
 What the numbers say:
 
-- **The diagram surface is materially cheaper.** It cut turns by roughly a third
-  and tokens by 60–67% on both models. The draw surface carries a much larger
+- **The diagram surface is materially cheaper.** It cut turns by roughly 30% and
+  tokens by **58–65%** on both models. The draw surface carries a much larger
   tool schema on every request, and models spend extra turns on discovery and
   verification even when they eventually reach for `create_diagram`.
-- **The old unbound-connector failure did not appear.** Both models produced
-  fully bound connectors on both surfaces (0 unbound edges). In draw mode they
-  still preferred `create_diagram` over box-by-box authoring, so the delta here
-  is cost, not correctness.
-- **The one real failure is a missing diagram-surface capability.** On
-  `storage-group`, Mistral diagram mode called `create_diagram` and then
-  `import_mermaid` to satisfy “put Postgres and Redis in a group”, stacking a
-  second diagram (10 elements instead of 5). Draw mode passed the same task with
-  `create_diagram` → `group_elements` → `add_text("Storage")`. The model did not
-  use `edit_diagram`; more importantly, the diagram surface has no way to
-  express a named sub-group.
-
-Next smallest change to move these numbers: add semantic grouping/containers to
-`create_diagram`/`edit_diagram` (the `containers`/lanes follow-up in the
-architecture notes). That removes the only real failure and should make the
-diagram surface 15/15 on both models without touching the draw surface.
+- **Semantic containers close the only correctness gap.** Before containers,
+  Mistral diagram mode failed `storage-group` by regenerating the diagram to
+  express the group (14/15). With `containers`, it authors the whole thing in
+  one `create_diagram` call (`list_boards`, `create_diagram`) and passes 15/15.
+  The adapter's visible container label is recognised as an annotation by the
+  scorer, not counted as stray content.
+- **The old unbound-connector failure still did not appear.** Both models
+  produced fully bound connectors on both surfaces (0 unbound edges). In draw
+  mode they still preferred `create_diagram` over box-by-box authoring, so the
+  delta here is cost, not correctness.
+- **The remaining cost is the draw surface itself.** Both surfaces are now
+  15/15; the difference is the tool schema, discovery turns and verification.
+  If the goal is to move the draw numbers, the next smallest change is to trim
+  that schema (or split diagram work out of draw mode again), not to add more
+  diagram features.
 
 Raw JSONL for these runs is under `mcp/eval/results/` (gitignored); the exact
-files are `run2-gpt-oss-{diagram,draw}.jsonl` and
-`run2-mistral-{diagram,draw}.jsonl`.
+files are `run3-gpt-oss-{diagram,draw}.jsonl` and
+`run3-mistral-{diagram,draw}.jsonl`.
 
 ## Reading the raw JSONL
 

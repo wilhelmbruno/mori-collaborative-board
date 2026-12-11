@@ -40,6 +40,15 @@ patch releases are additive or fixes.
   `removed`/`written`, replacing the old `replaced` field). Unchanged elements
   keep their identity, so a human's selection, attachments and undo history
   survive an agent's edit.
+- **Semantic containers.** `create_diagram` and `edit_diagram` accept
+  `containers: [{ label, nodes }]`: the named nodes share a deterministic
+  container group id, and a visible label is drawn above them and grouped with
+  them. A node belongs to at most one container; `edit_diagram.containers`
+  replaces the set (`[]` ungroups everything) and `removedContainers` reports
+  dropped groups. Diagram membership now lives in `meta.diagramId` (the group id
+  remains for uncontained elements and edges), and `get_board` summary adds
+  `diagramId` and `container` per element. This lets “group these nodes” stay on
+  the diagram surface instead of regenerating a duplicate diagram.
 
 ### Added
 
@@ -71,6 +80,11 @@ patch releases are additive or fixes.
 
 ### Upgrading
 
+- **Diagrams from an older adapter gain `meta.diagramId` on the first edit.**
+  That is a one-time rewrite of the diagram's elements (the board format is
+  unchanged; `meta` is additive). `get_board` summary also gains `diagramId` and
+  `container` per element. A container label is a normal text element grouped
+  with its members, so existing clients render it without changes.
 - **Deploy the server first.** `meta` is additive, but a server that predates it
   drops the field silently (unknown fields are not persisted), so an existing
   client would lose the element's custom look on the first edit. Upgrade the
