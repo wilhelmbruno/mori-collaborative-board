@@ -107,16 +107,16 @@ For a private registry or a self-hosted tarball, see **`PUBLISHING.md`**.
 |---|---|
 | `list_boards` | List accessible boards (auto-selects if exactly one) |
 | `create_board` | Create a board and select it |
-| `use_board` | Select the board for subsequent calls |
+| `use_board` | Select the default board for **reads** |
 | `get_board` | Read the board snapshot (`summary: true` returns `{ id, type, label, bounds }` per element) |
 | `add_rectangle` / `add_ellipse` | Add a shape (optional centered label) |
 | `add_diagram` | Lay out nodes + edges and create them with attached connectors (`direction: right\|down`, optional `diagramId` to regenerate in place) |
 | `import_mermaid` | Import a Mermaid flowchart as editable shapes with attached connectors (optional `diagramId` to regenerate in place) |
 | `add_elements` | Add several elements in one call; ids may reference each other |
-| `add_line` | Add a connector between points, or between elements (`fromId`/`toId`, optional `fromSide`/`toSide` or `fromAnchor`/`toAnchor`, arrowheads, label) |
+| `add_line` | Add a connector. **Bound** endpoints (`fromId`/`toId`, optional `fromSide`/`toSide` or `fromAnchor`/`toAnchor`) or **freehand** coordinates — never both |
 | `add_text` | Add a text element |
-| `update_element` | Replace an element by id |
-| `delete_element` | Delete an element |
+| `update_element` | Replace an existing element by id (fails if the id is not on the board) |
+| `delete_element` | Delete an element (fails if the id is not on the board) |
 | `move_element` | Move by delta or absolute position |
 | `place_beside` | Put elements next to another element, a gap away and aligned (`side`, `gap`, `align`) |
 | `align_elements` | Align elements to a shared edge/centre line, relative to `relativeTo` or their own bounds |
@@ -128,24 +128,55 @@ Resources: `mori://boards` and `mori://board/{id}`.
 
 ## Connections
 
-Connectors can be attached to elements, exactly like in the web UI:
+A connector has exactly **two endpoint modes**, and they do not mix:
+
+| Mode | Arguments | Behaviour |
+|---|---|---|
+| **Bound** (use this for diagrams) | `fromId` / `toId` | Endpoint is attached to the element and follows it when it moves or resizes. |
+| **Freehand** | `fromX`+`fromY` / `toX`+`toY` | A fixed point. It never attaches to anything. |
+
+Rules the adapter enforces (it errors instead of guessing):
+
+- One mode per end. Passing `fromId` **and** `fromX`/`fromY` is rejected.
+- One end needs `fromId` **or** both `fromX` and `fromY`; a lone coordinate is rejected.
+- `fromSide`/`fromAnchor` (and `toSide`/`toAnchor`) describe a target element, so
+  they require `fromId`/`toId`.
+- A `*Id` that is not on the given board is an error.
+
+Canonical anchored arrow between two shapes — copy this shape of call:
 
 ```jsonc
-// add_line
-{ "fromId": "<rect-id>", "toId": "<ellipse-id>", "toSide": "bottom" }
+// add_line (bound: both ends follow their shapes)
+{
+  "boardId": "<board-id>",
+  "fromId": "<client-id>",
+  "toId": "<auth-server-id>",
+  "fromSide": "right",
+  "toSide": "left",
+  "arrow": true,
+  "label": "Auth Request"
+}
+// → { "id": "<line-id>", "startBinding": { "elementId": "<client-id>", "side": "right" },
+//     "endBinding": { "elementId": "<auth-server-id>", "side": "left" }, "bound": true }
 ```
 
-- `fromId` / `toId` attach an end to an element; `fromX`/`fromY`/`toX`/`toY`
-  become optional and default to the element's center. `fromSide`/`toSide` pin an
-  edge midpoint (`top`/`right`/`bottom`/`left`/`center`); omit them for auto
-  anchoring (the outline point facing the other end).
-- The helper returns the resulting `startBinding`/`endBinding`, and `get_board`
-  shows them on the line (`{ elementId, side?, anchor? }`). Templates from
-  `get_board` round-trip unchanged through `update_element`; building an element
-  without its binding fields detaches it.
-- After moving or deleting geometry, the adapter **reflows attached connectors**
-  and persists the corrected endpoints, so the stored board is truthful even
-  when no browser is open. `move_element` reports the reflowed ids.
+Sides are optional. Omitted, each end takes the outline point facing the other
+end. `top`/`right`/`bottom`/`left` pin the **midpoint of that edge of the
+element's bounds**; `center` aims at the element's centre while keeping the
+endpoint on its outline. `fromAnchor`/`toAnchor` (`{x, y}` normalized `0..1` in
+the target's bounds) pin an exact spot and take precedence over a side.
+
+**Verification contract.** `add_line` returns `startBinding`/`endBinding` (and
+`bound`). After creating connectors — by hand or via `add_diagram` — read
+`get_board` and confirm every diagram line has both bindings. A line that only
+has `points` (or only `bounds` in summary mode) is freehand and will not follow
+the shapes.
+
+A note on round-trips: templates from `get_board` keep their bindings through
+`update_element`; building an element without the binding fields detaches it.
+After moving or deleting geometry the adapter **reflows attached connectors** and
+persists the corrected endpoints, so the stored board is truthful even when no
+browser is open. `move_element` reports the reflowed ids.
 
 ## Diagrams and Mermaid
 
@@ -155,6 +186,7 @@ coordinates:
 ```jsonc
 // add_diagram
 {
+  "boardId": "<board-id>",
   "direction": "right",
   "nodes": [
     { "id": "client", "label": "Client" },
@@ -207,10 +239,10 @@ coordinates:
 
 ```jsonc
 // place_beside — 40px to the right of `api`, vertically centered
-{ "ids": ["<new-box-id>"], "beside": "<api-id>", "side": "right", "gap": 40 }
+{ "boardId": "<board-id>", "ids": ["<new-box-id>"], "beside": "<api-id>", "side": "right", "gap": 40 }
 
 // align_elements — line three boxes up along their top edges
-{ "ids": ["a", "b", "c"], "axis": "top" }
+{ "boardId": "<board-id>", "ids": ["a", "b", "c"], "axis": "top" }
 ```
 
 `align_elements` aligns to `relativeTo` when given, otherwise to the selection's
@@ -220,9 +252,30 @@ empty `text` clears a shape or connector label.
 
 ## Board selection
 
-Tools resolve the board from (in order): the tool's `boardId` argument, the board
-selected by `use_board`/`create_board`, or `MORI_BOARD_ID`. A board-scoped token
-lists exactly one board, which the adapter selects automatically.
+**Every mutating tool requires `boardId`.** Writes never fall back to an implicit
+board — an omitted id is a validation error, not a silent edit of whatever board
+the adapter happens to have selected. That default existed before and is exactly
+the sort of silent success that makes an agent believe it worked on the wrong
+board.
+
+Reads (`get_board`, the `mori://board/{id}` resource) may omit it: they resolve
+the board from `use_board`/`create_board`, then `MORI_BOARD_ID`. A board-scoped
+token lists exactly one board, which the adapter selects automatically.
+
+Check ids with `list_boards` once, then pass the id explicitly to every call.
+Ids are stable for the life of an element, but **regenerating a diagram
+(`diagramId`) replaces its elements and mints new ids**, so re-read `get_board`
+after regenerating instead of reusing the old ids.
+
+## Error contract
+
+Failures are loud and prescriptive, because a weaker model cannot recover from a
+successful response that meant nothing:
+
+- unknown element id → `not on board "<title>" (<id>): <ids>. Call get_board for the current ids …`
+- mixed endpoint modes → `the start end is ambiguous — pass fromId (bound) or fromX+fromY (freehand), not both`
+- a side/anchor without an element id → `fromSide/fromAnchor … require fromId`
+- a missing `boardId` → validation error naming the field
 
 ## Security
 

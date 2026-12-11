@@ -201,15 +201,47 @@ async function main() {
     const rect = textResult(
       await mcp.send('tools/call', {
         name: 'add_rectangle',
-        arguments: { x: 10, y: 20, width: 120, height: 60, text: 'Agent box' },
+        arguments: { boardId: board.id, x: 10, y: 20, width: 120, height: 60, text: 'Agent box' },
       }),
     );
     assert(rect.id, 'add_rectangle returns an id');
 
+    // Contract checks: the adapter must refuse implicit or ambiguous calls
+    // loudly instead of silently editing the wrong board or creating an
+    // unattached connector.
+    const expectToolError = async (name, args, includes) => {
+      const result = await mcp.send('tools/call', { name, arguments: args });
+      const message = result.content?.[0]?.text ?? '';
+      assert(result.isError, `${name} should fail, but returned: ${message.slice(0, 160)}`);
+      if (includes) {
+        assert(message.includes(includes), `${name} error should mention "${includes}": ${message}`);
+      }
+    };
+    await expectToolError(
+      'add_rectangle',
+      { x: 1, y: 1, width: 10, height: 10 },
+      'boardId',
+    );
+    await expectToolError(
+      'add_line',
+      { boardId: board.id, fromId: rect.id, fromX: 1, fromY: 2, toX: 3, toY: 4 },
+      'not both',
+    );
+    await expectToolError(
+      'add_line',
+      { boardId: board.id, fromX: 1, fromY: 2, toX: 3, toY: 4, fromSide: 'right' },
+      'require fromId',
+    );
+    await expectToolError(
+      'delete_element',
+      { boardId: board.id, id: 'definitely-not-on-this-board' },
+      'not on board',
+    );
+
     const line = textResult(
       await mcp.send('tools/call', {
         name: 'add_line',
-        arguments: { fromX: 200, fromY: 20, toX: 320, toY: 90, label: 'edge' },
+        arguments: { boardId: board.id, fromX: 200, fromY: 20, toX: 320, toY: 90, label: 'edge' },
       }),
     );
     assert(line.id, 'add_line returns an id');
@@ -217,7 +249,7 @@ async function main() {
     const text = textResult(
       await mcp.send('tools/call', {
         name: 'add_text',
-        arguments: { x: 40, y: 140, text: 'hello from the agent' },
+        arguments: { boardId: board.id, x: 40, y: 140, text: 'hello from the agent' },
       }),
     );
     assert(text.id, 'add_text returns an id');
@@ -225,7 +257,7 @@ async function main() {
     const moved = textResult(
       await mcp.send('tools/call', {
         name: 'move_element',
-        arguments: { id: rect.id, dx: 5, dy: 7 },
+        arguments: { boardId: board.id, id: rect.id, dx: 5, dy: 7 },
       }),
     );
     assert(moved.x === 15 && moved.y === 27, 'move_element applies a delta');
@@ -245,7 +277,7 @@ async function main() {
     const updated = textResult(
       await mcp.send('tools/call', {
         name: 'update_element',
-        arguments: {
+        arguments: { boardId: board.id,
           element: {
             ...boardAfter.elements.find((element) => element.id === text.id),
             text: 'updated by agent',
@@ -258,7 +290,7 @@ async function main() {
     const grouped = textResult(
       await mcp.send('tools/call', {
         name: 'group_elements',
-        arguments: { ids: [rect.id, text.id] },
+        arguments: { boardId: board.id, ids: [rect.id, text.id] },
       }),
     );
     assert(grouped.groupId, 'group_elements returns a group id');
@@ -266,7 +298,7 @@ async function main() {
     const fronted = textResult(
       await mcp.send('tools/call', {
         name: 'bring_to_front',
-        arguments: { ids: [rect.id] },
+        arguments: { boardId: board.id, ids: [rect.id] },
       }),
     );
     assert(fronted.ids.length === 1, 'bring_to_front returns the ids');
@@ -274,7 +306,7 @@ async function main() {
     textResult(
       await mcp.send('tools/call', {
         name: 'ungroup_elements',
-        arguments: { ids: [rect.id, text.id] },
+        arguments: { boardId: board.id, ids: [rect.id, text.id] },
       }),
     );
 
@@ -320,13 +352,13 @@ async function main() {
     const box2 = textResult(
       await mcp.send('tools/call', {
         name: 'add_rectangle',
-        arguments: { x: 400, y: 220, width: 120, height: 60 },
+        arguments: { boardId: board.id, x: 400, y: 220, width: 120, height: 60 },
       }),
     );
     const bound = textResult(
       await mcp.send('tools/call', {
         name: 'add_line',
-        arguments: { fromId: box2.id, toId: rect.id },
+        arguments: { boardId: board.id, fromId: box2.id, toId: rect.id },
       }),
     );
     assert(
@@ -346,7 +378,7 @@ async function main() {
     const movedBox = textResult(
       await mcp.send('tools/call', {
         name: 'move_element',
-        arguments: { id: box2.id, dx: 40, dy: 30 },
+        arguments: { boardId: board.id, id: box2.id, dx: 40, dy: 30 },
       }),
     );
     assert(movedBox.reflowed.includes(bound.id), 'move_element reflows the attached connector');
@@ -366,7 +398,7 @@ async function main() {
     textResult(
       await mcp.send('tools/call', {
         name: 'move_element',
-        arguments: { id: bound.id, dx: 10, dy: 10 },
+        arguments: { boardId: board.id, id: bound.id, dx: 10, dy: 10 },
       }),
     );
     const afterLineMove = await fetchBoard();
@@ -379,7 +411,7 @@ async function main() {
 
     // Deleting a target detaches its connectors and keeps the other binding.
     textResult(
-      await mcp.send('tools/call', { name: 'delete_element', arguments: { id: box2.id } }),
+      await mcp.send('tools/call', { name: 'delete_element', arguments: { boardId: board.id, id: box2.id } }),
     );
     const afterDelete = await fetchBoard();
     const detached = afterDelete.elements.find((element) => element.id === bound.id);
@@ -390,7 +422,7 @@ async function main() {
     const madeDiagram = textResult(
       await mcp.send('tools/call', {
         name: 'add_diagram',
-        arguments: {
+        arguments: { boardId: board.id,
           direction: 'right',
           nodes: [
             { id: 'a', label: 'Alpha' },
@@ -428,7 +460,7 @@ async function main() {
     const parallel = textResult(
       await mcp.send('tools/call', {
         name: 'add_line',
-        arguments: {
+        arguments: { boardId: board.id,
           fromId: alpha.id,
           toId: beta.id,
           fromAnchor: { x: 1, y: 0.25 },
@@ -449,7 +481,7 @@ async function main() {
     const batch = textResult(
       await mcp.send('tools/call', {
         name: 'add_elements',
-        arguments: {
+        arguments: { boardId: board.id,
           elements: [
             {
               id: 'batch-box-1',
@@ -501,7 +533,7 @@ async function main() {
     const placed = textResult(
       await mcp.send('tools/call', {
         name: 'place_beside',
-        arguments: { ids: ['batch-box-2'], beside: 'batch-box-1', side: 'right', gap: 40 },
+        arguments: { boardId: board.id, ids: ['batch-box-2'], beside: 'batch-box-1', side: 'right', gap: 40 },
       }),
     );
     assert(placed.dx === -60 && placed.dy === 0, 'place_beside moves to the exact gap');
@@ -517,13 +549,13 @@ async function main() {
     textResult(
       await mcp.send('tools/call', {
         name: 'move_element',
-        arguments: { id: 'batch-box-2', dy: 50 },
+        arguments: { boardId: board.id, id: 'batch-box-2', dy: 50 },
       }),
     );
     const aligned = textResult(
       await mcp.send('tools/call', {
         name: 'align_elements',
-        arguments: { ids: ['batch-box-2'], axis: 'top', relativeTo: 'batch-box-1' },
+        arguments: { boardId: board.id, ids: ['batch-box-2'], axis: 'top', relativeTo: 'batch-box-1' },
       }),
     );
     assert(aligned.axis === 'top', 'align_elements reports the axis');
@@ -536,7 +568,7 @@ async function main() {
     textResult(
       await mcp.send('tools/call', {
         name: 'set_label',
-        arguments: { id: 'batch-line', text: 'depends on' },
+        arguments: { boardId: board.id, id: 'batch-line', text: 'depends on' },
       }),
     );
     const summary = textResult(
@@ -556,7 +588,7 @@ async function main() {
     textResult(
       await mcp.send('tools/call', {
         name: 'set_label',
-        arguments: { id: 'batch-line', text: '' },
+        arguments: { boardId: board.id, id: 'batch-line', text: '' },
       }),
     );
     const cleared = (await fetchBoard()).elements.find(
@@ -568,7 +600,7 @@ async function main() {
     const imported = textResult(
       await mcp.send('tools/call', {
         name: 'import_mermaid',
-        arguments: {
+        arguments: { boardId: board.id,
           mermaid: [
             'flowchart LR',
             '  A[Client] -->|HTTPS| B(Server)',
@@ -603,7 +635,7 @@ async function main() {
     const regenerated = textResult(
       await mcp.send('tools/call', {
         name: 'import_mermaid',
-        arguments: {
+        arguments: { boardId: board.id,
           diagramId: imported.diagramId,
           mermaid: [
             'flowchart LR',

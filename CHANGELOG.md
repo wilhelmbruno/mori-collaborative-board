@@ -10,6 +10,19 @@ patch releases are additive or fixes.
 
 ## [Unreleased]
 
+### Changed
+
+- **Narrower, louder MCP contract** (aimed at weaker models that follow the
+  schema literally): every mutating tool now **requires `boardId`** — writes
+  never fall back to the configured board. `add_line` rejects mixing bound
+  (`fromId`/`toId`) with freehand coordinates, rejects sides/anchors without an
+  element id, and always returns `startBinding`/`endBinding` plus `bound`.
+  `delete_element`, `update_element`, `bring_to_front`, `send_to_back`,
+  `group_elements` and `ungroup_elements` fail on unknown ids instead of
+  reporting a silent success. `mcp/README.md` now carries the connector
+  contract, a canonical anchored-arrow example, side/anchor semantics and a
+  verification step (`get_board` → both bindings present).
+
 ## [0.3.0] — 2026-12-10
 
 Agents become first-class collaborators: their edits are attributed, visible in

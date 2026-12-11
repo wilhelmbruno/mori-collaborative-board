@@ -56,10 +56,20 @@ async function run(fn: () => Promise<unknown>) {
 
 const arrowhead = z.enum(['none', 'solid', 'open', 'diamond', 'circle']);
 const connectorSide = z.enum(['top', 'right', 'bottom', 'left', 'center']);
+/**
+ * Every mutation names its board explicitly. There is no implicit target: an
+ * omitted board id used to edit whichever board the adapter happened to have
+ * selected, which is a silent-success trap for agents.
+ */
 const boardId = z
   .string()
+  .min(1)
+  .describe('Board to edit (from list_boards). Required — no implicit default board.');
+/** Reads may fall back to the board selected with use_board / MORI_BOARD_ID. */
+const optionalBoardId = z
+  .string()
   .optional()
-  .describe('Board id; defaults to MORI_BOARD_ID or the board selected with use_board.');
+  .describe('Board id; defaults to the board selected by use_board or MORI_BOARD_ID.');
 
 async function main(): Promise<void> {
   const baseUrl = process.env.MORI_URL ?? 'http://127.0.0.1:3000';
@@ -75,7 +85,7 @@ async function main(): Promise<void> {
     defaultBoardId: process.env.MORI_BOARD_ID,
   });
 
-  const server = new McpServer({ name: 'mori', version: '0.1.0' });
+  const server = new McpServer({ name: 'mori', version: '0.3.0' });
 
   /* ------------------------------- boards -------------------------------- */
 
@@ -119,9 +129,9 @@ async function main(): Promise<void> {
     'get_board',
     {
       description:
-        'Read a board snapshot as native Mori JSON. Pass summary:true for a compact per-element list (id, type, label, bounds) — cheaper to read on a large board.',
+        'Read a board snapshot as native Mori JSON. Pass summary:true for a compact per-element list (id, type, label, bounds) — cheaper to read on a large board. Use it to verify writes: every diagram connector should show startBinding and endBinding.',
       inputSchema: {
-        boardId,
+        boardId: optionalBoardId,
         summary: z
           .boolean()
           .optional()
@@ -268,17 +278,35 @@ async function main(): Promise<void> {
     'add_line',
     {
       description:
-        'Add a line/connector between two points, or between two elements (pass fromId/toId to attach the ends). Attached ends follow the elements when they move.',
+        'Create a connector. Two endpoint modes, mutually exclusive: BOUND (fromId/toId — the line stays attached and follows the shapes; use this for diagrams) or FREEHAND (fromX/fromY/toX/toY — never attaches). Sides and anchors pin a bound end. Returns startBinding/endBinding (null when free) — a diagram connector must have both.',
       inputSchema: {
         boardId,
-        fromX: z.number().optional().describe('Start x; optional when fromId is given'),
-        fromY: z.number().optional().describe('Start y; optional when fromId is given'),
-        toX: z.number().optional().describe('End x; optional when toId is given'),
-        toY: z.number().optional().describe('End y; optional when toId is given'),
-        fromId: z.string().optional().describe('Attach the start to this element id'),
-        toId: z.string().optional().describe('Attach the end to this element id'),
-        fromSide: connectorSide.optional().describe('Pin the start to an edge of fromId'),
-        toSide: connectorSide.optional().describe('Pin the end to an edge of toId'),
+        fromX: z
+          .number()
+          .optional()
+          .describe('Freehand start x. Exclusive with fromId: give fromId OR fromX+fromY.'),
+        fromY: z
+          .number()
+          .optional()
+          .describe('Freehand start y. Exclusive with fromId: give fromId OR fromX+fromY.'),
+        toX: z
+          .number()
+          .optional()
+          .describe('Freehand end x. Exclusive with toId: give toId OR toX+toY.'),
+        toY: z
+          .number()
+          .optional()
+          .describe('Freehand end y. Exclusive with toId: give toId OR toX+toY.'),
+        fromId: z
+          .string()
+          .optional()
+          .describe('Bind the start to this element id (preferred; required for diagrams).'),
+        toId: z
+          .string()
+          .optional()
+          .describe('Bind the end to this element id (preferred; required for diagrams).'),
+        fromSide: connectorSide.optional().describe('Pin the start to an edge of fromId (requires fromId)'),
+        toSide: connectorSide.optional().describe('Pin the end to an edge of toId (requires toId)'),
         fromAnchor: z
           .object({ x: z.number(), y: z.number() })
           .optional()
@@ -297,6 +325,43 @@ async function main(): Promise<void> {
     async (args) =>
       run(async () => {
         const id = client.resolveBoardId(args.boardId);
+
+        // Enforce one endpoint style per end, loudly. Mixing coordinates with
+        // bindings is the classic way a weak model produces an unattached line
+        // that looks right in the response but never follows its shape.
+        const startFree = args.fromX !== undefined || args.fromY !== undefined;
+        const endFree = args.toX !== undefined || args.toY !== undefined;
+        if (args.fromId !== undefined && startFree) {
+          throw new Error(
+            'add_line: the start end is ambiguous — pass fromId (bound) or fromX+fromY (freehand), not both. For diagram connectors use fromId/toId.',
+          );
+        }
+        if (args.fromId === undefined && (args.fromX === undefined || args.fromY === undefined)) {
+          throw new Error(
+            'add_line: the start end needs fromId (bound to a shape) or both fromX and fromY (freehand).',
+          );
+        }
+        if (args.fromId === undefined && (args.fromSide !== undefined || args.fromAnchor !== undefined)) {
+          throw new Error(
+            'add_line: fromSide/fromAnchor pin the start to an element, so they require fromId.',
+          );
+        }
+        if (args.toId !== undefined && endFree) {
+          throw new Error(
+            'add_line: the end is ambiguous — pass toId (bound) or toX+toY (freehand), not both. For diagram connectors use fromId/toId.',
+          );
+        }
+        if (args.toId === undefined && (args.toX === undefined || args.toY === undefined)) {
+          throw new Error(
+            'add_line: the end needs toId (bound to a shape) or both toX and toY (freehand).',
+          );
+        }
+        if (args.toId === undefined && (args.toSide !== undefined || args.toAnchor !== undefined)) {
+          throw new Error(
+            'add_line: toSide/toAnchor pin the end to an element, so they require toId.',
+          );
+        }
+
         let targets: Map<string, ElementRecord> | undefined;
         if (args.fromId || args.toId) {
           const board = await client.getBoard(id);
@@ -344,8 +409,9 @@ async function main(): Promise<void> {
         await client.edit(id, { op: 'upsert_element', element });
         return {
           id: element.id,
-          startBinding: element.startBinding,
-          endBinding: element.endBinding,
+          startBinding: element.startBinding ?? null,
+          endBinding: element.endBinding ?? null,
+          bound: Boolean(element.startBinding && element.endBinding),
         };
       }),
   );
@@ -500,7 +566,7 @@ async function main(): Promise<void> {
     'update_element',
     {
       description:
-        'Replace an element by id with a full native element object (get_board to inspect the shape).',
+        'Replace an existing element by id with a full native element object (get_board to inspect the shape). Fails if the id is not on the board — use add_elements/add_rectangle to create.',
       inputSchema: {
         boardId,
         element: z.record(z.string(), z.unknown()).describe('Full element JSON including id and type'),
@@ -513,6 +579,7 @@ async function main(): Promise<void> {
         if (typeof element.id !== 'string' || typeof element.type !== 'string') {
           throw new Error('element must include string "id" and "type" fields');
         }
+        await requireElements(id, [element.id]);
         await client.edit(id, { op: 'upsert_element', element });
         // Moving/resizing geometry reflows attached connectors. Replacing an
         // element without its binding fields intentionally detaches them.
@@ -521,19 +588,42 @@ async function main(): Promise<void> {
       }),
   );
 
+  /**
+   * Throw unless every id exists on the board, naming the board and explaining
+   * how ids go stale. A silent no-op here is indistinguishable from a successful
+   * delete to an agent, so this must fail loudly.
+   */
+  const requireElements = async (
+    boardId: string,
+    ids: string[],
+  ): Promise<Map<string, ElementRecord>> => {
+    const board = await client.getBoard(boardId);
+    const byId = new Map(board.elements.map((element) => [element.id, element]));
+    const missing = ids.filter((id) => !byId.has(id));
+    if (missing.length > 0) {
+      throw new Error(
+        `not on board "${board.title}" (${board.id}): ${missing.join(', ')}. ` +
+          'Call get_board for the current ids — regenerating a diagram or re-adding an element mints new ones.',
+      );
+    }
+    return byId;
+  };
+
   server.registerTool(
     'delete_element',
     {
-      description: 'Delete an element by id.',
-      inputSchema: { boardId, id: z.string() },
+      description:
+        'Delete an element by id. Fails if the id is not on the given board (ids from an older snapshot may be stale).',
+      inputSchema: { boardId, id: z.string().min(1) },
     },
     async (args) =>
       run(async () => {
         const board = client.resolveBoardId(args.boardId);
+        await requireElements(board, [args.id]);
         await client.edit(board, { op: 'delete_element', id: args.id });
         // Connectors attached to the deleted element are detached.
         await persistReflow(board);
-        return { id: args.id };
+        return { id: args.id, deleted: true };
       }),
   );
 
@@ -734,6 +824,7 @@ async function main(): Promise<void> {
     async (args) =>
       run(async () => {
         const id = client.resolveBoardId(args.boardId);
+        await requireElements(id, args.ids);
         await client.edit(id, { op: 'reorder', ids: args.ids, position: 'front' });
         return { ids: args.ids };
       }),
@@ -748,6 +839,7 @@ async function main(): Promise<void> {
     async (args) =>
       run(async () => {
         const id = client.resolveBoardId(args.boardId);
+        await requireElements(id, args.ids);
         await client.edit(id, { op: 'reorder', ids: args.ids, position: 'back' });
         return { ids: args.ids };
       }),
@@ -766,6 +858,7 @@ async function main(): Promise<void> {
     async (args) =>
       run(async () => {
         const id = client.resolveBoardId(args.boardId);
+        await requireElements(id, args.ids);
         const groupId = args.groupId ?? randomUUID();
         await client.edit(id, { op: 'set_group', ids: args.ids, groupId });
         return { groupId };
@@ -781,6 +874,7 @@ async function main(): Promise<void> {
     async (args) =>
       run(async () => {
         const id = client.resolveBoardId(args.boardId);
+        await requireElements(id, args.ids);
         await client.edit(id, { op: 'set_group', ids: args.ids, groupId: null });
         return { ids: args.ids };
       }),

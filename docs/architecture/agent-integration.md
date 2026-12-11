@@ -55,8 +55,8 @@ flowchart LR
 | `import_mermaid` | Import a Mermaid flowchart as shapes + attached connectors; same `diagramId` semantics | `Edit::UpsertElement` |
 | `add_elements` | Add several elements in one call (ids may reference each other) | `Edit::UpsertElement` |
 | `add_text` | Add a standalone text element | `Edit::UpsertElement` |
-| `update_element` | Replace an element by id | `Edit::UpsertElement` |
-| `delete_element` | Remove an element | `Edit::DeleteElement` |
+| `update_element` | Replace an element by id (fails if it is not on the board) | `Edit::UpsertElement` |
+| `delete_element` | Remove an element (fails if it is not on the board) | `Edit::DeleteElement` |
 | `move_element` | Move by delta or to an absolute position (connectors included; attached ends re-resolve) | `Edit::UpsertElement` |
 | `place_beside` | Put elements a gap away from another element, aligned on the shared axis | `Edit::UpsertElement` |
 | `align_elements` | Align elements to a shared edge or centre line | `Edit::UpsertElement` |
@@ -65,6 +65,14 @@ flowchart LR
 | `group_elements` / `ungroup_elements` | Group / ungroup elements | `Edit::SetGroup` |
 
 > All mutations map onto existing edit ops; no separate agent-only protocol path exists.
+>
+> **Contract for weaker models.** Every mutating tool requires `boardId` — there
+> is no implicit target board. `add_line` takes exactly one endpoint style per
+> end (bound `fromId`/`toId`, or freehand coordinates) and rejects a mix; sides
+> and anchors require an element id; it always returns the resulting
+> `startBinding`/`endBinding`. Mutations on unknown ids fail instead of silently
+> succeeding. These constraints exist because a literal-minded model cannot
+> recover from a call that returns success without doing anything.
 
 ### Resources (reads)
 
