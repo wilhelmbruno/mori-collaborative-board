@@ -148,6 +148,10 @@ Adds the element primitives, for adjusting an existing board or freeform work:
 
 Resources (both modes): `mori://boards` and `mori://board/{id}`.
 
+**Measuring the surfaces.** `mcp/eval/` drives a model through the adapter and
+scores the stored board (bound connectors, labels, layout, duplicates). Use it
+to compare `diagram` vs `draw` on the same prompts; see `mcp/eval/README.md`.
+
 ## Connections
 
 > `add_line`, `move_element`, `place_beside` and `align_elements` are **draw-mode**

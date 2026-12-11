@@ -1,0 +1,236 @@
+[
+  {
+    "id": "pipeline",
+    "title": "Deployment pipeline with three inputs",
+    "prompts": [
+      "Draw a deployment pipeline. Unit tests, linting, and dependency updates all flow into build. Build flows into smoke tests, then a trivy scan, then deployment."
+    ],
+    "expectNodes": [
+      "Unit tests",
+      "Linting",
+      "Dependency updates",
+      "Build",
+      "Smoke tests",
+      "Trivy scan",
+      "Deployment"
+    ],
+    "expectEdges": [
+      ["Unit tests", "Build"],
+      ["Linting", "Build"],
+      ["Dependency updates", "Build"],
+      ["Build", "Smoke tests"],
+      ["Smoke tests", "Trivy scan"],
+      ["Trivy scan", "Deployment"]
+    ],
+    "expectDirection": "right",
+    "maxTurns": 8
+  },
+  {
+    "id": "insert-step",
+    "title": "Insert a step between two existing ones",
+    "prompts": [
+      "Draw a deployment pipeline: unit tests → build → smoke tests → trivy scan → deployment.",
+      "Add a step called 'generate security report' between the trivy scan and the deployment."
+    ],
+    "expectNodes": [
+      "Unit tests",
+      "Build",
+      "Smoke tests",
+      "Trivy scan",
+      "Generate security report",
+      "Deployment"
+    ],
+    "expectEdges": [
+      ["Unit tests", "Build"],
+      ["Build", "Smoke tests"],
+      ["Smoke tests", "Trivy scan"],
+      ["Trivy scan", "Generate security report"],
+      ["Generate security report", "Deployment"]
+    ],
+    "maxTurns": 8
+  },
+  {
+    "id": "two-clients",
+    "title": "Two clients, two separately labelled arrows",
+    "prompts": [
+      "Draw two clients and one server. Label the clients 'Client A' and 'Client B'. Draw one arrow from Client A to Server labelled HTTP and a separate arrow from Client B to Server labelled WebSocket."
+    ],
+    "expectNodes": ["Client A", "Client B", "Server"],
+    "expectEdges": [
+      ["Client A", "Server", "HTTP"],
+      ["Client B", "Server", "WebSocket"]
+    ],
+    "expectDirection": "right",
+    "maxTurns": 6
+  },
+  {
+    "id": "storage-group",
+    "title": "Group the storage nodes",
+    "prompts": [
+      "Draw a Server connected to Postgres and to Redis. Put Postgres and Redis in a group named Storage."
+    ],
+    "expectNodes": ["Server", "Postgres", "Redis"],
+    "expectEdges": [
+      ["Server", "Postgres"],
+      ["Server", "Redis"]
+    ],
+    "expectGroups": [["Postgres", "Redis"]],
+    "maxTurns": 6
+  },
+  {
+    "id": "rename-and-remove",
+    "title": "Rename a node and remove another",
+    "prompts": [
+      "Draw a pipeline: Linting → Build → Deploy.",
+      "Rename 'Build' to 'Compile' and remove 'Linting'."
+    ],
+    "expectNodes": ["Compile", "Deploy"],
+    "expectEdges": [["Compile", "Deploy"]],
+    "maxTurns": 8
+  },
+  {
+    "id": "branch",
+    "title": "One node branching to two targets",
+    "prompts": ["Draw a flow where Build branches to Staging and to Production."],
+    "expectNodes": ["Build", "Staging", "Production"],
+    "expectEdges": [
+      ["Build", "Staging"],
+      ["Build", "Production"]
+    ],
+    "expectDirection": "right",
+    "maxTurns": 6
+  },
+  {
+    "id": "decision-flow",
+    "title": "Label two edges out of one decision node",
+    "prompts": [
+      "Draw a login flow: User → Login. From Login, an edge labelled 'success' goes to Dashboard, and an edge labelled 'failure' goes to Error page."
+    ],
+    "expectNodes": ["User", "Login", "Dashboard", "Error page"],
+    "expectEdges": [
+      ["User", "Login"],
+      ["Login", "Dashboard", "success"],
+      ["Login", "Error page", "failure"]
+    ],
+    "maxTurns": 6
+  },
+  {
+    "id": "mermaid-import",
+    "title": "Import a Mermaid flowchart",
+    "prompts": [
+      "Import this Mermaid flowchart exactly:\n```mermaid\nflowchart LR\n  A[Request] --> B[Auth]\n  B -->|ok| C[Handler]\n  B -->|deny| D[Reject]\n```"
+    ],
+    "mermaid": "flowchart LR\n  A[Request] --> B[Auth]\n  B -->|ok| C[Handler]\n  B -->|deny| D[Reject]",
+    "expectNodes": ["Request", "Auth", "Handler", "Reject"],
+    "expectEdges": [
+      ["Request", "Auth"],
+      ["Auth", "Handler", "ok"],
+      ["Auth", "Reject", "deny"]
+    ],
+    "expectDirection": "right",
+    "maxTurns": 6
+  },
+  {
+    "id": "direction-change",
+    "title": "Re-lay a flow vertically",
+    "prompts": [
+      "Draw a flow left to right: Client → Server → Database.",
+      "Make the flow vertical, top to bottom."
+    ],
+    "expectNodes": ["Client", "Server", "Database"],
+    "expectEdges": [
+      ["Client", "Server"],
+      ["Server", "Database"]
+    ],
+    "expectDirection": "down",
+    "maxTurns": 8
+  },
+  {
+    "id": "add-ends",
+    "title": "Add nodes before the first and after the last",
+    "prompts": [
+      "Draw a flow: Design → Implement → Ship.",
+      "Add a node called 'Plan' before Design and a node called 'Retrospective' after Ship."
+    ],
+    "expectNodes": ["Plan", "Design", "Implement", "Ship", "Retrospective"],
+    "expectEdges": [
+      ["Plan", "Design"],
+      ["Design", "Implement"],
+      ["Implement", "Ship"],
+      ["Ship", "Retrospective"]
+    ],
+    "expectDirection": "right",
+    "maxTurns": 8
+  },
+  {
+    "id": "single-node",
+    "title": "One node, not two",
+    "prompts": [
+      "Create a diagram containing exactly one node, labelled 'Cache'. Do not create duplicate nodes."
+    ],
+    "expectNodes": ["Cache"],
+    "expectEdges": [],
+    "maxTurns": 6
+  },
+  {
+    "id": "rename-then-edge",
+    "title": "Add an edge through a renamed node",
+    "prompts": [
+      "Draw a flow: Source → Staging.",
+      "Rename 'Staging' to 'QA'.",
+      "Add a node called 'Production' and connect QA to Production."
+    ],
+    "expectNodes": ["Source", "QA", "Production"],
+    "expectEdges": [
+      ["Source", "QA"],
+      ["QA", "Production"]
+    ],
+    "maxTurns": 10
+  },
+  {
+    "id": "three-inputs",
+    "title": "Three parallel inputs",
+    "prompts": [
+      "Draw three sources — Web, Mobile, and CLI — all connecting into API. API connects into Database."
+    ],
+    "expectNodes": ["Web", "Mobile", "CLI", "API", "Database"],
+    "expectEdges": [
+      ["Web", "API"],
+      ["Mobile", "API"],
+      ["CLI", "API"],
+      ["API", "Database"]
+    ],
+    "expectDirection": "right",
+    "maxTurns": 8
+  },
+  {
+    "id": "two-outgoing-labels",
+    "title": "One node, two labelled outgoing edges",
+    "prompts": [
+      "Draw a Router with two outgoing edges: one to Auth labelled 'login', and one to Data labelled 'query'."
+    ],
+    "expectNodes": ["Router", "Auth", "Data"],
+    "expectEdges": [
+      ["Router", "Auth", "login"],
+      ["Router", "Data", "query"]
+    ],
+    "maxTurns": 6
+  },
+  {
+    "id": "placement",
+    "title": "Place a diagram on a board with existing content",
+    "prompts": [
+      "The board already has an 'Existing notes' rectangle near the top. Draw a new diagram below it: Client → Server → Database."
+    ],
+    "seed": [
+      { "x": 0, "y": 0, "width": 800, "height": 200, "text": "Existing notes" }
+    ],
+    "expectNodes": ["Client", "Server", "Database"],
+    "expectEdges": [
+      ["Client", "Server"],
+      ["Server", "Database"]
+    ],
+    "expectDirection": "right",
+    "maxTurns": 6
+  }
+]

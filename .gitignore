@@ -25,5 +25,8 @@ client/.playwright/
 # Packed npm artifacts
 *.tgz
 
+# MCP eval output (raw JSONL runs)
+mcp/eval/results/
+
 # OS
 .DS_Store

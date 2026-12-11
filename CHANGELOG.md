@@ -58,6 +58,16 @@ patch releases are additive or fixes.
     inline label editor from a tool, and get theme-correct colors for custom
     rendering.
 
+### Tooling
+
+- **MCP eval harness** (`mcp/eval/`). `run.mjs` spawns a throwaway dev-auth
+  server, gives each task a fresh board and board-scoped token, drives an
+  OpenAI-compatible or Anthropic model through the adapter, and scores the
+  stored board structurally: expected labels, both-ended connector bindings,
+  direction, overlap, grouping and element count. `--mode both` compares the
+  `diagram` and `draw` surfaces; `--provider mock` self-tests the harness
+  offline. Results and instructions are in `mcp/eval/README.md`.
+
 ### Upgrading
 
 - **Deploy the server first.** `meta` is additive, but a server that predates it
