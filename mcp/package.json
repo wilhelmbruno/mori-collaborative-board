@@ -26,6 +26,7 @@
   "scripts": {
     "build": "tsc",
     "typecheck": "tsc --noEmit",
+    "test": "npm run build && node --test test/diagram.test.mjs",
     "start": "node dist/index.js",
     "prepack": "npm run build"
   },

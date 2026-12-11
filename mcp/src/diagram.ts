@@ -213,7 +213,7 @@ export interface DiagramResult {
   edges: ElementRecord[];
   containers: Map<string, DiagramContainerResult>;
   bounds: DiagramBounds;
-  /** Node keys grouped by rank (layer along the flow), in declaration order. */
+  /** Node keys grouped by rank (layer along the flow), in layout order. */
   ranks: string[][];
 }
 
@@ -223,8 +223,10 @@ const PADDING_X = 18;
 const PADDING_Y = 14;
 const MIN_WIDTH = 120;
 const MIN_HEIGHT = 56;
-const RANK_GAP = 90;
-const NODE_GAP = 40;
+const RANK_GAP_RIGHT = 140;
+const RANK_GAP_DOWN = 90;
+const NODE_GAP = 72;
+const LABEL_PADDING = 14;
 
 function measureNode(label: string): { width: number; height: number } {
   const lines = label.split('\n');
@@ -234,6 +236,142 @@ function measureNode(label: string): { width: number; height: number } {
     width: Math.max(MIN_WIDTH, Math.round(widest * CHAR_WIDTH) + PADDING_X * 2),
     height: Math.max(MIN_HEIGHT, Math.round(lines.length * lineHeight) + PADDING_Y * 2),
   };
+}
+
+/** Connector labels use the same drawing font, one line, centred on the line. */
+function measureLabel(label?: string): { width: number; height: number } {
+  if (!label) return { width: 0, height: 0 };
+  return {
+    width: Math.round(label.length * CHAR_WIDTH) + LABEL_PADDING * 2,
+    height: Math.round(NODE_FONT * 1.35) + LABEL_PADDING * 2,
+  };
+}
+
+/**
+ * Space ranks and cross-axis lanes so a connector label fits in the gap it is
+ * drawn across instead of spilling into the neighbouring node.
+ */
+function layoutSpacing(spec: DiagramSpec): { rankGap: number; nodeGap: number } {
+  let labelWidth = 0;
+  let labelHeight = 0;
+  for (const edge of spec.edges) {
+    const measured = measureLabel(edge.label);
+    labelWidth = Math.max(labelWidth, measured.width);
+    labelHeight = Math.max(labelHeight, measured.height);
+  }
+
+  if (spec.direction === 'right') {
+    return {
+      rankGap: Math.max(RANK_GAP_RIGHT, labelWidth),
+      nodeGap: Math.max(NODE_GAP, labelHeight),
+    };
+  }
+  return {
+    rankGap: Math.max(RANK_GAP_DOWN, labelHeight),
+    nodeGap: Math.max(NODE_GAP, labelWidth),
+  };
+}
+
+/**
+ * Reorder each rank by the average position of its neighbours in adjacent
+ * ranks. A few down/up sweeps reduce crossings without changing rank membership.
+ */
+function orderLanesByBarycenter(
+  lanes: Map<number, string[]>,
+  orderedRanks: number[],
+  edges: DiagramEdgeSpec[],
+  rank: Map<string, number>,
+): void {
+  if (orderedRanks.length < 2) return;
+
+  const positions = new Map<string, number>();
+  const updatePositions = (): void => {
+    for (const value of orderedRanks) {
+      const lane = lanes.get(value) ?? [];
+      lane.forEach((key, index) => positions.set(key, index));
+    }
+  };
+  updatePositions();
+
+  const neighbours = new Map<string, Set<string>>();
+  const addNeighbour = (a: string, b: string): void => {
+    const set = neighbours.get(a) ?? new Set<string>();
+    set.add(b);
+    neighbours.set(a, set);
+  };
+  for (const edge of edges) {
+    if (edge.from === edge.to) continue;
+    const fromRank = rank.get(edge.from);
+    const toRank = rank.get(edge.to);
+    if (fromRank === undefined || toRank === undefined) continue;
+    if (Math.abs(fromRank - toRank) !== 1) continue;
+    addNeighbour(edge.from, edge.to);
+    addNeighbour(edge.to, edge.from);
+  }
+
+  const barycenter = (key: string): number => {
+    const values = [...(neighbours.get(key) ?? [])]
+      .map((neighbour) => positions.get(neighbour))
+      .filter((value): value is number => value !== undefined);
+    if (values.length === 0) return positions.get(key) ?? 0;
+    return values.reduce((sum, value) => sum + value, 0) / values.length;
+  };
+
+  const sweep = (values: number[]): void => {
+    for (const value of values) {
+      const lane = lanes.get(value);
+      if (!lane || lane.length < 2) continue;
+      const previous = new Map(lane.map((key, index) => [key, index]));
+      lane.sort((a, b) => {
+        const delta = barycenter(a) - barycenter(b);
+        if (Math.abs(delta) > 1e-9) return delta;
+        return (previous.get(a) ?? 0) - (previous.get(b) ?? 0);
+      });
+      lane.forEach((key, index) => positions.set(key, index));
+    }
+  };
+
+  for (let pass = 0; pass < 4; pass += 1) {
+    sweep(orderedRanks);
+    sweep([...orderedRanks].reverse());
+  }
+}
+
+/** Spread endpoints that share one side of a shape across that side. */
+function fanPosition(index: number, count: number): number {
+  if (count <= 1) return 0.5;
+  const margin = 0.2;
+  return margin + ((1 - margin * 2) * index) / (count - 1);
+}
+
+/** A normalized point on `side`, projected onto the ellipse curve when needed. */
+function fanAnchor(
+  side: 'top' | 'right' | 'bottom' | 'left',
+  position: number,
+  shape?: DiagramShape,
+): { x: number; y: number } {
+  if (shape === 'ellipse') {
+    const center =
+      side === 'right'
+        ? 0
+        : side === 'bottom'
+          ? Math.PI / 2
+          : side === 'left'
+            ? Math.PI
+            : -Math.PI / 2;
+    const angle = center + (position - 0.5) * (Math.PI / 2);
+    return {
+      x: 0.5 + 0.5 * Math.cos(angle),
+      y: 0.5 + 0.5 * Math.sin(angle),
+    };
+  }
+  return side === 'right'
+    ? { x: 1, y: position }
+    : side === 'left'
+      ? { x: 0, y: position }
+      : side === 'bottom'
+        ? { x: position, y: 1 }
+        : { x: position, y: 0 };
 }
 
 /**
@@ -324,10 +462,11 @@ export function buildDiagram(
   }
 
   const keys = spec.nodes.map((node) => node.key);
+  const nodeByKey = new Map(spec.nodes.map((node) => [node.key, node]));
   const rank = assignRanks(keys, spec.edges);
   const sizes = new Map(spec.nodes.map((node) => [node.key, measureNode(node.label)]));
 
-  // Group by rank, preserving declaration order within a rank.
+  // Group by rank, then reorder within each rank to reduce crossings.
   const lanes = new Map<number, string[]>();
   for (const node of spec.nodes) {
     const value = rank.get(node.key) ?? 0;
@@ -336,6 +475,9 @@ export function buildDiagram(
     lanes.set(value, lane);
   }
   const orderedRanks = [...lanes.keys()].sort((a, b) => a - b);
+  orderLanesByBarycenter(lanes, orderedRanks, spec.edges, rank);
+
+  const spacing = layoutSpacing(spec);
 
   // Place each rank along the flow axis, centred on a shared cross axis.
   const boxes = new Map<string, Box>();
@@ -355,7 +497,7 @@ export function buildDiagram(
         if (!size) return sum;
         return sum + (spec.direction === 'right' ? size.height : size.width);
       }, 0) +
-      NODE_GAP * (lane.length - 1);
+      spacing.nodeGap * (lane.length - 1);
     let cross = -crossExtent / 2;
 
     for (const key of lane) {
@@ -363,13 +505,13 @@ export function buildDiagram(
       if (!size) continue;
       if (spec.direction === 'right') {
         boxes.set(key, { x: main, y: cross, width: size.width, height: size.height });
-        cross += size.height + NODE_GAP;
+        cross += size.height + spacing.nodeGap;
       } else {
         boxes.set(key, { x: cross, y: main, width: size.width, height: size.height });
-        cross += size.width + NODE_GAP;
+        cross += size.width + spacing.nodeGap;
       }
     }
-    main += mainSize + RANK_GAP;
+    main += mainSize + spacing.rankGap;
   }
 
   // Normalise so the diagram's top-left sits at the requested origin.
@@ -459,13 +601,92 @@ export function buildDiagram(
     }
   }
 
+  type EdgeSide = 'top' | 'right' | 'bottom' | 'left';
+  interface EdgePlan {
+    startSide?: EdgeSide;
+    endSide?: EdgeSide;
+  }
+  interface SideEndpoint {
+    edgeIndex: number;
+    end: 'start' | 'end';
+    nodeKey: string;
+    shape?: DiagramShape;
+    otherBox: Box;
+  }
+
+  // Forward edges use the facing sides. Edges that share a side are fanned out
+  // along that side so they do not leave (or arrive at) the exact same point.
+  const plans: EdgePlan[] = spec.edges.map((edge) => {
+    const forward = (rank.get(edge.to) ?? 0) > (rank.get(edge.from) ?? 0);
+    if (!forward) return {};
+    return spec.direction === 'right'
+      ? { startSide: 'right', endSide: 'left' }
+      : { startSide: 'bottom', endSide: 'top' };
+  });
+
+  const sideGroups = new Map<string, SideEndpoint[]>();
+  const addEndpoint = (nodeKey: string, side: EdgeSide, endpoint: SideEndpoint): void => {
+    const groupKey = `${nodeKey}:${side}`;
+    const group = sideGroups.get(groupKey) ?? [];
+    group.push(endpoint);
+    sideGroups.set(groupKey, group);
+  };
+  plans.forEach((plan, edgeIndex) => {
+    const edge = spec.edges[edgeIndex];
+    if (!edge) return;
+    const fromBox = boxes.get(edge.from);
+    const toBox = boxes.get(edge.to);
+    if (!fromBox || !toBox) return;
+    if (plan.startSide) {
+      addEndpoint(edge.from, plan.startSide, {
+        edgeIndex,
+        end: 'start',
+        nodeKey: edge.from,
+        shape: nodeByKey.get(edge.from)?.shape,
+        otherBox: toBox,
+      });
+    }
+    if (plan.endSide) {
+      addEndpoint(edge.to, plan.endSide, {
+        edgeIndex,
+        end: 'end',
+        nodeKey: edge.to,
+        shape: nodeByKey.get(edge.to)?.shape,
+        otherBox: fromBox,
+      });
+    }
+  });
+
+  const endpointAnchors = new Map<string, { x: number; y: number }>();
+  for (const [groupKey, endpoints] of sideGroups) {
+    if (endpoints.length < 2) continue;
+    const side = groupKey.slice(groupKey.lastIndexOf(':') + 1) as EdgeSide;
+    const horizontal = side === 'top' || side === 'bottom';
+    const sorted = [...endpoints].sort((a, b) => {
+      const aCross = horizontal
+        ? a.otherBox.x + a.otherBox.width / 2
+        : a.otherBox.y + a.otherBox.height / 2;
+      const bCross = horizontal
+        ? b.otherBox.x + b.otherBox.width / 2
+        : b.otherBox.y + b.otherBox.height / 2;
+      return aCross - bCross || a.edgeIndex - b.edgeIndex;
+    });
+    sorted.forEach((endpoint, index) => {
+      const position = fanPosition(index, sorted.length);
+      endpointAnchors.set(
+        `${endpoint.edgeIndex}:${endpoint.end}`,
+        fanAnchor(side, position, endpoint.shape),
+      );
+    });
+  }
+
   const edges: ElementRecord[] = [];
-  for (const edge of spec.edges) {
+  spec.edges.forEach((edge, edgeIndex) => {
     const from = nodes.get(edge.from);
     const to = nodes.get(edge.to);
     const fromBox = boxes.get(edge.from);
     const toBox = boxes.get(edge.to);
-    if (!from || !to || !fromBox || !toBox) continue;
+    if (!from || !to || !fromBox || !toBox) return;
 
     const line = shapes.line({
       fromX: fromBox.x + fromBox.width / 2,
@@ -476,20 +697,31 @@ export function buildDiagram(
       label: edge.label,
     });
 
-    const forward = (rank.get(edge.to) ?? 0) > (rank.get(edge.from) ?? 0);
-    if (forward && spec.direction === 'right') {
-      anchors.bindEnd(line, from, 'start', 'right');
-      anchors.bindEnd(line, to, 'end', 'left');
-    } else if (forward) {
-      anchors.bindEnd(line, from, 'start', 'bottom');
-      anchors.bindEnd(line, to, 'end', 'top');
+    const plan = plans[edgeIndex] ?? {};
+    if (plan.startSide) {
+      anchors.bindEnd(
+        line,
+        from,
+        'start',
+        plan.startSide,
+        endpointAnchors.get(`${edgeIndex}:start`),
+      );
     } else {
-      // Back edges and same-rank pairs: let the auto rule pick the outline point.
       anchors.bindEnd(line, from, 'start');
+    }
+    if (plan.endSide) {
+      anchors.bindEnd(
+        line,
+        to,
+        'end',
+        plan.endSide,
+        endpointAnchors.get(`${edgeIndex}:end`),
+      );
+    } else {
       anchors.bindEnd(line, to, 'end');
     }
     edges.push(line);
-  }
+  });
 
   return {
     elements: [...nodes.values(), ...containerLabels, ...edges],

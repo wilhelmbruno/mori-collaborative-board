@@ -10,6 +10,14 @@ patch releases are additive or fixes.
 
 ## [Unreleased]
 
+### Changed
+
+- **MCP diagram layout spacing.** Rank and lane gaps now grow to fit connector
+  labels, edges that share a shape side fan out along that side instead of
+  starting from the same point, and rank members are reordered by barycenter to
+  reduce crossings. The layout unit tests cover long labels, fan-out and a
+  crossed rank (`npm test` in `mcp/`).
+
 ## [0.4.0] — 2026-12-11
 
 ### Changed
