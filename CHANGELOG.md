@@ -10,6 +10,24 @@ patch releases are additive or fixes.
 
 ## [Unreleased]
 
+### Changed
+
+- **The MCP now defaults to a diagramming surface.** `MORI_MCP_MODE=diagram` (the
+  default) exposes six tools — `list_boards`, `create_board`, `get_board`,
+  `create_diagram`, `import_mermaid`, `set_label` — and sends a short authoring
+  recipe as MCP `instructions` at initialize. There are no shape primitives on
+  that surface, so a weaker model cannot fall into “create one box, thread its
+  id, connect it”.
+- **`create_diagram` replaces `add_diagram`** and takes the terse form:
+  `nodes: ["Client", {"label": "Database", "shape": "ellipse"}]`,
+  `edges: [["Client", "Server", "HTTPS"]]`. Endpoints resolve by label or key;
+  unknown endpoints and duplicate labels are errors that name the candidates.
+  The response now carries `nodes` (key, label, id, shape), `edges`, `ranks` and a
+  human-readable `outline`, alongside the `diagramId` for in-place regeneration.
+- `MORI_MCP_MODE=draw` restores the element primitives (`add_rectangle`,
+  `add_line`, `move_element`, `group_elements`, …) for touch-ups and freeform work.
+  Prompts that call `add_diagram` by name must use `create_diagram`.
+
 ### Added
 
 - **Post-it note plugin** (`client/src/extensions/plugins/postit.ts`). Drag out a

@@ -71,6 +71,55 @@ const optionalBoardId = z
   .optional()
   .describe('Board id; defaults to the board selected by use_board or MORI_BOARD_ID.');
 
+/** A node in the terse authoring form: a label, or an object with options. */
+const nodeSpecSchema = z.union([
+  z.string().describe('Node label'),
+  z.object({
+    id: z
+      .string()
+      .optional()
+      .describe('Key for edges when labels repeat; defaults to a slug of the label'),
+    label: z.string(),
+    shape: z.enum(['rectangle', 'ellipse']).optional(),
+  }),
+]);
+
+/** An edge: [from, to] / [from, to, label], or an object with options. */
+const edgeSpecSchema = z.union([
+  z.array(z.string()).min(2).max(3).describe('[from, to] or [from, to, label]'),
+  z.object({
+    from: z.string(),
+    to: z.string(),
+    label: z.string().optional(),
+    arrow: z.boolean().optional(),
+  }),
+]);
+
+const DIAGRAM_INSTRUCTIONS = `You are connected to Mori, a collaborative whiteboard.
+
+Author a diagram in ONE create_diagram call. Do not create shapes one by one and do
+not compute coordinates — the adapter lays out the diagram, sizes the boxes, and
+attaches both ends of every edge.
+
+- nodes: ["Client", "Server"] or [{ "label": "Database", "shape": "ellipse" }]
+- edges: [["Client", "Server", "HTTPS"]] or [{ "from", "to", "label" }]
+- direction: "right" (default) or "down"
+- boardId is required on every mutation; find it with list_boards.
+
+The response returns diagramId, nodes (key and label), ranks, an outline and the
+edges — check the outline against what was asked. To change the diagram, call
+create_diagram again with the same diagramId and the complete new node/edge list:
+it replaces the diagram in place. import_mermaid takes a Mermaid flowchart instead.
+`;
+
+const DRAW_INSTRUCTIONS = `You are connected to Mori, a collaborative whiteboard.
+
+For diagrams, call create_diagram ONCE with nodes and edges; it lays out the
+diagram and attaches the connectors, so no coordinates or ids are needed. The
+element tools (add_rectangle, add_line, move_element, ...) are for touch-ups on an
+existing board and freeform work. Every mutation requires boardId.
+`;
+
 async function main(): Promise<void> {
   const baseUrl = process.env.MORI_URL ?? 'http://127.0.0.1:3000';
   const token = process.env.MORI_API_TOKEN;
@@ -85,7 +134,17 @@ async function main(): Promise<void> {
     defaultBoardId: process.env.MORI_BOARD_ID,
   });
 
-  const server = new McpServer({ name: 'mori', version: '0.3.1' });
+  /**
+   * Two surfaces. `diagram` (default) is the narrow authoring contract: meaning
+   * in, a laid-out diagram out, with no element ids to thread. `draw` adds the
+   * element primitives for touch-ups and freeform work.
+   */
+  const drawMode = process.env.MORI_MCP_MODE === 'draw';
+
+  const server = new McpServer(
+    { name: 'mori', version: '0.3.1' },
+    { instructions: drawMode ? DRAW_INSTRUCTIONS : DIAGRAM_INSTRUCTIONS },
+  );
 
   /* ------------------------------- boards -------------------------------- */
 
@@ -111,7 +170,7 @@ async function main(): Promise<void> {
       }),
   );
 
-  server.registerTool(
+  if (drawMode) server.registerTool(
     'use_board',
     {
       description: 'Select the board subsequent tool calls operate on.',
@@ -233,18 +292,45 @@ async function main(): Promise<void> {
       element.groupId = diagramId;
       await client.edit(boardId, { op: 'upsert_element', element });
     }
+
+    const labelOf = new Map(spec.nodes.map((node) => [node.key, node.label]));
+    const label = (key: string): string => labelOf.get(key) ?? key;
     return {
       diagramId,
       replaced: existing.length,
       direction: spec.direction,
       origin: placement,
       bounds: result.bounds,
-      nodes: [...result.nodes].map(([key, element]) => ({ key, id: element.id as string })),
-      edges: result.edges.map((element) => element.id as string),
+      nodes: [...result.nodes].map(([key, element]) => ({
+        key,
+        id: element.id as string,
+        label: label(key),
+        shape: element.type,
+      })),
+      edges: result.edges.map((element, index) => {
+        const edge = spec.edges[index];
+        return {
+          id: element.id as string,
+          from: edge ? label(edge.from) : null,
+          to: edge ? label(edge.to) : null,
+          label: edge?.label ?? null,
+        };
+      }),
+      // Ranks make the layout checkable without reading coordinates.
+      ranks: result.ranks.map((keys) => keys.map(label)),
+      outline: spec.edges
+        .map(
+          (edge) =>
+            `${label(edge.from)} → ${label(edge.to)}${edge.label ? ` (${edge.label})` : ''}`,
+        )
+        .join('\n'),
     };
   };
 
-  server.registerTool(
+  // Element primitives are only registered on the draw surface. Diagram mode
+  // keeps the tool list to the authoring contract, so a weaker model has no
+  // shape-by-shape path to fall into.
+  if (drawMode) server.registerTool(
     'add_rectangle',
     {
       description: 'Add a rectangle, optionally with a centered text label.',
@@ -259,7 +345,7 @@ async function main(): Promise<void> {
       }),
   );
 
-  server.registerTool(
+  if (drawMode) server.registerTool(
     'add_ellipse',
     {
       description: 'Add an ellipse, optionally with a centered text label.',
@@ -274,7 +360,7 @@ async function main(): Promise<void> {
       }),
   );
 
-  server.registerTool(
+  if (drawMode) server.registerTool(
     'add_line',
     {
       description:
@@ -417,37 +503,20 @@ async function main(): Promise<void> {
   );
 
   server.registerTool(
-    'add_diagram',
+    'create_diagram',
     {
       description:
-        'Lay out a diagram from nodes and edges and create it with attached connectors. Give meaning (labels, connections); the adapter handles geometry. Places it below existing content unless x/y is given. Returns a diagramId; pass it back to regenerate the same diagram in place.',
+        'Create a diagram in ONE call, from meaning only — no coordinates and no element ids. Nodes are labels or {label, shape}; edges are [from, to, label?] tuples or {from, to, label?}. Edges may refer to a node by label or by key. The adapter lays out the diagram, sizes the boxes and attaches both ends. Returns diagramId, nodes, edges, ranks and an outline; pass diagramId back to replace the diagram in place.',
       inputSchema: {
         boardId,
         diagramId: z
           .string()
           .optional()
           .describe(
-            'Regenerate an existing diagram: pass the id from a previous call and its elements are replaced in place, not duplicated',
+            'Replace this diagram in place (the id a previous create_diagram returned)',
           ),
-        nodes: z
-          .array(
-            z.object({
-              id: z.string().optional().describe('Key used by edges; generated when omitted'),
-              label: z.string(),
-              shape: z.enum(['rectangle', 'ellipse']).optional(),
-            }),
-          )
-          .min(1),
-        edges: z
-          .array(
-            z.object({
-              from: z.string(),
-              to: z.string(),
-              label: z.string().optional(),
-              arrow: z.boolean().optional().describe('Solid arrowhead at the target (default true)'),
-            }),
-          )
-          .optional(),
+        nodes: z.array(nodeSpecSchema).min(1),
+        edges: z.array(edgeSpecSchema).optional(),
         direction: z.enum(['right', 'down']).optional().describe('Flow direction (default right)'),
         x: z.number().optional(),
         y: z.number().optional(),
@@ -456,20 +525,11 @@ async function main(): Promise<void> {
     async (args) =>
       run(async () => {
         const id = client.resolveBoardId(args.boardId);
-        const spec: diagram.DiagramSpec = {
-          direction: args.direction ?? 'right',
-          nodes: args.nodes.map((node, index) => ({
-            key: node.id ?? `n${index + 1}`,
-            label: node.label,
-            shape: node.shape ?? 'rectangle',
-          })),
-          edges: (args.edges ?? []).map((edge) => ({
-            from: edge.from,
-            to: edge.to,
-            label: edge.label,
-            arrow: edge.arrow,
-          })),
-        };
+        const spec = diagram.normalizeSpec({
+          direction: args.direction,
+          nodes: args.nodes,
+          edges: args.edges,
+        });
         const origin =
           args.x !== undefined && args.y !== undefined ? { x: args.x, y: args.y } : undefined;
         return createDiagram(id, spec, origin, args.diagramId);
@@ -505,7 +565,7 @@ async function main(): Promise<void> {
       }),
   );
 
-  server.registerTool(
+  if (drawMode) server.registerTool(
     'add_elements',
     {
       description:
@@ -539,7 +599,7 @@ async function main(): Promise<void> {
       }),
   );
 
-  server.registerTool(
+  if (drawMode) server.registerTool(
     'add_text',
     {
       description: 'Add a standalone text element.',
@@ -562,7 +622,9 @@ async function main(): Promise<void> {
 
   /* ------------------------------ mutations ------------------------------ */
 
-  server.registerTool(
+  // Element-level mutations are draw-surface tools; set_label above remains
+  // available in both modes for touching up a generated diagram.
+  if (drawMode) server.registerTool(
     'update_element',
     {
       description:
@@ -609,7 +671,7 @@ async function main(): Promise<void> {
     return byId;
   };
 
-  server.registerTool(
+  if (drawMode) server.registerTool(
     'delete_element',
     {
       description:
@@ -627,7 +689,7 @@ async function main(): Promise<void> {
       }),
   );
 
-  server.registerTool(
+  if (drawMode) server.registerTool(
     'move_element',
     {
       description:
@@ -667,7 +729,7 @@ async function main(): Promise<void> {
       }),
   );
 
-  server.registerTool(
+  if (drawMode) server.registerTool(
     'place_beside',
     {
       description:
@@ -727,7 +789,7 @@ async function main(): Promise<void> {
       }),
   );
 
-  server.registerTool(
+  if (drawMode) server.registerTool(
     'align_elements',
     {
       description:
@@ -815,7 +877,7 @@ async function main(): Promise<void> {
       }),
   );
 
-  server.registerTool(
+  if (drawMode) server.registerTool(
     'bring_to_front',
     {
       description: 'Move elements to the front of the z-order.',
@@ -830,7 +892,7 @@ async function main(): Promise<void> {
       }),
   );
 
-  server.registerTool(
+  if (drawMode) server.registerTool(
     'send_to_back',
     {
       description: 'Move elements to the back of the z-order.',
@@ -845,7 +907,7 @@ async function main(): Promise<void> {
       }),
   );
 
-  server.registerTool(
+  if (drawMode) server.registerTool(
     'group_elements',
     {
       description: 'Group elements together (optionally with an explicit group id).',
@@ -865,7 +927,7 @@ async function main(): Promise<void> {
       }),
   );
 
-  server.registerTool(
+  if (drawMode) server.registerTool(
     'ungroup_elements',
     {
       description: 'Remove elements from their group.',

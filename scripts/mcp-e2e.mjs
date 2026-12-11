@@ -172,6 +172,8 @@ async function main() {
       MORI_URL: BASE,
       MORI_API_TOKEN: token.token,
       MORI_BOARD_ID: board.id,
+      // The element surface is draw mode; the default surface is diagram-only.
+      MORI_MCP_MODE: 'draw',
     });
 
     const init = await mcp.send('initialize', {
@@ -421,7 +423,7 @@ async function main() {
     // Semantic diagrams: nodes + edges in, laid out with attached connectors out.
     const madeDiagram = textResult(
       await mcp.send('tools/call', {
-        name: 'add_diagram',
+        name: 'create_diagram',
         arguments: { boardId: board.id,
           direction: 'right',
           nodes: [
@@ -439,7 +441,7 @@ async function main() {
     );
     assert(
       madeDiagram.nodes.length === 3 && madeDiagram.edges.length === 3,
-      'add_diagram creates nodes and edges',
+      'create_diagram creates nodes and edges',
     );
 
     const diagramBoard = await fetchBoard();
@@ -447,9 +449,11 @@ async function main() {
     const beta = diagramBoard.elements.find((element) => element.id === madeDiagram.nodes[1].id);
     const gamma = diagramBoard.elements.find((element) => element.id === madeDiagram.nodes[2].id);
     assert(alpha && beta && gamma, 'diagram nodes persisted');
-    assert(alpha.x < beta.x && beta.x < gamma.x, 'add_diagram lays ranks left to right');
+    assert(alpha.x < beta.x && beta.x < gamma.x, 'create_diagram lays ranks left to right');
     assert(alpha.x + alpha.width <= beta.x, 'layout leaves room between ranks');
-    const firstEdge = diagramBoard.elements.find((element) => element.id === madeDiagram.edges[0]);
+    const firstEdge = diagramBoard.elements.find(
+      (element) => element.id === madeDiagram.edges[0].id,
+    );
     assert(
       firstEdge.startBinding.elementId === alpha.id &&
         firstEdge.endBinding.elementId === beta.id,
@@ -628,7 +632,9 @@ async function main() {
       importedBoard.elements.filter((element) => element.type === 'ellipse').length >= 2,
       'parenthesised Mermaid nodes become ellipses',
     );
-    const importedEdge = importedBoard.elements.find((element) => element.id === imported.edges[0]);
+    const importedEdge = importedBoard.elements.find(
+      (element) => element.id === imported.edges[0].id,
+    );
     assert(importedEdge.startBinding && importedEdge.endBinding, 'imported connectors are attached');
 
     // Regenerating with the same diagramId replaces the diagram in place.
@@ -674,8 +680,119 @@ async function main() {
       'regenerated nodes carry the diagram id as their group',
     );
 
+    // --- Diagram mode (the default surface) ---------------------------------
+    // The narrow contract a weaker model gets: author with create_diagram only.
+    mcp.proc.kill('SIGTERM');
+    await new Promise((resolve) => setTimeout(resolve, 150));
+
+    mcp = startMcp({
+      MORI_URL: BASE,
+      MORI_API_TOKEN: token.token,
+      MORI_BOARD_ID: board.id,
+    });
+    const briefInit = await mcp.send('initialize', {
+      protocolVersion: '2025-11-25',
+      capabilities: {},
+      clientInfo: { name: 'mori-e2e', version: '0.1.0' },
+    });
+    mcp.notify('notifications/initialized');
+    assert(
+      (briefInit.instructions ?? '').includes('create_diagram'),
+      'initialize carries the diagram recipe',
+    );
+
+    const briefTools = (await mcp.send('tools/list', {})).tools
+      .map((tool) => tool.name)
+      .sort();
+    assert(
+      briefTools.join(',') ===
+        ['create_board', 'create_diagram', 'get_board', 'import_mermaid', 'list_boards', 'set_label']
+          .sort()
+          .join(','),
+      `diagram mode exposes only the authoring surface (got ${briefTools.join(', ')})`,
+    );
+
+    const brief = textResult(
+      await mcp.send('tools/call', {
+        name: 'create_diagram',
+        arguments: {
+          boardId: board.id,
+          nodes: ['Ingest', 'Transform', 'Store'],
+          edges: [
+            ['Ingest', 'Transform', 'raw'],
+            ['Transform', 'Store', 'normalized'],
+          ],
+        },
+      }),
+    );
+    assert(brief.nodes.length === 3, 'terse labels become nodes');
+    assert(
+      brief.edges.length === 2 && brief.edges[0].label === 'raw',
+      'terse edge tuples keep their label',
+    );
+    assert(
+      brief.ranks.length === 3 && brief.ranks[0][0] === 'Ingest',
+      'ranks describe the layout',
+    );
+    assert(
+      brief.outline.split('\n')[0] === 'Ingest → Transform (raw)',
+      'the outline summarises the diagram',
+    );
+
+    const briefEdge = (await fetchBoard()).elements.find(
+      (element) => element.id === brief.edges[0].id,
+    );
+    assert(
+      briefEdge.startBinding && briefEdge.endBinding,
+      'terse edges are bound at both ends',
+    );
+
+    const briefRegen = textResult(
+      await mcp.send('tools/call', {
+        name: 'create_diagram',
+        arguments: {
+          boardId: board.id,
+          diagramId: brief.diagramId,
+          nodes: ['Ingest', 'Transform', { label: 'Archive', shape: 'ellipse' }, 'Store'],
+          edges: [
+            ['Ingest', 'Transform', 'raw'],
+            ['Transform', 'Store', 'normalized'],
+            ['Store', 'Archive', 'cold'],
+          ],
+        },
+      }),
+    );
+    assert(briefRegen.diagramId === brief.diagramId, 'regeneration keeps the diagram id');
+    assert(
+      briefRegen.replaced === brief.nodes.length + brief.edges.length,
+      'regeneration replaces the previous elements',
+    );
+
+    const unknownNode = await mcp.send('tools/call', {
+      name: 'create_diagram',
+      arguments: { boardId: board.id, nodes: ['A', 'B'], edges: [['A', 'Nope']] },
+    });
+    assert(unknownNode.isError, 'an unknown edge endpoint is rejected');
+    assert(
+      unknownNode.content[0].text.includes('matches no node'),
+      'the error names the known nodes',
+    );
+
+    const ambiguous = await mcp.send('tools/call', {
+      name: 'create_diagram',
+      arguments: {
+        boardId: board.id,
+        nodes: ['Client', 'Client', 'Server'],
+        edges: [['Client', 'Server']],
+      },
+    });
+    assert(
+      ambiguous.isError && ambiguous.content[0].text.includes('ambiguous'),
+      'duplicate labels make an endpoint ambiguous, and the error says so',
+    );
+
     console.log(
-      'MCP E2E PASS: initialize -> tools -> edits -> resources -> connectors -> diagram -> mermaid -> regenerate',
+      'MCP E2E PASS: draw mode -> edits -> connectors -> diagram -> mermaid -> regenerate; diagram mode -> terse spec -> ranks -> regenerate -> loud errors',
     );
   } finally {
     mcp?.proc.kill('SIGTERM');

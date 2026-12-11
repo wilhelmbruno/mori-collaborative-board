@@ -35,6 +35,94 @@ export interface DiagramSpec {
   edges: DiagramEdgeSpec[];
 }
 
+/**
+ * The terse authoring form an agent actually writes: labels instead of ids and
+ * tuples instead of objects. Everything is optional except meaning.
+ */
+export interface DiagramInput {
+  direction?: DiagramDirection;
+  nodes: Array<string | { id?: string; label: string; shape?: DiagramShape }>;
+  edges?: Array<string[] | { from: string; to: string; label?: string; arrow?: boolean }>;
+}
+
+/** A key derived from a label: `Socket handler` -> `socket-handler`. */
+function slugLabel(label: string): string {
+  const slug = label
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+  return slug || 'node';
+}
+
+/**
+ * Normalise the terse form into a spec: assign a key to every node and resolve
+ * edge endpoints by key first, then by label. Ambiguity is an error with the
+ * candidates named — guessing here is what turns a diagram into a mess.
+ */
+export function normalizeSpec(input: DiagramInput): DiagramSpec {
+  const nodes: DiagramNodeSpec[] = [];
+  const keys = new Set<string>();
+  const keysByLabel = new Map<string, string[]>();
+
+  for (const node of input.nodes) {
+    const label = (typeof node === 'string' ? node : node.label).trim();
+    if (!label) throw new Error('every node needs a non-empty label');
+
+    const explicit = typeof node === 'string' ? undefined : node.id?.trim();
+    let key = explicit || slugLabel(label);
+    if (keys.has(key)) {
+      if (explicit) throw new Error(`duplicate node id "${key}"`);
+      let suffix = 2;
+      while (keys.has(`${key}-${suffix}`)) suffix += 1;
+      key = `${key}-${suffix}`;
+    }
+    keys.add(key);
+    nodes.push({
+      key,
+      label,
+      shape: typeof node === 'string' ? undefined : node.shape,
+    });
+
+    const folded = label.toLowerCase();
+    keysByLabel.set(folded, [...(keysByLabel.get(folded) ?? []), key]);
+  }
+
+  const resolve = (reference: string): string => {
+    const value = reference.trim();
+    if (keys.has(value)) return value;
+    const matches = keysByLabel.get(value.toLowerCase());
+    if (matches?.length === 1) return matches[0]!;
+    if (matches && matches.length > 1) {
+      throw new Error(
+        `edge endpoint "${value}" is ambiguous: ${matches.join(', ')}. ` +
+          'Give those nodes distinct ids and use the ids in edges.',
+      );
+    }
+    const known = nodes.map((node) => `"${node.label}"`).join(', ');
+    throw new Error(
+      `edge endpoint "${value}" matches no node. Nodes are: ${known || '(none)'}.`,
+    );
+  };
+
+  const edges: DiagramEdgeSpec[] = (input.edges ?? []).map((edge) => {
+    if (Array.isArray(edge)) {
+      const [from, to, label] = edge;
+      if (!from || !to) throw new Error('an edge needs [from, to] and an optional label');
+      return { from: resolve(from), to: resolve(to), label: label || undefined };
+    }
+    if (!edge?.from || !edge?.to) throw new Error('an edge needs from and to');
+    return {
+      from: resolve(edge.from),
+      to: resolve(edge.to),
+      label: edge.label,
+      arrow: edge.arrow,
+    };
+  });
+
+  return { direction: input.direction ?? 'right', nodes, edges };
+}
+
 export interface DiagramBounds {
   x: number;
   y: number;
@@ -47,6 +135,8 @@ export interface DiagramResult {
   nodes: Map<string, ElementRecord>;
   edges: ElementRecord[];
   bounds: DiagramBounds;
+  /** Node keys grouped by rank (layer along the flow), in declaration order. */
+  ranks: string[][];
 }
 
 const NODE_FONT = 16;
@@ -253,6 +343,7 @@ export function buildDiagram(
     elements: [...nodes.values(), ...edges],
     nodes,
     edges,
+    ranks: orderedRanks.map((value) => lanes.get(value) ?? []),
     bounds: {
       x: Math.round(origin.x),
       y: Math.round(origin.y),

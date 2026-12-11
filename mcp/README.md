@@ -55,7 +55,8 @@ Environment:
 |---|---|---|
 | `MORI_URL` | no | Server base URL (default `http://127.0.0.1:3000`) |
 | `MORI_API_TOKEN` | **yes** | Token from step 1 |
-| `MORI_BOARD_ID` | no | Default board id; tools also accept `boardId` and `use_board` selects one |
+| `MORI_BOARD_ID` | no | Default board for **reads** (writes always take an explicit `boardId`) |
+| `MORI_MCP_MODE` | no | `diagram` (default) exposes the authoring contract; `draw` adds the element primitives. See **Tools**. |
 | `MORI_MCP_DEBUG` | no | `1` for transport diagnostics on stderr |
 
 ### Zed
@@ -120,30 +121,37 @@ For a private registry or a self-hosted tarball, see **`PUBLISHING.md`**.
 
 ## Tools
 
+The adapter has two surfaces, chosen with `MORI_MCP_MODE`. The default is
+**diagram mode**: a short, opinionated list where a diagram is authored in one
+call, with no element ids to thread and no coordinates to invent. At `initialize`
+the server also sends a short recipe as MCP `instructions`.
+
+### Diagram mode (default)
+
 | Tool | Purpose |
 |---|---|
 | `list_boards` | List accessible boards (auto-selects if exactly one) |
 | `create_board` | Create a board and select it |
-| `use_board` | Select the default board for **reads** |
 | `get_board` | Read the board snapshot (`summary: true` returns `{ id, type, label, bounds }` per element) |
-| `add_rectangle` / `add_ellipse` | Add a shape (optional centered label) |
-| `add_diagram` | Lay out nodes + edges and create them with attached connectors (`direction: right\|down`, optional `diagramId` to regenerate in place) |
-| `import_mermaid` | Import a Mermaid flowchart as editable shapes with attached connectors (optional `diagramId` to regenerate in place) |
-| `add_elements` | Add several elements in one call; ids may reference each other |
-| `add_line` | Add a connector. **Bound** endpoints (`fromId`/`toId`, optional `fromSide`/`toSide` or `fromAnchor`/`toAnchor`) or **freehand** coordinates — never both |
-| `add_text` | Add a text element |
-| `update_element` | Replace an existing element by id (fails if the id is not on the board) |
-| `delete_element` | Delete an element (fails if the id is not on the board) |
-| `move_element` | Move by delta or absolute position |
-| `place_beside` | Put elements next to another element, a gap away and aligned (`side`, `gap`, `align`) |
-| `align_elements` | Align elements to a shared edge/centre line, relative to `relativeTo` or their own bounds |
-| `set_label` | Set a shape or connector label, or a text element's content (empty clears) |
-| `bring_to_front` / `send_to_back` | Change z-order |
-| `group_elements` / `ungroup_elements` | Group/ungroup |
+| `create_diagram` | Author a whole diagram in one call |
+| `import_mermaid` | Import a Mermaid flowchart instead |
+| `set_label` | Label an existing shape or connector (touch-ups) |
 
-Resources: `mori://boards` and `mori://board/{id}`.
+### Draw mode (`MORI_MCP_MODE=draw`)
+
+Adds the element primitives, for adjusting an existing board or freeform work:
+`use_board`, `add_rectangle` / `add_ellipse`, `add_line`, `add_elements`,
+`add_text`, `update_element`, `delete_element`, `move_element`, `place_beside`,
+`align_elements`, `bring_to_front` / `send_to_back`, `group_elements` /
+`ungroup_elements`.
+
+Resources (both modes): `mori://boards` and `mori://board/{id}`.
 
 ## Connections
+
+> `add_line`, `move_element`, `place_beside` and `align_elements` are **draw-mode**
+tools (`MORI_MCP_MODE=draw`). In diagram mode every connector is created by
+`create_diagram`, which attaches both ends for you.
 
 A connector has exactly **two endpoint modes**, and they do not mix:
 
@@ -184,7 +192,7 @@ endpoint on its outline. `fromAnchor`/`toAnchor` (`{x, y}` normalized `0..1` in
 the target's bounds) pin an exact spot and take precedence over a side.
 
 **Verification contract.** `add_line` returns `startBinding`/`endBinding` (and
-`bound`). After creating connectors — by hand or via `add_diagram` — read
+`bound`). After creating connectors — by hand or via `create_diagram` — read
 `get_board` and confirm every diagram line has both bindings. A line that only
 has `points` (or only `bounds` in summary mode) is freehand and will not follow
 the shapes.
@@ -195,38 +203,39 @@ After moving or deleting geometry the adapter **reflows attached connectors** an
 persists the corrected endpoints, so the stored board is truthful even when no
 browser is open. `move_element` reports the reflowed ids.
 
-## Diagrams and Mermaid
+## Authoring a diagram
 
-The adapter can do the layout for you, so you describe *meaning* instead of
-coordinates:
+One call, meaning only. Both terse and explicit forms are accepted, and they mix:
 
 ```jsonc
-// add_diagram
+// create_diagram — the shape of call to copy
 {
   "boardId": "<board-id>",
-  "direction": "right",
-  "nodes": [
-    { "id": "client", "label": "Client" },
-    { "id": "api", "label": "Mori server" },
-    { "id": "db", "label": "Database", "shape": "ellipse" }
-  ],
-  "edges": [
-    { "from": "client", "to": "api", "label": "HTTP · WSS" },
-    { "from": "api", "to": "db", "label": "SQL" }
-  ]
+  "nodes": ["Client", { "label": "Mori server" }, { "label": "Database", "shape": "ellipse" }],
+  "edges": [["Client", "Mori server", "HTTP · WSS"], ["Mori server", "Database", "SQL"]],
+  "direction": "right"
 }
+// → { diagramId, nodes: [{ key, id, label, shape }], edges: [{ id, from, to, label }],
+//     ranks: [["Client"], ["Mori server"], ["Database"]],
+//     outline: "Client → Mori server (HTTP · WSS)\nMori server → Database (SQL)", bounds, origin }
 ```
 
-- Nodes are layered by longest path along the flow (`right` or `down`); node
-  `id`s are local keys used by `edges`, not element ids. Connectors are attached
-  to the facing edges, so the diagram stays connected when shapes move.
+- Node labels become keys (`"Mori server"` → `mori-server`); pass `id` on a node
+  when labels repeat. Edges may name a node by label or by key.
+- An endpoint that matches no node, or a label shared by two nodes, is an **error**
+  that names the candidates — the adapter never guesses.
+- Nodes are layered by longest path along the flow (`right` or `down`); every edge
+  is attached to the facing edges of its shapes.
 - Without `x`/`y` the diagram is placed **below existing content**, aligned with
   its left edge, so it never lands on top of another drawing.
-- Back edges and same-rank pairs use auto anchoring; arrowheads default to on.
+- **Check the `outline` and `ranks` in the response** against what was asked; the
+  layout is in `ranks`, not in coordinates you would have to read.
 - Every call returns a **`diagramId`**, stored as the group id of its elements.
-  Pass it back (with the new nodes/edges) to **regenerate the diagram in place**:
-  the old elements are deleted and rebuilt where the diagram currently sits, so
-  iterating on a diagram never stacks duplicates or drifts down the board.
+  Pass it back (with the complete new nodes/edges) to **regenerate the diagram in
+  place**: the old elements are replaced where the diagram currently sits, so
+  iterating never stacks duplicates or drifts down the board.
+
+Back edges and same-rank pairs use auto anchoring; arrowheads default to on.
 
 `import_mermaid` accepts a Mermaid flowchart and emits the same layout:
 
@@ -250,6 +259,10 @@ collisions; ids must be new to the board), and `add_line` accepts
 parallel edges.
 
 ## Incremental placement
+
+> `place_beside` and `align_elements` are **draw-mode** tools, for nudging an
+existing board. In diagram mode, repositioning happens by regenerating the
+diagram with `create_diagram` and the same `diagramId`.
 
 When a diagram grows one box at a time, describe the relationship instead of the
 coordinates:
