@@ -128,7 +128,7 @@ Configuration (environment):
 |---|---|
 | `MORI_URL` | Server base URL, e.g. `http://localhost:3000` (default `http://127.0.0.1:3000`) |
 | `MORI_API_TOKEN` | User-scoped token from **menu → Agent token** (required) |
-| `MORI_BOARD_ID` | Default board id (optional; tools also accept `boardId`, and `use_board` selects one) |
+| `MORI_BOARD_ID` | Default board for **reads** (optional; writes always take an explicit `boardId`) |
 | `MORI_MCP_DEBUG` | Set to `1` for transport diagnostics on stderr |
 
 See `mcp/README.md` for Zed/Claude configuration snippets and `mcp/PUBLISHING.md` for distribution.
@@ -138,20 +138,66 @@ See `mcp/README.md` for Zed/Claude configuration snippets and `mcp/PUBLISHING.md
 The adapter is a normal npm package, but it does **not** have to be public:
 
 - **Public npm** for external adoption, or a **private registry** (GitHub Packages, Artifactory/Nexus, in-cluster Verdaccio) for an organisation.
-- **Tarball** (`npm pack`) hosted by your deployment/artifact store and installed with `npm install -g <url>` or run via `npm exec --package=<tarball>`. The Mori container image already includes and serves the tarball at `<MORI_URL>/downloads/mori-mcp.tgz`; the Agent token dialog copies that URL.
-- Or a globally installed `mori-mcp` binary (no `npx` at runtime).
+- **Tarball** (`npm pack`) hosted by your deployment/artifact store.
+- **Served by the image** (no publish step): the container bundles the packed adapter and serves it at `<MORI_URL>/downloads/mori-mcp.tgz`. The Agent token dialog copies that URL; it is a public static asset (it contains no secrets), and it always matches the running server.
 
 The adapter still runs **on the agent host**; only package retrieval changes. Zero-install requires the remote Streamable-HTTP transport (below).
 
+#### Install from the UI's tarball link
+
+```sh
+# 1. Base URL of your deployment (the UI's MCP link points at this path).
+export MORI_URL="https://mori.example.com"
+TARBALL="$MORI_URL/downloads/mori-mcp.tgz"
+
+# 2. Install the `mori-mcp` command globally; npm fetches the URL itself.
+npm install -g "$TARBALL"
+
+# No global install? Download once and run it from the cache instead:
+curl -fLO "$TARBALL"
+npm exec --yes --package="$PWD/mori-mcp.tgz" -- mori-mcp
+```
+
+The installed package provides the `mori-mcp` binary (`dist/index.js`). Point the
+agent host at it and pass the environment below — e.g. for Zed (after the global
+install above):
+
+```jsonc
+{
+  "command": "mori-mcp",
+  "env": {
+    "MORI_URL": "https://mori.example.com",
+    "MORI_API_TOKEN": "mori_pat_…"   // ui → menu → Agent token → Create
+  }
+}
+```
+
+Check the install: `mori-mcp` writes `mori-mcp: ready (<MORI_URL>)` to **stderr**
+when the host starts it (it exits when stdin closes) and refuses to start without
+`MORI_API_TOKEN`. `mori-mcp` speaks stdio, so there is nothing to browse to.
+
+Re-run the install after upgrading Mori to pick up the new adapter version: the
+URL always serves the build that shipped with the running image.
+
 ### Board selection
 
-The adapter resolves the target board from, in order:
+**Writes require `boardId`.** Every mutating tool names its board explicitly; an
+omitted id is a validation error, not an edit of whichever board the adapter had
+selected. This applies from 0.3.1 and is deliberate: silent implicit targets are
+how an agent believes it edited the wrong board and never notices.
 
-1. a tool's explicit `boardId` argument;
-2. the board selected by `use_board` or `create_board` during the session;
-3. `MORI_BOARD_ID`.
+Reads (`get_board`, the `mori://board/{id}` resource) may omit it and resolve, in
+order:
 
-If none is available, tools return a clear error. A **board-scoped token** makes `list_boards` return exactly one board, which the adapter auto-selects.
+1. the board selected by `use_board` or `create_board` during the session;
+2. `MORI_BOARD_ID`.
+
+If none is available, reads return a clear error. A **board-scoped token** makes
+`list_boards` return exactly one board, which the adapter auto-selects.
+
+Ids are stable for the life of an element, but regenerating a diagram
+(`diagramId`) replaces its elements and mints new ids — re-read `get_board`
+afterwards rather than reusing old ones.
 
 ## Structural edits (implemented)
 

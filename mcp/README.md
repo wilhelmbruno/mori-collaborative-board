@@ -28,7 +28,20 @@ This emits `mcp/dist/index.js`. Alternatively, install the published package (pu
 
 When Mori runs from its Docker image, the adapter tarball is served by the app at
 `<MORI_URL>/downloads/mori-mcp.tgz`; the **Agent token** dialog has a copy button
-for that URL. No public npm publish is needed.
+for that URL. No public npm publish is needed:
+
+```sh
+# installs the `mori-mcp` command
+export MORI_URL="https://mori.example.com"
+npm install -g "$MORI_URL/downloads/mori-mcp.tgz"
+
+# or run it without a global install
+curl -fLO "$MORI_URL/downloads/mori-mcp.tgz"
+npm exec --yes --package="$PWD/mori-mcp.tgz" -- mori-mcp
+```
+
+The full walkthrough (including what the URL serves after an upgrade) is in
+`../docs/architecture/agent-integration.md`.
 
 ## 3. Configure the agent host
 
@@ -70,7 +83,7 @@ If you publish the package, the config is just:
   "context_servers": {
     "mori": {
       "command": "npx",
-      "args": ["-y", "mori-mcp@0.1.0"],
+      "args": ["-y", "mori-mcp@0.3.1"],
       "env": {
         "MORI_URL": "http://localhost:3000",
         "MORI_API_TOKEN": "mori_pat_...",

@@ -34,7 +34,7 @@ Users then run it via `npx`:
   "context_servers": {
     "mori": {
       "command": "npx",
-      "args": ["-y", "mori-mcp@0.1.0"],
+      "args": ["-y", "mori-mcp@0.3.1"],
       "env": { "MORI_URL": "https://mori.example.com", "MORI_API_TOKEN": "mori_pat_..." }
     }
   }
@@ -67,7 +67,7 @@ Agent hosts install/run the scoped package:
   "context_servers": {
     "mori": {
       "command": "npx",
-      "args": ["-y", "@your-org/mori-mcp@0.1.0"],
+      "args": ["-y", "@your-org/mori-mcp@0.3.1"],
       "env": { "MORI_URL": "...", "MORI_API_TOKEN": "..." }
     }
   }
@@ -89,7 +89,7 @@ Build the tarball yourself in CI:
 ```sh
 cd mcp
 npm ci
-npm pack                 # → mori-mcp-0.1.0.tgz
+npm pack                 # → mori-mcp-0.3.1.tgz
 ```
 
 Host the resulting `.tgz` anywhere the agent host can reach — an internal
@@ -104,7 +104,7 @@ npm install -g https://mori.example.com/downloads/mori-mcp.tgz
 Or run directly from a downloaded tarball without a registry:
 
 ```sh
-npm exec --package=./mori-mcp-0.1.0.tgz -- mori-mcp
+npm exec --package=./mori-mcp-<version>.tgz -- mori-mcp
 ```
 
 Zed config for the globally installed binary:
