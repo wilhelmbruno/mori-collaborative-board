@@ -16,7 +16,7 @@ This document describes the high-level architecture of **Mori**, a variant of th
 **Non-goals (for now)**
 
 - Arbitrarily large organizations or enterprise-grade fleet management.
-- Offline/CRDT-based multi-version merging of divergent histories.
+- Offline/CRDT-based multi-version merging of divergent histories **before 1.0** — the post-1.0 case is examined in `../../BACKLOG.md`.
 - A plugin/extension marketplace.
 - Mobile native clients (web is the primary surface).
 

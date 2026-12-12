@@ -207,6 +207,6 @@ Two nested choices, both valid early on:
 
 ## Open questions
 
-- When (if ever) to introduce the append-only edit log.
+- When (if ever) to introduce the append-only edit log. Its relationship to a future CRDT (op-based versus state-based) is discussed in `../../BACKLOG.md`; the log is independently useful for history, audit and partial persistence.
 - Backup/restore and retention policy for board snapshots.
 - Publishing the JSON Schema and keeping it in sync as we add element features.

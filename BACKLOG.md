@@ -1,0 +1,209 @@
+# Backlog — deferred past 1.0
+
+This file records work we have deliberately decided **not** to build before the
+1.0 release. It exists so the 1.0 surface stays tight without losing the
+decisions: each entry says *what* it is, *why* it is deferred, *what would
+trigger* us to start it, and *what has to exist first*.
+
+It is not a wish list. Items move out of this file only when we consciously pull
+them forward: write an ADR (if they change architecture or security), implement,
+and note them in `CHANGELOG.md`. Items we are actively building live in
+`CHANGELOG.md` and the architecture docs, not here.
+
+## Deferred to after 1.0
+
+| Item | Why deferred | Start when |
+|---|---|---|
+| **Redis fanout** | One server replica comfortably covers the ~20-session target; a shared broker adds an operational dependency | We need more than one replica (HA or scale), or sticky sessions become painful |
+| **Freehand / brush** | Text and vector shapes cover the product; freehand would pull in a compact encoding, renderer, hit-testing and lossy export work | Users ask for sketching, or we have spare protocol/format budget |
+| **Remote MCP endpoint** | A network-facing MCP endpoint has a much larger security surface than the local stdio adapter | Hosted agents must attach without a local install |
+| **Excalidraw import** | Export already covers sharing out of Mori; import needs a careful, lossy mapping | Users need to migrate existing `.excalidraw` files in |
+| **draw.io import** | Lowest value and highest mapping cost of the import targets | Enterprise migration demand justifies the bridge |
+| **CRDT / offline support** | Changes the document model, persistence, protocol and undo semantics; the authoritative single-writer model is simpler and sufficient at this scale | Offline editing or multi-replica convergence becomes a product requirement (see the detailed note below) |
+
+## Redis fanout (multi-replica scale-out)
+
+**What.** Put edit and presence fan-out on a shared broker (Redis pub/sub or an
+equivalent) so several server replicas can serve the same board without sticky
+sessions. Each replica would publish edits/cursors to a per-board channel and
+subscribe to it; durable state stays in PostgreSQL.
+
+**Why deferred.** The capacity model is a single replica at ~20 simultaneous
+sessions (`docs/deployment/openshift.md`). Adding Redis buys nothing until we
+actually run more than one replica, and it introduces a new failure mode and
+operational dependency.
+
+**Prerequisites.** Idempotent edits (already true), an explicit per-board
+ordering decision across replicas, authorization on the fan-out path (a replica
+must not relay to a client that lost access), presence TTL/cleanup, and an ADR
+covering the ordering and delivery guarantees.
+
+**References.** `docs/architecture/protocol.md` (§ Presence), `docs/deployment/openshift.md`.
+
+## Freehand / brush
+
+**What.** A freehand stroke tool. The board format already reserves a `freehand`
+element (`points`), and the wire protocol already reserves a compact
+numeric-pair encoding (`[x0,y0,x1,y1,…]`) for point-heavy payloads.
+
+**Why deferred.** The product is a diagramming/whiteboard surface, not a
+sketching app; text plus the existing vector shapes cover the use cases we have.
+Doing freehand well means smoothing/decimation, pressure or width variation,
+hit-testing, undo, and an honest answer for export (draw.io/Excalidraw freehand
+is lossy) — a lot of surface for a feature nobody has asked for yet.
+
+**Prerequisites.** A decision on the compact encoding and smoothing model, a
+renderer that does not make the canvas path heavy, exporter mapping (or an
+explicit “freehand is dropped on export” rule), and format/protocol versioning.
+
+**References.** `docs/architecture/board-format.md` (§ `freehand`),
+`docs/architecture/protocol.md` (§ Compactness notes).
+
+## Remote MCP endpoint
+
+**What.** Serve MCP over Streamable HTTP so a hosted agent can attach to a board
+without installing `mori-mcp` locally. The current adapter speaks stdio on the
+agent host and uses a user-scoped API token.
+
+**Why deferred.** A network-facing MCP endpoint must handle token transport,
+per-token board scoping, rate limiting, audit, egress/SSRF controls and
+multi-tenant isolation. The stdio adapter already gives users agent access
+through the same authoritative edit path; exposing an endpoint multiplies the
+attack surface before we need it.
+
+**Prerequisites.** Agent token rate limiting and per-edit attribution (in scope
+for 1.0), an audit story, TLS/ingress hardening, and an ADR that defines the
+trust boundary between Mori and the agent host.
+
+**References.** `docs/architecture/agent-integration.md` (§ Remote MCP).
+
+## Excalidraw import
+
+**What.** Read an `.excalidraw` file into Mori's native format. Export already
+exists; import is the reverse mapping.
+
+**Why deferred.** Sharing out of Mori is covered by export. Import has to deal
+with Excalidraw's container-text model (`containerId`/`boundElements`), group
+ids, bindings, roughness/seed and fields Mori does not model. A sloppy import is
+worse than none.
+
+**Prerequisites.** A written mapping table in both directions, a policy for
+unrepresentable fields (drop vs approximate), validation of untrusted files, and
+round-trip tests against representative drawings.
+
+**References.** `docs/architecture/data-layer.md` (§ Import/export targets).
+
+## draw.io import
+
+**What.** Read mxGraph XML (`.drawio`) into Mori.
+
+**Why deferred.** draw.io's model is broader and quirkier than Mori's; the
+mapping is lossy and the demand is lower than for Excalidraw. Export covers the
+common “hand the diagram to a draw.io user” case.
+
+**Prerequisites.** Same as Excalidraw import, plus a decision on how much of the
+mxGraph style model to approximate.
+
+**References.** `docs/architecture/data-layer.md` (§ Import/export targets).
+
+## CRDT / offline support (detailed note)
+
+### Why this is interesting
+
+Today Mori is **server-authoritative with one writer per board**: a client applies
+an edit optimistically, the server serializes it against the board, persists the
+snapshot and broadcasts the result. Within a board, competing changes resolve
+last-writer-wins; clients reconnect to a fresh snapshot; undo is a per-user patch
+replay. That is easy to reason about and meets the ~20-session target.
+
+A CRDT (conflict-free replicated data type) would let replicas — including a
+disconnected browser — apply edits independently and **converge deterministically**
+when they meet. Concretely it would buy:
+
+- **Offline editing**: work on a board with no connection, reconcile on reconnect.
+- **Multi-replica writes**: several server replicas (or regions) accept edits
+  without a single serialization point, which is the deeper version of the Redis
+  fan-out story.
+- **Better concurrent collaboration**: no lost updates when two people move or
+  relabel the same element, and a principled model for concurrent text and
+  structural edits (grouping, z-order).
+
+### What it would change
+
+- **Document model.** Elements already have stable ids, which is the foundation.
+  Each mutable field or operation needs causality metadata (Lamport/vector clocks
+  or an operation log), deletes need tombstones, and text labels need a sequence
+  CRDT (RGA/YATA-style) rather than a string field.
+- **Protocol.** Edits become operations with enough metadata to merge, not just
+  “here is the new element”. Idempotency and out-of-order delivery must be
+  handled by design.
+- **Storage.** Either persist CRDT state (snapshots) or the operation history —
+  see the next section.
+- **Undo.** Today's snapshot-patch history does not translate. Undo has to become
+  “apply the inverse operation” (ideally intent-preserving, so undoing a move
+  does not resurrect a concurrent edit). This is the most underestimated part.
+- **Testing.** Convergence/property tests, offline/reconnect simulations,
+  multi-replica tests, and fuzzing of concurrent operations.
+
+Access control does **not** change: the server still authorizes every operation.
+Presence stays ephemeral. This is not peer-to-peer.
+
+### Relationship to the append-only edit log
+
+They are **related but not the same feature**, and neither strictly requires the
+other. There are two independent axes:
+
+|  | Snapshot persistence (today) | Append-only operation log |
+|---|---|---|
+| **Server-authoritative ordering** | Simple, current model; no offline merge | Durable history/audit/replay and partial persistence, but still no merging of divergent histories |
+| **CRDT convergence** | State-based CRDT (merge whole states); workable, but loses operation history | Op-based CRDT; the log is the natural substrate for merge and replay |
+
+So:
+
+- An **append-only edit log is useful on its own** — audit, per-edit attribution,
+  replay/debugging, and more efficient partial persistence — even if we never
+  adopt a CRDT.
+- A **CRDT does not have to use a log** (state-based CRDTs merge snapshots), but
+  the clean, op-based design does. If we pick that design, the log becomes a
+  **prerequisite**, not an optional extra.
+- The edit log is currently an **open question** in `docs/architecture/data-layer.md`,
+  not deferred by this file. Decide it on its own merits.
+
+### Options (for the future ADR, not a commitment)
+
+1. **Offline draft, merged on reconnect.** Keep the authoritative server; let a
+   client hold a CRDT document locally while offline and merge its delta when it
+   reconnects. Smallest change, keeps ordering authority, gets offline editing.
+2. **Full CRDT document, server as relay + persistence.** Use an established
+   library (Yjs/Automerge-style) for the board document; the server relays
+   operations, authorizes, persists and snapshots. Best convergence and
+   multi-replica story, largest change to protocol, storage and undo.
+3. **Stay authoritative.** No CRDT; keep last-writer-wins. Correct unless offline
+   or multi-writer convergence becomes a requirement.
+
+Recommendation for when we start: write the ADR first, spike option 1 or 2 with
+an existing library before committing to a hand-rolled CRDT, and start with
+shapes and connectors — **not** text labels, which are the hardest part.
+
+### Prerequisites before any code
+
+- An accepted ADR defining the consistency model and what “offline” means.
+- A decision on the append-only edit log (op log) versus CRDT snapshots.
+- A text/label model that can grow into a sequence CRDT.
+- A board-format and protocol version bump plan, and a server-before-client
+  upgrade story.
+- A new undo design (inverse operations), with tests that cover concurrent edits.
+
+## Not in this file (in scope for 1.0)
+
+These are being tracked as current work, not deferred:
+
+- **Batched agent edits** — one frame/transaction per multi-element agent call,
+  applied atomically, as one undo step.
+- **Per-edit attribution and audit** — record which token/user produced each edit.
+- **Agent token rate limiting.**
+- **Backup/restore and retention** for board snapshots.
+- **Publishing the board JSON Schema** at its `$schema` URL and keeping it in sync.
+
+CI/CD is intentionally **not** tracked here either; its hosting/runtime target is
+still being decided, so the design lives in `docs/deployment/ci-cd.md` for now.

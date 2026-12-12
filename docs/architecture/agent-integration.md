@@ -133,7 +133,7 @@ See `../auth/oidc.md` for the token model and endpoints.
 ## Transports
 
 - **stdio (implemented):** the agent host launches `mori-mcp`; the adapter reads MCP JSON-RPC on stdin/stdout and talks to Mori over REST + WebSocket.
-- **Remote MCP (later):** a Streamable-HTTP MCP endpoint so hosted agents can attach without a local install. Larger security surface (token handling, egress); defer until needed.
+- **Remote MCP (later):** a Streamable-HTTP MCP endpoint so hosted agents can attach without a local install. Larger security surface (token handling, egress); defer until needed, and see `../../BACKLOG.md` for the prerequisites.
 
 ### Running the adapter
 
