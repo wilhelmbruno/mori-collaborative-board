@@ -59,17 +59,17 @@ pub fn router(state: Arc<AppState>, static_dir: &str) -> Router {
         .route("/auth/callback", get(oidc::callback))
         .route("/auth/logout", get(oidc::logout))
         .route("/api/boards", get(list_boards).post(create_board))
-        .route("/api/boards/:id", get(get_board).patch(rename_board))
+        .route("/api/boards/{id}", get(get_board).patch(rename_board))
         .route(
-            "/api/boards/:id/invites",
+            "/api/boards/{id}/invites",
             post(create_invite).delete(revoke_invites),
         )
         .route("/api/invites/accept", post(accept_invite))
         .route("/api/tokens", get(list_tokens).post(create_token))
-        .route("/api/tokens/:id", delete(revoke_token))
+        .route("/api/tokens/{id}", delete(revoke_token))
         .route("/api/me", get(me))
-        .route("/api/*path", any(not_found))
-        .route("/auth/*path", any(not_found))
+        .route("/api/{*path}", any(not_found))
+        .route("/auth/{*path}", any(not_found))
         .route("/ws", get(ws_handler))
         .fallback_service(serve_dir)
         .layer(TraceLayer::new_for_http())

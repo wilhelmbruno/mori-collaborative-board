@@ -25,6 +25,12 @@ patch releases are additive or fixes.
   `@vitejs/plugin-react` 6, `lucide-react` 1, and `tailwind-merge` 3. The
   production bundle is 464 kB JS (146 kB gzip) and 31.6 kB CSS (6.4 kB gzip);
   `npm audit` is clean.
+- **Server major upgrades.** axum 0.8 (route captures use `{id}`/`{*path}` and
+  extractors use native async traits), tower-http 0.7, sqlx 0.9, reqwest 0.13
+  (`rustls` feature and `form`), jsonwebtoken 12 (the pure-Rust `rust_crypto`
+  provider), hmac 0.13, sha2 0.11, base64 0.23, thiserror 2. The remaining
+  lockfile refresh includes libsqlite3-sys 0.40. Verified with the full suite
+  and a static musl container build.
 
 ## [0.6.1] — 2026-12-12
 
