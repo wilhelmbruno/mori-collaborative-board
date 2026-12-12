@@ -152,6 +152,34 @@ test('an invited user joins the board and appears in presence', async ({ browser
   await bobContext.close();
 });
 
+test('a text element is hit-tested on its glyphs, not the font line box', async ({ page }) => {
+  await page.goto('/?as=text-bounds');
+  await page.getByRole('button', { name: 'Text' }).click();
+
+  const box = await canvasBox(page);
+  await page.mouse.click(box.x + 200, box.y + 200);
+  const editor = page.locator('textarea');
+  await expect(editor).toBeVisible();
+  await editor.fill('Hello');
+  await editor.press('Enter');
+  await expect(editor).toHaveCount(0);
+  await expect
+    .poll(async () => (await boardElements(page)).find((el) => el.type === 'text')?.text)
+    .toBe('Hello');
+
+  const texts = async () => (await boardElements(page)).filter((el) => el.type === 'text').length;
+  // A single-line text used to include an extra line height, so the box reached
+  // ~28px below y=200. The drawn glyphs (and the tight bounds) end ~221.
+  await page.mouse.click(box.x + 210, box.y + 227);
+  await page.keyboard.press('Delete');
+  await expect.poll(texts).toBe(1);
+
+  // Clicking on the glyphs still selects, so Delete removes it.
+  await page.mouse.click(box.x + 210, box.y + 210);
+  await page.keyboard.press('Delete');
+  await expect.poll(texts).toBe(0);
+});
+
 test('text tool creates a text element and returns to select', async ({ page }) => {
   await page.goto('/?as=text-tool');
   await page.getByRole('button', { name: 'Text' }).click();

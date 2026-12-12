@@ -306,10 +306,17 @@ function measureText(element: {
   }
   ctx.font = fontSpec(element.fontWeight, element.fontSize, element.fontFamily);
   const m = ctx.measureText(element.text);
+  // Prefer the ink extent: `fontBoundingBox*` includes the font's line gap, which
+  // can be nearly twice the visible height for a playful face like Comic Relief.
+  // A space or empty run has no ink, so fall back to the font box to keep the
+  // element selectable.
+  const actualAscent = m.actualBoundingBoxAscent ?? 0;
+  const actualDescent = m.actualBoundingBoxDescent ?? 0;
+  const inked = actualAscent > 0 || actualDescent > 0;
   return {
     width: m.width,
-    ascent: m.fontBoundingBoxAscent ?? m.actualBoundingBoxAscent ?? size * 0.8,
-    descent: m.fontBoundingBoxDescent ?? m.actualBoundingBoxDescent ?? size * 0.2,
+    ascent: inked ? actualAscent : (m.fontBoundingBoxAscent ?? size * 0.8),
+    descent: inked ? actualDescent : (m.fontBoundingBoxDescent ?? size * 0.2),
   };
 }
 
@@ -321,25 +328,32 @@ interface LabelLayout {
 }
 
 /** Measured extent of a standalone text element, including explicit newlines. */
-function textMetrics(element: Text): { width: number; height: number; lineHeight: number } {
+function textMetrics(element: Text): {
+  width: number;
+  height: number;
+  lineHeight: number;
+  ascent: number;
+  descent: number;
+} {
   const size = element.fontSize ?? 20;
   const lineHeight = size * TEXT_LINE_HEIGHT;
   const lines = element.text.split('\n');
   let width = 0;
-  let ascent = size * 0.8;
-  let descent = size * 0.2;
+  let ascent = 0;
+  let descent = 0;
   for (let i = 0; i < lines.length; i++) {
     const extent = measureText({ ...element, text: lines[i] ?? '' });
     width = Math.max(width, extent.width);
-    if (i === 0) {
-      ascent = extent.ascent;
-      descent = extent.descent;
-    }
+    // The box must contain every line's ink, not just the first line's.
+    ascent = Math.max(ascent, extent.ascent);
+    descent = Math.max(descent, extent.descent);
   }
   return {
     width,
-    height: Math.max(1, lines.length - 1) * lineHeight + ascent + descent,
+    height: Math.max(0, lines.length - 1) * lineHeight + ascent + descent,
     lineHeight,
+    ascent,
+    descent,
   };
 }
 
@@ -587,11 +601,14 @@ function elementBounds(element: Element): DragRect {
       return bbox(element.points);
     case 'text': {
       const extent = textMetrics(element);
+      // `y` is the layout origin; the first baseline sits below it. Bounds start
+      // at the first glyph's ink, so the selection frame hugs the visible text.
+      const baseline = element.baseline ?? element.fontSize ?? 20;
       return {
         x: element.x,
-        y: element.y,
+        y: element.y + baseline - extent.ascent,
         width: element.width ?? extent.width,
-        height: element.height ?? extent.height,
+        height: extent.height,
       };
     }
     case 'freehand':

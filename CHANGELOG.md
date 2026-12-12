@@ -10,6 +10,15 @@ patch releases are additive or fixes.
 
 ## [Unreleased]
 
+### Fixed
+
+- **Standalone text selection bounds** now hug the drawn glyphs instead of
+  including an extra line height and the font's full line box. The box was a
+  full line too tall for single-line text, and used `fontBoundingBox` metrics
+  (nearly twice the visible height for Comic Relief). Bounds now use the ink
+  ascent/descent and start at the first glyph, so selection, hit-testing and
+  marquee match what is on screen.
+
 ## [0.6.0] — 2026-12-12
 
 ### Added
