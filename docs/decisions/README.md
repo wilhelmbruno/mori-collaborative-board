@@ -17,6 +17,7 @@ Design decisions are logged here as lightweight ADRs, each in its own file. New 
 | 0009 | [Invitation Links as Signed, Expiring Capabilities](adr-0009-invite-links.md) | Accepted |
 | 0010 | [Client-Side, Per-User Undo and Redo History](adr-0010-undo-history.md) | Accepted |
 | 0011 | [Connector Anchoring](adr-0011-connector-anchoring.md) | Accepted |
+| 0012 | [Atomic Edit Batches, Attribution, and Agent Throttling](adr-0012-batched-edits-audit-throttling.md) | Accepted |
 
 ## Format
 
