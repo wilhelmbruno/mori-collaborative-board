@@ -133,6 +133,12 @@ pub struct Welcome {
 }
 
 /// An edit applied to a board.
+///
+/// The enum intentionally owns `UpsertElement.element` so `apply_edit` can take
+/// the edit straight from the wire. That makes it the largest variant, but an
+/// edit is a short-lived message on a serialized per-board path — boxing it
+/// would trade a cheap stack copy for an allocation without changing the JSON.
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum Edit {

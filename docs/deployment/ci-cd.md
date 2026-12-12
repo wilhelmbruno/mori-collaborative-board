@@ -11,6 +11,43 @@ This describes how changes are validated automatically and shipped as the single
 - Fast feedback via dependency/build caching; keep failure artifacts.
 - Produce one deployable image (server + client) for OpenShift (see `image.md`, `openshift.md`).
 
+## Local contract (host-neutral)
+
+The [`Makefile`](../../Makefile) is the executable contract; a CI workflow is a
+thin adapter around it. CI installs the pinned toolchains
+(`rust-toolchain.toml`, `.nvmrc`), runs `make install` and `make browsers` once
+per cache, then runs `make verify`. Release jobs call `make image`, `make scan`,
+and `make sbom`.
+
+| Target | What it does |
+|---|---|
+| `make install` | `npm ci` for client + MCP (lockfile-exact) |
+| `make browsers` | Install Playwright Chromium (cache this) |
+| `make fmt-check` / `make lint` | `cargo fmt --check`; `cargo clippy -D warnings` + TS typecheck |
+| `make test` | `cargo test` + MCP tests |
+| `make build` | Server, `client/dist`, `mcp/dist` |
+| `make e2e` | Build, then `e2e.mjs`, `oidc-e2e.mjs`, `mcp-e2e.mjs`, Playwright |
+| `make verify` | All PR gates in one command |
+| `make image VERSION=…` | Build the single image |
+| `make scan` / `make sbom` | Trivy / CycloneDX SBOM (tool-dependent) |
+
+## Dependency policy
+
+- **Lockfiles are committed.** CI uses `npm ci` and `cargo build --locked`; a
+  build must never rewrite a lockfile.
+- **Within-semver updates are routine.** `cargo update` / `npm update` are
+  reviewed as a normal change and validated with `make verify`.
+- **Majors are deliberate.** They get their own change with a changelog review
+  and the full suite; never bundled into a release cut.
+- **Toolchains are pinned:** Rust `1.100.0` (`rust-toolchain.toml`), Node 22
+  (`.nvmrc`, matching the Docker build stage), and the Docker base images.
+- **Deferred majors as of 0.6.1:** React 19, Tailwind 4, Vite 8 (which also
+  clears the dev-only esbuild advisory), TypeScript 7,
+  `@vitejs/plugin-react` 6, and `lucide-react` 1. Plan these as a separate,
+  tested upgrade pass.
+- **Automate later:** add Renovate when the CI host is chosen — grouped
+  patch/minor updates, majors separate, auto-merge only after `make verify`.
+
 ## Pipeline stages (recommended order)
 
 1. **Format & lint**
@@ -31,12 +68,18 @@ This describes how changes are validated automatically and shipped as the single
 7. **UI / usability tests (Playwright)**
    - `cd client && npx playwright install chromium` (once per runner; cache it)
    - `cd client && npm run e2e` — Playwright `webServer` runs `scripts/serve-test.mjs` (dev auth, temp DB).
-8. **Security / audit (add when ready)**
-   - `cargo audit`, `npm audit` (currently advisories are dev-only; wire as a non-blocking or scheduled job first).
+8. **Security / audit**
+   - `cargo deny`, `npm audit`/OSV on both lockfiles, secret scanning, then
+     `make scan` and `make sbom` on the built image. Wire these as blocking gates
+     when the CI host is chosen (see the dependency policy above).
 9. **Container image build**
    - Build the single image (server binary + `client/dist`) per `image.md`; tag by commit SHA. The MCP adapter is a separate local Node package and is **not** part of the server image.
-10. **Deploy / promote (later)**
-   - Push to the registry, deploy to a staging environment, then promote to production (OpenShift).
+10. **Deploy / promote (GitOps)**
+   - Push the image by digest, then update the acceptance kustomization; ArgoCD
+     reconciles it. Promote production via a PR/release tag. CI never applies
+     manifests directly, so rollback is a git revert. (This shape is provisional
+     until the CI host and deploy-repo layout are chosen; record the decision in
+     an ADR.)
 
 > **Build order matters:** steps 4–7 require the **server binary** and the **client bundle** to exist first (`cargo build` and `npm run build`); the MCP test also needs `mcp/dist`. Playwright does not build for you — its `webServer` just runs the prebuilt server against `client/dist`.
 

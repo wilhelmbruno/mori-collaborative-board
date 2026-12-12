@@ -151,6 +151,12 @@ workflow.
 ## Testing
 
 ```sh
+make verify                             # everything a PR must pass
+```
+
+The individual commands, if you need them:
+
+```sh
 cd server && cargo test                 # Rust unit/integration tests
 cd client && npm run typecheck          # TypeScript type-check
 cd client && npm run build              # production bundle
@@ -161,7 +167,7 @@ node scripts/e2e.mjs                    # protocol/persistence smoke test
 node scripts/mcp-e2e.mjs                # MCP adapter end-to-end
 ```
 
-The Playwright harness runs the real server in dev auth against a throwaway SQLite database (`scripts/serve-test.mjs`), so OIDC is not needed for UI tests.
+The Playwright harness runs the real server in dev auth against a throwaway SQLite database (`scripts/serve-test.mjs`), so OIDC is not needed for UI tests. `make` targets are the CI contract; see [`docs/deployment/ci-cd.md`](docs/deployment/ci-cd.md).
 
 ## Project layout
 
