@@ -178,7 +178,7 @@ pub async fn handle_socket(
 
     if let Err(err) = sink
         .send(Message::Binary(
-            Frame::json(msg::WELCOME, &welcome).encode(),
+            Frame::json(msg::WELCOME, &welcome).encode().into(),
         ))
         .await
     {
@@ -212,7 +212,7 @@ pub async fn handle_socket(
                     break;
                 }
                 if sink
-                    .send(Message::Binary(Frame::empty(msg::PING).encode()))
+                    .send(Message::Binary(Frame::empty(msg::PING).encode().into()))
                     .await
                     .is_err()
                 {
@@ -256,7 +256,7 @@ pub async fn handle_socket(
             broadcast = rx.recv() => {
                 match broadcast {
                     Ok(bytes) => {
-                        if sink.send(Message::Binary(bytes)).await.is_err() {
+                        if sink.send(Message::Binary(bytes.into())).await.is_err() {
                             break;
                         }
                     }
@@ -287,7 +287,7 @@ async fn handle_frame(
         msg::HELLO => Ok(()), // Session is already established on upgrade.
         msg::PONG => Ok(()),  // Heartbeat acknowledgement; liveness already refreshed.
         msg::PING => {
-            sink.send(Message::Binary(Frame::empty(msg::PONG).encode()))
+            sink.send(Message::Binary(Frame::empty(msg::PONG).encode().into()))
                 .await?;
             Ok(())
         }
@@ -308,7 +308,9 @@ async fn handle_frame(
                         );
                         tracing::warn!(token_id = %token_id, %message, "throttled agent edit");
                         sink.send(Message::Binary(
-                            Frame::json(msg::ERROR, &ErrorMsg { message }).encode(),
+                            Frame::json(msg::ERROR, &ErrorMsg { message })
+                                .encode()
+                                .into(),
                         ))
                         .await?;
                         return Ok(());

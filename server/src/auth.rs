@@ -13,13 +13,12 @@
 
 use std::sync::Arc;
 
-use axum::async_trait;
 use axum::extract::FromRequestParts;
 use axum::http::request::Parts;
 use axum::http::{header, HeaderMap, StatusCode};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use chrono::Utc;
-use hmac::{Hmac, Mac};
+use hmac::{Hmac, KeyInit, Mac};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
@@ -105,7 +104,6 @@ pub fn build_cookie(
 /// Extractor that resolves the request to the authenticated principal.
 pub struct CurrentUser(pub Principal);
 
-#[async_trait]
 impl FromRequestParts<Arc<AppState>> for CurrentUser {
     type Rejection = StatusCode;
 

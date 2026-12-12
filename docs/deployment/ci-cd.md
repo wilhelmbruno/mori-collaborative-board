@@ -42,8 +42,13 @@ and `make sbom`.
 - **Toolchains are pinned:** Rust `1.100.0` (`rust-toolchain.toml`), Node 22
   (`.nvmrc`, matching the Docker build stage), and the Docker base images.
 - **Current majors:** React 19, Tailwind CSS 4, TypeScript 7, Vite 8,
-  `@vitejs/plugin-react` 6, `lucide-react` 1, and `tailwind-merge` 3.
-  `npm audit` is clean.
+  `@vitejs/plugin-react` 6, `lucide-react` 1, and `tailwind-merge` 3 on the
+  client; axum 0.8, tower-http 0.7, sqlx 0.9, reqwest 0.13, jsonwebtoken 12
+  (`rust_crypto`), hmac 0.13, sha2 0.11, base64 0.23, and thiserror 2 on the
+  server. `npm audit` is clean.
+- **Pinned by upstream:** `matchit` stays at 0.8.4 (axum pins it) and
+  `crypto-common` at 0.1.6 (jsonwebtoken/rsa's dependency graph); both are
+  transitive and update with those crates.
 - **Future majors** repeat the same process: a dedicated, tested change, never
   bundled into a release cut.
 - **Automate later:** add Renovate when the CI host is chosen — grouped
