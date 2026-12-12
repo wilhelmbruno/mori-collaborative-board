@@ -88,7 +88,7 @@ If you publish the package, the config is just:
   "context_servers": {
     "mori": {
       "command": "npx",
-      "args": ["-y", "mori-mcp@0.6.1"],
+      "args": ["-y", "mori-mcp@0.6.2"],
       "env": {
         "MORI_URL": "http://localhost:3000",
         "MORI_API_TOKEN": "mori_pat_...",

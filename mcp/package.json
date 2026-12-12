@@ -1,6 +1,6 @@
 {
   "name": "mori-mcp",
-  "version": "0.6.1",
+  "version": "0.6.2",
   "engines": { "node": ">=22" },
   "type": "module",
   "description": "MCP (stdio) adapter for Mori boards",

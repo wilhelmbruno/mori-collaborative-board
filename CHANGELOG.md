@@ -10,6 +10,8 @@ patch releases are additive or fixes.
 
 ## [Unreleased]
 
+## [0.6.2] — 2026-12-12
+
 ### Changed
 
 - **Tooling and dependency refresh.** Added a host-neutral `Makefile`
