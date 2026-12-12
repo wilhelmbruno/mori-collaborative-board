@@ -10,6 +10,8 @@ patch releases are additive or fixes.
 
 ## [Unreleased]
 
+## [0.6.1] — 2026-12-12
+
 ### Fixed
 
 - **Standalone text selection bounds** now hug the drawn glyphs instead of
