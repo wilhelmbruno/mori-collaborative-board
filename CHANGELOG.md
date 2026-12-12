@@ -10,6 +10,8 @@ patch releases are additive or fixes.
 
 ## [Unreleased]
 
+## [0.5.0] — 2026-12-12
+
 ### Added
 
 - **Element rotation.** Hold **Q** and drag to rotate rectangles, ellipses and
