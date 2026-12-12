@@ -8,6 +8,7 @@ use uuid::Uuid;
 
 use mori_server::app::{self, AppState};
 use mori_server::auth::{discover, AuthConfig, AuthMode, OidcConfig, SessionSigner};
+use mori_server::limits::{AgentLimits, AgentRateLimiter};
 use mori_server::pg_storage::PostgresStorage;
 use mori_server::rooms::Rooms;
 use mori_server::storage::{SqliteStorage, Storage, User};
@@ -96,6 +97,48 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         tracing::info!(database = %database_url, "using SQLite storage");
         Arc::new(SqliteStorage::connect(&database_url).await?)
     };
+
+    // Agent throttling: edits per second per API token, with a burst. 0 disables.
+    let agent_per_second = env::var("MORI_AGENT_EDITS_PER_SEC")
+        .ok()
+        .and_then(|value| value.trim().parse::<f64>().ok())
+        .unwrap_or(20.0);
+    let agent_burst = env::var("MORI_AGENT_EDIT_BURST")
+        .ok()
+        .and_then(|value| value.trim().parse::<f64>().ok())
+        .unwrap_or(40.0);
+    let agent_limits = AgentLimits::new(agent_per_second, agent_burst);
+    if agent_limits.is_enabled() {
+        tracing::info!(
+            per_second = agent_limits.per_second,
+            burst = agent_limits.burst,
+            "agent edit rate limiting enabled"
+        );
+    } else {
+        tracing::warn!("agent edit rate limiting is disabled (MORI_AGENT_EDITS_PER_SEC=0)");
+    }
+
+    // Audit retention: prune rows older than this on startup and every six hours.
+    // 0 keeps audit rows forever.
+    let audit_retention_days = env::var("MORI_AUDIT_RETENTION_DAYS")
+        .ok()
+        .and_then(|value| value.trim().parse::<i64>().ok())
+        .unwrap_or(90);
+    if audit_retention_days > 0 {
+        let prune_storage = storage.clone();
+        tokio::spawn(async move {
+            let mut ticker = tokio::time::interval(tokio::time::Duration::from_secs(6 * 60 * 60));
+            loop {
+                ticker.tick().await;
+                let cutoff = chrono::Utc::now() - chrono::Duration::days(audit_retention_days);
+                match prune_storage.prune_board_edits(cutoff).await {
+                    Ok(0) => {}
+                    Ok(count) => tracing::info!(count, "pruned expired audit rows"),
+                    Err(err) => tracing::warn!(error = %err, "audit prune failed"),
+                }
+            }
+        });
+    }
     if auth_mode == AuthMode::Dev {
         storage
             .upsert_user(&User {
@@ -119,6 +162,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         public_url: env::var("MORI_PUBLIC_URL").ok(),
         invite_signer: invite_signer(),
         shutdown: shutdown_tx.clone(),
+        agent_limiter: AgentRateLimiter::new(agent_limits),
     });
 
     let app = app::router(state, &static_dir);

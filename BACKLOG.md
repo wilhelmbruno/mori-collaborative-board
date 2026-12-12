@@ -198,8 +198,6 @@ shapes and connectors — **not** text labels, which are the hardest part.
 
 These are being tracked as current work, not deferred:
 
-- **Per-edit attribution and audit** — record which token/user produced each edit.
-- **Agent token rate limiting.**
 - **Backup/restore and retention** for board snapshots.
 - **Publishing the board JSON Schema** at its `$schema` URL and keeping it in sync.
 

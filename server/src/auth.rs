@@ -51,6 +51,10 @@ pub struct Principal {
     pub credential: Credential,
     /// A board-scoped API token may only touch this board.
     pub board_scope: Option<Uuid>,
+    /// The API token row that authenticated this principal, when applicable.
+    /// Recorded on every audited edit so a token's writes are attributable even
+    /// after the token is revoked.
+    pub token_id: Option<Uuid>,
 }
 
 /// Auth configuration held in application state.
@@ -164,6 +168,7 @@ impl FromRequestParts<Arc<AppState>> for CurrentUser {
                     display_name: payload.display_name,
                     credential: Credential::Session,
                     board_scope: None,
+                    token_id: None,
                 }
             }
         };
@@ -220,6 +225,7 @@ async fn resolve_api_token(state: &Arc<AppState>, token: &str) -> Result<Princip
         display_name: record.display_name,
         credential: Credential::ApiToken,
         board_scope: record.board_id,
+        token_id: Some(record.id),
     })
 }
 
@@ -475,6 +481,7 @@ async fn resolve_dev(state: &Arc<AppState>, parts: &Parts) -> Result<Principal, 
         display_name,
         credential: Credential::Session,
         board_scope: None,
+        token_id: None,
     })
 }
 

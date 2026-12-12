@@ -19,6 +19,16 @@ patch releases are additive or fixes.
   batch, so peers never see a half-applied call and a human's Cmd/Ctrl+Z takes
   the whole agent action back in one step. Batches are capped at 512 primitive
   edits; nested batches count toward the cap. No protocol version bump.
+- **Per-edit audit log.** Every accepted edit is written to a `board_edits` row
+  in the same transaction as the board snapshot, attributed to the acting user
+  and (for agents) the API token id. Batches are one row. Rows survive token
+  revocation, and retention is controlled by `MORI_AUDIT_RETENTION_DAYS`
+  (default 90; `0` keeps forever), pruned on startup and every six hours.
+- **Agent token rate limiting.** API-token connections get a per-token edit
+  bucket (`MORI_AGENT_EDITS_PER_SEC`, default 20; `MORI_AGENT_EDIT_BURST`,
+  default 40; `0` disables). Over-budget edits are rejected with an `ERROR`
+  frame that the MCP adapter surfaces as a tool error — never silently dropped.
+  Reads are not throttled.
 
 ## [0.5.0] — 2026-12-12
 

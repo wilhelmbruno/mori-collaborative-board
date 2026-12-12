@@ -181,6 +181,20 @@ pub enum ReorderPosition {
     Back,
 }
 
+impl Edit {
+    /// Stable wire name for the `op` discriminator (used by the audit log).
+    pub fn op_name(&self) -> &'static str {
+        match self {
+            Edit::UpsertElement { .. } => "upsert_element",
+            Edit::DeleteElement { .. } => "delete_element",
+            Edit::Batch { .. } => "batch",
+            Edit::Reorder { .. } => "reorder",
+            Edit::SetGroup { .. } => "set_group",
+            Edit::SetOrder { .. } => "set_order",
+        }
+    }
+}
+
 /// Who produced an edit, or what kind of client holds a connection: a human
 /// browser session or an API-token client (an agent, script, or the MCP adapter).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]

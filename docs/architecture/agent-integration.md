@@ -112,7 +112,8 @@ The agent acts **as the user**, never as a separate privileged principal:
 - The adapter authenticates with a **user-scoped API token** (personal access token / PAT), *not* the browser session cookie. Tokens are minted in the web UI (**menu → Agent token**) or via `POST /api/tokens`.
 - Tokens are stored **hashed** (SHA-256); the plaintext is shown once. They are **revocable**, **optionally expiring** (default 30 days), and **optionally board-scoped**.
 - The server applies the **same access rules** to the token as to a browser session: the agent can only see and edit boards the user owns or collaborates on. A board-scoped token can only touch its board, cannot create boards, and cannot mint more tokens or invites.
-- Agent actions are **attributable** (token id + user) for audit and debugging.
+- Agent actions are **attributable** (token id + user) for audit and debugging: every accepted edit is logged to `board_edits` (see `data-layer.md`).
+- Agent edits are **rate-limited per token** (default 20 edits/s with a burst of 40; `MORI_AGENT_EDITS_PER_SEC` / `MORI_AGENT_EDIT_BURST`, `0` disables). Exceeding the budget sends an `ERROR` frame, which the adapter surfaces as a tool error — edits are rejected loudly, never silently dropped. Limits are in-memory and per replica; a shared limiter is part of the multi-replica work in `../../BACKLOG.md`.
 
 See `../auth/oidc.md` for the token model and endpoints.
 
@@ -256,11 +257,10 @@ the same batch, so the whole call is:
 ## Security & privacy notes
 
 - Board content the agent reads may be sent to the LLM provider by the host — a user/organization privacy decision, outside Mori's boundary.
-- Rate-limit and audit agent-initiated edits by token.
+- Rate-limit and audit agent-initiated edits by token (implemented: per-token edit bucket and the `board_edits` audit log).
 - Validate every tool argument server-side (as with any client) before applying an edit; the server remains the source of truth.
 
 ## Open questions
 
-- Audit log storage and retention (token id is recorded on creation; per-edit attribution is next).
 - Whether to offer the remote MCP endpoint in the initial phase (deferred past 1.0; see `../../BACKLOG.md`).
-- Rate-limiting policy for agent tokens.
+- How long to retain the audit log in production (the default is 90 days).

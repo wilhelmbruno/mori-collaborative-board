@@ -109,9 +109,26 @@ CREATE TABLE api_tokens (
     revoked_at   TIMESTAMPTZ
 );
 CREATE INDEX api_tokens_user_idx ON api_tokens (user_id);
+
+-- Append-only audit of accepted edits: who (user + API token) changed what.
+-- Written in the same transaction as the board snapshot.
+CREATE TABLE board_edits (
+    board_id   UUID NOT NULL REFERENCES boards(id) ON DELETE CASCADE,
+    seq        BIGINT NOT NULL,          -- matches boards.revision
+    user_id    UUID NOT NULL,
+    token_id   UUID,                     -- set for API-token (agent) edits
+    origin     TEXT NOT NULL,            -- 'user' | 'agent'
+    op         TEXT NOT NULL,            -- upsert_element | delete_element | batch | ...
+    payload    JSONB NOT NULL,           -- the accepted edit
+    created_at TIMESTAMPTZ NOT NULL,
+    PRIMARY KEY (board_id, seq)
+);
+CREATE INDEX board_edits_created_idx ON board_edits (created_at);
 ```
 
 > `users.issuer` + `users.subject` is the stable external identity that survives email/name changes (see `../auth/oidc.md`).
+
+**Audit log.** `board_edits` is append-only and is written atomically with the snapshot, so every durable edit is attributable. `token_id` is recorded rather than foreign-keyed, so a row survives token revocation (and deleting a token never rewrites history). A batched agent tool call is one row (`op = 'batch'`) with the whole edit as `payload`. Retention is controlled by `MORI_AUDIT_RETENTION_DAYS` (default 90); expired rows are pruned on startup and every six hours. Set it to `0` to keep rows forever.
 
 ## JSON data format
 

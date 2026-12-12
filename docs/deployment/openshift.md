@@ -83,6 +83,8 @@ Runtime configuration should come from environment variables (natural fit for Ku
 | `MORI_SESSION_SECRET` | Secret for signing session cookies and invite tokens |
 | `MORI_AUTH_MODE` | `oidc` in production (`dev` is refused when `MORI_ENV=production`) |
 | `MORI_ENV` | Set to `production` to guard against dev auth |
+| `MORI_AGENT_EDITS_PER_SEC` / `MORI_AGENT_EDIT_BURST` | Per-token agent edit throttle (default `20`/`40`; `0` disables) |
+| `MORI_AUDIT_RETENTION_DAYS` | Audit-log retention in days (default `90`; `0` keeps forever) |
 
 ## Health and readiness
 

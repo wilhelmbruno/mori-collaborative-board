@@ -35,6 +35,9 @@ services:
       MORI_OIDC_CLIENT_ID: ${MORI_OIDC_CLIENT_ID:-}
       MORI_OIDC_CLIENT_SECRET: ${MORI_OIDC_CLIENT_SECRET:-}
       MORI_OIDC_SCOPES: ${MORI_OIDC_SCOPES:-openid profile email}
+      MORI_AGENT_EDITS_PER_SEC: ${MORI_AGENT_EDITS_PER_SEC:-20}
+      MORI_AGENT_EDIT_BURST: ${MORI_AGENT_EDIT_BURST:-40}
+      MORI_AUDIT_RETENTION_DAYS: ${MORI_AUDIT_RETENTION_DAYS:-90}
       RUST_LOG: ${RUST_LOG:-info,mori_server=debug,sqlx=warn}
     depends_on:
       postgres:

@@ -46,6 +46,7 @@ const Msg = {
   APPLY: 5,
   PING: 6,
   PONG: 7,
+  ERROR: 8,
 } as const;
 
 interface Frame {
@@ -260,6 +261,13 @@ class BoardSession {
   }
 
   private dispatch(frame: Frame): void {
+    // A server error aborts the edit in flight (rate limit, invalid batch, …)
+    // instead of leaving the caller to time out.
+    if (frame.msgType === Msg.ERROR) {
+      const message = (frame.payload as { message?: string }).message ?? 'Mori server error';
+      this.rejectWaiters(new Error(message));
+      return;
+    }
     const index = this.waiters.findIndex((waiter) => waiter.predicate(frame));
     if (index < 0) return;
     const [waiter] = this.waiters.splice(index, 1);

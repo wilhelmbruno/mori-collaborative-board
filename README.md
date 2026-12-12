@@ -103,6 +103,8 @@ Key environment variables (see the docs for the full set):
 | `MORI_OIDC_ISSUER_URL` / `MORI_OIDC_CLIENT_ID` / `MORI_OIDC_CLIENT_SECRET` | OIDC provider settings. |
 | `MORI_OIDC_WELL_KNOWN_URL` / `MORI_OIDC_SCOPES` | Optional discovery URL and scopes. |
 | `MORI_DEV_USER_ID` / `MORI_DEV_USER_NAME` | Fixed identity for dev auth. |
+| `MORI_AGENT_EDITS_PER_SEC` / `MORI_AGENT_EDIT_BURST` | Per-token edit throttle for agents (default `20`/`40`; `0` disables). |
+| `MORI_AUDIT_RETENTION_DAYS` | How long to keep the per-edit audit log (default `90`; `0` keeps forever). |
 | `RUST_LOG` | Tracing filter, e.g. `info,mori_server=debug`. |
 
 Copy [`.env-example`](.env-example) to `.env` for the Compose deployment and fill in the values you need.

@@ -12,9 +12,10 @@ use crate::app::AppState;
 use crate::auth::{Credential, Principal};
 use crate::model::{Board, Element, Group};
 use crate::protocol::{
-    self, msg, ActorKind, Apply, CursorPresence, CursorUpdate, Edit, Frame, Participant,
+    self, msg, ActorKind, Apply, CursorPresence, CursorUpdate, Edit, ErrorMsg, Frame, Participant,
     ReorderPosition, Welcome,
 };
+use crate::storage::EditAudit;
 
 /// Classify a connection by how it authenticated: API tokens are agents,
 /// everything else is a human browser session.
@@ -296,6 +297,24 @@ async fn handle_frame(
             if edit_count == 0 {
                 return Ok(());
             }
+            // Agents get a per-token edit budget; human sessions do not.
+            if principal.credential == Credential::ApiToken {
+                if let Some(token_id) = principal.token_id {
+                    if !state.agent_limiter.allow(token_id) {
+                        let limits = state.agent_limiter.limits();
+                        let message = format!(
+                            "agent edit rate limit exceeded ({:.0} edits/s, burst {:.0})",
+                            limits.per_second, limits.burst
+                        );
+                        tracing::warn!(token_id = %token_id, %message, "throttled agent edit");
+                        sink.send(Message::Binary(
+                            Frame::json(msg::ERROR, &ErrorMsg { message }).encode(),
+                        ))
+                        .await?;
+                        return Ok(());
+                    }
+                }
+            }
             if edit_count > protocol::MAX_BATCH_EDITS {
                 return Err(format!(
                     "edit batch too large: {edit_count} edits (max {})",
@@ -312,7 +331,23 @@ async fn handle_frame(
                 let mut board = s.board.clone();
                 apply_edit(&mut board, &edit);
                 board.updated_at = Utc::now();
-                state.storage.save_board(&board, seq).await?;
+                let audit = EditAudit {
+                    seq,
+                    user_id: principal.user_id,
+                    token_id: principal.token_id,
+                    origin: match actor_kind(principal) {
+                        ActorKind::User => "user",
+                        ActorKind::Agent => "agent",
+                    }
+                    .to_string(),
+                    op: edit.op_name().to_string(),
+                    payload: serde_json::to_value(&edit)?,
+                    created_at: Utc::now(),
+                };
+                state
+                    .storage
+                    .save_board_with_audit(&board, seq, &audit)
+                    .await?;
                 s.board = board;
                 s.revision = seq;
                 let apply = Apply {
@@ -394,6 +429,7 @@ mod tests {
             display_name: "agent".to_string(),
             credential: Credential::ApiToken,
             board_scope: None,
+            token_id: None,
         };
         assert_eq!(actor_kind(&principal), ActorKind::Agent);
 

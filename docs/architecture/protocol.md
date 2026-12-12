@@ -110,6 +110,12 @@ actor: a human's undo walks back agent edits that landed after their own last
 action before touching their own history. `origin` defaults to `user`, so older
 servers are compatible.
 
+Agent edits are throttled per API token. A rejected edit is answered with
+`ERROR { message }` on that connection and no revision advances; the MCP adapter
+fails the in-flight tool call with the message rather than waiting for `APPLY`.
+Every accepted edit is also written to the server-side audit log (see
+`data-layer.md`), attributed to the user and, for agents, the token id.
+
 A client **must apply `APPLY` frames in sequence order**, so if one arrives while
 a local gesture or inline edit is in flight it is queued and applied when that
 gesture settles (pointer up, editor close), not dropped. Deferring keeps the

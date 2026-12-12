@@ -81,6 +81,21 @@ pub(crate) struct BoardBody {
     pub(crate) groups: Vec<Group>,
 }
 
+/// One audited edit, written alongside the board snapshot. The log is
+/// append-only: rows carry the acting user and (for agents) the API token that
+/// authenticated the change.
+#[derive(Debug, Clone)]
+pub struct EditAudit {
+    pub seq: i64,
+    pub user_id: Uuid,
+    pub token_id: Option<Uuid>,
+    /// `user` or `agent`, matching the `origin` on the APPLY frame.
+    pub origin: String,
+    pub op: String,
+    pub payload: serde_json::Value,
+    pub created_at: DateTime<Utc>,
+}
+
 #[async_trait]
 pub trait Storage: Send + Sync {
     /// Insert the user if absent (idempotent).
@@ -107,6 +122,25 @@ pub trait Storage: Send + Sync {
 
     /// Persist the board body at the given revision.
     async fn save_board(&self, board: &Board, revision: i64) -> Result<(), StorageError>;
+
+    /// Persist the board and its audit row in one transaction when the backend
+    /// supports it, so a durable edit always has an attributable log entry.
+    async fn save_board_with_audit(
+        &self,
+        board: &Board,
+        revision: i64,
+        audit: &EditAudit,
+    ) -> Result<(), StorageError>;
+
+    /// Audit rows for a board, newest first (bounded by `limit`).
+    async fn list_board_edits(
+        &self,
+        board_id: Uuid,
+        limit: i64,
+    ) -> Result<Vec<EditAudit>, StorageError>;
+
+    /// Delete audit rows older than `before`; returns how many were removed.
+    async fn prune_board_edits(&self, before: DateTime<Utc>) -> Result<u64, StorageError>;
 
     /// List boards the user owns or collaborates on.
     async fn list_boards(&self, user_id: Uuid) -> Result<Vec<BoardSummary>, StorageError>;
@@ -234,6 +268,18 @@ impl SqliteStorage {
                 revoked_at   TEXT
             )",
             "CREATE INDEX IF NOT EXISTS api_tokens_user_idx ON api_tokens (user_id)",
+            "CREATE TABLE IF NOT EXISTS board_edits (
+                board_id   TEXT NOT NULL,
+                seq        INTEGER NOT NULL,
+                user_id    TEXT NOT NULL,
+                token_id   TEXT,
+                origin     TEXT NOT NULL,
+                op         TEXT NOT NULL,
+                payload    TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                PRIMARY KEY (board_id, seq)
+            )",
+            "CREATE INDEX IF NOT EXISTS board_edits_created_idx ON board_edits (created_at)",
         ];
         for sql in statements {
             sqlx::query(sql).execute(&self.pool).await?;
@@ -364,6 +410,82 @@ impl Storage for SqliteStorage {
             .execute(&self.pool)
             .await?;
         Ok(())
+    }
+
+    async fn save_board_with_audit(
+        &self,
+        board: &Board,
+        revision: i64,
+        audit: &EditAudit,
+    ) -> Result<(), StorageError> {
+        let body = serde_json::to_string(&BoardBody {
+            elements: board.elements.clone(),
+            groups: board.groups.clone(),
+        })?;
+        let mut tx = self.pool.begin().await?;
+        sqlx::query("UPDATE boards SET snapshot = ?, revision = ?, updated_at = ? WHERE id = ?")
+            .bind(body)
+            .bind(revision)
+            .bind(audit.created_at.to_rfc3339())
+            .bind(board.id.to_string())
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query(
+            "INSERT INTO board_edits (board_id, seq, user_id, token_id, origin, op, payload, created_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        )
+        .bind(board.id.to_string())
+        .bind(audit.seq)
+        .bind(audit.user_id.to_string())
+        .bind(audit.token_id.map(|id| id.to_string()))
+        .bind(&audit.origin)
+        .bind(&audit.op)
+        .bind(serde_json::to_string(&audit.payload)?)
+        .bind(audit.created_at.to_rfc3339())
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    async fn list_board_edits(
+        &self,
+        board_id: Uuid,
+        limit: i64,
+    ) -> Result<Vec<EditAudit>, StorageError> {
+        let rows = sqlx::query(
+            "SELECT seq, user_id, token_id, origin, op, payload, created_at
+               FROM board_edits WHERE board_id = ? ORDER BY seq DESC LIMIT ?",
+        )
+        .bind(board_id.to_string())
+        .bind(limit)
+        .fetch_all(&self.pool)
+        .await?;
+        let mut edits = Vec::with_capacity(rows.len());
+        for row in rows {
+            let user_id: String = row.get("user_id");
+            let token_id: Option<String> = row.get("token_id");
+            let created_at: String = row.get("created_at");
+            let payload: String = row.get("payload");
+            edits.push(EditAudit {
+                seq: row.get("seq"),
+                user_id: Uuid::parse_str(&user_id).unwrap_or_else(|_| Uuid::nil()),
+                token_id: token_id.and_then(|id| Uuid::parse_str(&id).ok()),
+                origin: row.get("origin"),
+                op: row.get("op"),
+                payload: serde_json::from_str(&payload)?,
+                created_at: parse_ts(&created_at),
+            });
+        }
+        Ok(edits)
+    }
+
+    async fn prune_board_edits(&self, before: DateTime<Utc>) -> Result<u64, StorageError> {
+        let result = sqlx::query("DELETE FROM board_edits WHERE created_at < ?")
+            .bind(before.to_rfc3339())
+            .execute(&self.pool)
+            .await?;
+        Ok(result.rows_affected())
     }
 
     async fn list_boards(&self, user_id: Uuid) -> Result<Vec<BoardSummary>, StorageError> {
@@ -791,5 +913,56 @@ mod tests {
             .unwrap();
 
         assert!(storage.find_api_token("hash-old").await.unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn board_edits_are_attributed_and_pruned() {
+        let storage = SqliteStorage::in_memory().await.unwrap();
+        let user = dev_user(&storage).await;
+        let board = storage.create_board(user, "Agent").await.unwrap();
+        let token = storage
+            .create_api_token(
+                user,
+                "agent",
+                "hash-audit",
+                "mori_pat_audit",
+                Some(board.id),
+                None,
+            )
+            .await
+            .unwrap();
+
+        let audit = EditAudit {
+            seq: 1,
+            user_id: user,
+            token_id: Some(token.id),
+            origin: "agent".to_string(),
+            op: "batch".to_string(),
+            payload: serde_json::json!({ "op": "batch", "edits": [] }),
+            created_at: Utc::now(),
+        };
+        storage
+            .save_board_with_audit(&board, 1, &audit)
+            .await
+            .unwrap();
+
+        let rows = storage.list_board_edits(board.id, 10).await.unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].seq, 1);
+        assert_eq!(rows[0].token_id, Some(token.id));
+        assert_eq!(rows[0].origin, "agent");
+        assert_eq!(rows[0].op, "batch");
+        assert_eq!(rows[0].payload["op"], "batch");
+
+        let pruned = storage
+            .prune_board_edits(Utc::now() + chrono::Duration::seconds(1))
+            .await
+            .unwrap();
+        assert_eq!(pruned, 1);
+        assert!(storage
+            .list_board_edits(board.id, 10)
+            .await
+            .unwrap()
+            .is_empty());
     }
 }

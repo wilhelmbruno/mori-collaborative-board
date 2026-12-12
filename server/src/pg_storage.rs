@@ -12,7 +12,7 @@ use uuid::Uuid;
 
 use crate::model::Board;
 use crate::storage::{
-    default_schema, ApiTokenRecord, ApiTokenSummary, BoardBody, BoardSummary, Storage,
+    default_schema, ApiTokenRecord, ApiTokenSummary, BoardBody, BoardSummary, EditAudit, Storage,
     StorageError, StoredBoard, User,
 };
 
@@ -77,6 +77,18 @@ impl PostgresStorage {
                 revoked_at   TIMESTAMPTZ
             )",
             "CREATE INDEX IF NOT EXISTS api_tokens_user_idx ON api_tokens (user_id)",
+            "CREATE TABLE IF NOT EXISTS board_edits (
+                board_id   UUID NOT NULL REFERENCES boards(id) ON DELETE CASCADE,
+                seq        BIGINT NOT NULL,
+                user_id    UUID NOT NULL,
+                token_id   UUID,
+                origin     TEXT NOT NULL,
+                op         TEXT NOT NULL,
+                payload    JSONB NOT NULL,
+                created_at TIMESTAMPTZ NOT NULL,
+                PRIMARY KEY (board_id, seq)
+            )",
+            "CREATE INDEX IF NOT EXISTS board_edits_created_idx ON board_edits (created_at)",
         ];
         for sql in statements {
             sqlx::query(sql).execute(&self.pool).await?;
@@ -204,6 +216,80 @@ impl Storage for PostgresStorage {
         .execute(&self.pool)
         .await?;
         Ok(())
+    }
+
+    async fn save_board_with_audit(
+        &self,
+        board: &Board,
+        revision: i64,
+        audit: &EditAudit,
+    ) -> Result<(), StorageError> {
+        let snapshot = serde_json::to_value(BoardBody {
+            elements: board.elements.clone(),
+            groups: board.groups.clone(),
+        })?;
+        let mut tx = self.pool.begin().await?;
+        sqlx::query(
+            "UPDATE boards SET snapshot = $1, revision = $2, updated_at = $3 WHERE id = $4",
+        )
+        .bind(snapshot)
+        .bind(revision)
+        .bind(audit.created_at)
+        .bind(board.id)
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query(
+            "INSERT INTO board_edits (board_id, seq, user_id, token_id, origin, op, payload, created_at)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
+        )
+        .bind(board.id)
+        .bind(audit.seq)
+        .bind(audit.user_id)
+        .bind(audit.token_id)
+        .bind(&audit.origin)
+        .bind(&audit.op)
+        .bind(&audit.payload)
+        .bind(audit.created_at)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    async fn list_board_edits(
+        &self,
+        board_id: Uuid,
+        limit: i64,
+    ) -> Result<Vec<EditAudit>, StorageError> {
+        let rows = sqlx::query(
+            "SELECT seq, user_id, token_id, origin, op, payload, created_at
+               FROM board_edits WHERE board_id = $1 ORDER BY seq DESC LIMIT $2",
+        )
+        .bind(board_id)
+        .bind(limit)
+        .fetch_all(&self.pool)
+        .await?;
+        let mut edits = Vec::with_capacity(rows.len());
+        for row in rows {
+            edits.push(EditAudit {
+                seq: row.get("seq"),
+                user_id: row.get("user_id"),
+                token_id: row.get("token_id"),
+                origin: row.get("origin"),
+                op: row.get("op"),
+                payload: row.get("payload"),
+                created_at: row.get("created_at"),
+            });
+        }
+        Ok(edits)
+    }
+
+    async fn prune_board_edits(&self, before: DateTime<Utc>) -> Result<u64, StorageError> {
+        let result = sqlx::query("DELETE FROM board_edits WHERE created_at < $1")
+            .bind(before)
+            .execute(&self.pool)
+            .await?;
+        Ok(result.rows_affected())
     }
 
     async fn list_boards(&self, user_id: Uuid) -> Result<Vec<BoardSummary>, StorageError> {

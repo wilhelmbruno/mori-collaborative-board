@@ -22,6 +22,7 @@ use crate::auth::{
     Principal, SessionSigner,
 };
 use crate::invite;
+use crate::limits::AgentRateLimiter;
 use crate::model::Board;
 use crate::oidc;
 use crate::rooms::Rooms;
@@ -41,6 +42,8 @@ pub struct AppState {
     pub invite_signer: SessionSigner,
     /// Broadcasts shutdown so open WebSockets can close cleanly.
     pub shutdown: tokio::sync::watch::Sender<bool>,
+    /// Per-API-token edit throttle (agents only).
+    pub agent_limiter: AgentRateLimiter,
 }
 
 /// Build the router.
