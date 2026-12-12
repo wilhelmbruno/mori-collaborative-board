@@ -29,6 +29,14 @@ patch releases are additive or fixes.
   default 40; `0` disables). Over-budget edits are rejected with an `ERROR`
   frame that the MCP adapter surfaces as a tool error — never silently dropped.
   Reads are not throttled.
+- **Backup and restore.** `scripts/backup.sh` and `scripts/restore.sh` wrap
+  `sqlite3 .backup` / `pg_dump` / `pg_restore`, with backup retention via
+  `MORI_BACKUP_RETENTION_DAYS`. `docs/deployment/backup.md` covers Compose,
+  Kubernetes/OpenShift jobs, retention, and a restore checklist.
+- **Published board schema.** The board JSON Schema now ships as a static file
+  at `/schemas/board-v1.json` (source `client/public/schemas/board-v1.json`), and
+  new boards point `$schema` at it. A Playwright test fetches the served schema,
+  checks the element union, and validates a real board with Ajv (Draft 2020-12).
 
 ## [0.5.0] — 2026-12-12
 

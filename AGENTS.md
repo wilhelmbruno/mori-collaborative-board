@@ -39,6 +39,7 @@ mori/
 │   ├── deployment/
 │   │   ├── openshift.md          # Kubernetes/OpenShift deployment guidance
 │   │   ├── image.md              # Single-container image strategy
+│   │   ├── backup.md             # Backup, restore and retention
 │   │   └── ci-cd.md              # CI/CD pipeline + testing strategy (living doc)
 │   ├── auth/
 │   │   └── oidc.md               # OIDC/Entra ID authentication design
@@ -91,6 +92,7 @@ mori/
 - **Deployment / OpenShift:** `docs/deployment/openshift.md`
 - **Docker Compose (local image + Postgres):** `docs/deployment/docker-compose.md`
 - **Container image strategy:** `docs/deployment/image.md`
+- **Backup / restore / retention:** `docs/deployment/backup.md`
 - **CI/CD & testing:** `docs/deployment/ci-cd.md`
 - **Authentication design:** `docs/auth/oidc.md`
 - **Design decisions log:** `docs/decisions/`

@@ -194,12 +194,12 @@ shapes and connectors — **not** text labels, which are the hardest part.
   upgrade story.
 - A new undo design (inverse operations), with tests that cover concurrent edits.
 
-## Not in this file (in scope for 1.0)
+## Not in this file
 
-These are being tracked as current work, not deferred:
+The 1.0 items that used to be listed here have shipped: batched agent edits,
+per-edit attribution and the audit log, agent token rate limiting,
+backup/restore, and the published board JSON Schema. New deferred work belongs in
+the sections above.
 
-- **Backup/restore and retention** for board snapshots.
-- **Publishing the board JSON Schema** at its `$schema` URL and keeping it in sync.
-
-CI/CD is intentionally **not** tracked here either; its hosting/runtime target is
-still being decided, so the design lives in `docs/deployment/ci-cd.md` for now.
+CI/CD is intentionally **not** tracked here; its hosting/runtime target is still
+being decided, so the design lives in `docs/deployment/ci-cd.md` for now.

@@ -2,19 +2,19 @@
 
 This is the draft schema for a Mori board document — the clean, lossless **native vector format** we store (see `data-layer.md` for how import/export adapters build on top of it).
 
-This is a working draft for design review; the canonical machine-readable JSON Schema will be published at the `$schema` URL once finalized.
+This is a working draft for design review. The machine-readable JSON Schema is published with the app at `/schemas/board-v1.json` (source: `client/public/schemas/board-v1.json`) and validated against real boards in the Playwright suite.
 
 ## Envelope
 
 ```json
 {
-  "$schema": "https://mori.example/schemas/board-v1.json",
+  "$schema": "/schemas/board-v1.json",
   "type": "mori.board",
   "version": 1,
   "id": "018f0000-0000-7000-8000-000000000000",
   "title": "Untitled",
-  "created_at": "2026-12-08T09:00:00Z",
-  "updated_at": "2026-12-08T09:30:00Z",
+  "createdAt": "2026-12-08T09:00:00Z",
+  "updatedAt": "2026-12-08T09:30:00Z",
   "elements": [],
   "groups": []
 }
@@ -27,8 +27,8 @@ This is a working draft for design review; the canonical machine-readable JSON S
 | `version` | integer | yes | Board format version (`1`) |
 | `id` | string | yes | Stable board id (UUID) |
 | `title` | string | no | Display title, defaults to `"Untitled"` |
-| `created_at` | string | yes | ISO 8601 UTC timestamp |
-| `updated_at` | string | yes | ISO 8601 UTC timestamp |
+| `createdAt` | string | yes | ISO 8601 UTC timestamp |
+| `updatedAt` | string | yes | ISO 8601 UTC timestamp |
 | `elements` | array | yes | Ordered array of elements (z-order = array order) |
 | `groups` | array | no | Group definitions (see Grouping and z-order) |
 

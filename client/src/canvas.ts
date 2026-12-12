@@ -937,7 +937,7 @@ function drawArrowhead(
 
 function emptyBoard(): Board {
   return {
-    $schema: 'https://mori.example/schemas/board-v1.json',
+    $schema: '/schemas/board-v1.json',
     type: 'mori.board',
     version: 1,
     id: '',

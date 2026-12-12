@@ -708,7 +708,7 @@ impl Storage for SqliteStorage {
 }
 
 pub(crate) fn default_schema() -> String {
-    "https://mori.example/schemas/board-v1.json".to_string()
+    "/schemas/board-v1.json".to_string()
 }
 
 fn parse_ts(value: &str) -> DateTime<Utc> {

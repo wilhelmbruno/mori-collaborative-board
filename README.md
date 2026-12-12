@@ -190,6 +190,7 @@ Start with [`docs/architecture/overview.md`](docs/architecture/overview.md), the
 - [Authentication (OIDC)](docs/auth/oidc.md)
 - [Deployment on OpenShift](docs/deployment/openshift.md)
 - [Single-container image](docs/deployment/image.md)
+- [Backup and restore](docs/deployment/backup.md)
 - [CI/CD and testing](docs/deployment/ci-cd.md)
 - [Architecture decision records](docs/decisions/)
 

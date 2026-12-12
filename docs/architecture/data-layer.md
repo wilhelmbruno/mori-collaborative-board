@@ -144,13 +144,13 @@ Each board document is a JSON object with a stable, versioned envelope and a cle
 
 ```json
 {
-  "$schema": "https://mori.example/schemas/board-v1.json",
+  "$schema": "/schemas/board-v1.json",
   "type": "mori.board",
   "version": 1,
   "id": "...",
   "title": "Untitled",
-  "created_at": "2026-12-08T09:00:00Z",
-  "updated_at": "2026-12-08T09:30:00Z",
+  "createdAt": "2026-12-08T09:00:00Z",
+  "updatedAt": "2026-12-08T09:30:00Z",
   "elements": []
 }
 ```
@@ -226,4 +226,4 @@ Two nested choices, both valid early on:
 
 - When (if ever) to introduce the append-only edit log. Its relationship to a future CRDT (op-based versus state-based) is discussed in `../../BACKLOG.md`; the log is independently useful for history, audit and partial persistence.
 - Backup/restore and retention policy for board snapshots.
-- Publishing the JSON Schema and keeping it in sync as we add element features.
+- Keeping the published JSON Schema (`/schemas/board-v1.json`) in sync as element features are added; the Playwright contract test validates a real board against it and guards the element union.

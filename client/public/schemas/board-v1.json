@@ -1,0 +1,209 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "board-v1.json",
+  "title": "Mori board",
+  "description": "Native Mori board document (format version 1). Served at /schemas/board-v1.json.",
+  "type": "object",
+  "required": ["$schema", "type", "version", "id", "elements"],
+  "properties": {
+    "$schema": {
+      "type": "string",
+      "description": "Reference to this schema (typically /schemas/board-v1.json)."
+    },
+    "type": { "const": "mori.board" },
+    "version": { "const": 1 },
+    "id": { "type": "string", "minLength": 1 },
+    "title": { "type": "string" },
+    "createdAt": { "type": "string", "format": "date-time" },
+    "updatedAt": { "type": "string", "format": "date-time" },
+    "elements": {
+      "type": "array",
+      "description": "Ordered by z-order (back to front).",
+      "items": { "$ref": "#/$defs/element" }
+    },
+    "groups": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/group" }
+    }
+  },
+  "additionalProperties": true,
+  "$defs": {
+    "point": {
+      "type": "object",
+      "required": ["x", "y"],
+      "properties": {
+        "x": { "type": "number" },
+        "y": { "type": "number" }
+      },
+      "additionalProperties": true
+    },
+    "stroke": {
+      "type": "object",
+      "required": ["color", "width", "opacity"],
+      "properties": {
+        "color": { "type": "string" },
+        "width": { "type": "number", "minimum": 0 },
+        "opacity": { "type": "number", "minimum": 0, "maximum": 1 }
+      },
+      "additionalProperties": true
+    },
+    "fill": {
+      "type": "object",
+      "required": ["color", "opacity"],
+      "properties": {
+        "color": { "type": "string" },
+        "opacity": { "type": "number", "minimum": 0, "maximum": 1 }
+      },
+      "additionalProperties": true
+    },
+    "textStyle": {
+      "type": "object",
+      "required": ["text"],
+      "properties": {
+        "text": { "type": "string" },
+        "fontFamily": { "type": ["string", "null"] },
+        "fontSize": { "type": "number", "exclusiveMinimum": 0 },
+        "fontWeight": { "type": ["string", "null"], "enum": ["normal", "bold", null] },
+        "baseline": { "type": ["number", "null"] },
+        "horizontalAlign": { "enum": ["left", "center", "right"] },
+        "verticalAlign": { "enum": ["top", "middle", "bottom"] }
+      },
+      "additionalProperties": true
+    },
+    "connectorSide": {
+      "enum": ["top", "right", "bottom", "left", "center"]
+    },
+    "connectorBinding": {
+      "type": "object",
+      "required": ["elementId"],
+      "properties": {
+        "elementId": { "type": "string", "minLength": 1 },
+        "side": { "$ref": "#/$defs/connectorSide" },
+        "anchor": { "$ref": "#/$defs/point" }
+      },
+      "additionalProperties": true
+    },
+    "arrowhead": {
+      "enum": ["none", "solid", "open", "diamond", "circle"]
+    },
+    "group": {
+      "type": "object",
+      "required": ["id"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "label": { "type": ["string", "null"] }
+      },
+      "additionalProperties": true
+    },
+    "elementBase": {
+      "type": "object",
+      "required": ["id"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "rotation": { "type": "number" },
+        "stroke": {
+          "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/stroke" }]
+        },
+        "fill": {
+          "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/fill" }]
+        },
+        "groupId": { "type": ["string", "null"] },
+        "meta": { "$comment": "Opaque, extension-owned JSON." }
+      },
+      "additionalProperties": true
+    },
+    "box": {
+      "type": "object",
+      "required": ["type", "id", "x", "y", "width", "height"],
+      "properties": {
+        "type": { "enum": ["rectangle", "ellipse"] },
+        "x": { "type": "number" },
+        "y": { "type": "number" },
+        "width": { "type": "number" },
+        "height": { "type": "number" },
+        "text": {
+          "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/textStyle" }]
+        }
+      }
+    },
+    "line": {
+      "type": "object",
+      "required": ["type", "id", "points"],
+      "properties": {
+        "type": { "const": "line" },
+        "points": {
+          "type": "array",
+          "prefixItems": [
+            { "$ref": "#/$defs/point" },
+            { "$ref": "#/$defs/point" }
+          ],
+          "minItems": 2,
+          "maxItems": 2,
+          "items": false
+        },
+        "startBinding": {
+          "oneOf": [
+            { "type": "null" },
+            { "$ref": "#/$defs/connectorBinding" }
+          ]
+        },
+        "endBinding": {
+          "oneOf": [
+            { "type": "null" },
+            { "$ref": "#/$defs/connectorBinding" }
+          ]
+        },
+        "startArrowhead": { "$ref": "#/$defs/arrowhead" },
+        "endArrowhead": { "$ref": "#/$defs/arrowhead" },
+        "text": {
+          "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/textStyle" }]
+        }
+      }
+    },
+    "text": {
+      "type": "object",
+      "required": ["type", "id", "x", "y", "text"],
+      "properties": {
+        "type": { "const": "text" },
+        "x": { "type": "number" },
+        "y": { "type": "number" },
+        "width": { "type": "number" },
+        "height": { "type": "number" },
+        "text": { "type": "string" },
+        "fontFamily": { "type": ["string", "null"] },
+        "fontSize": { "type": "number", "exclusiveMinimum": 0 },
+        "fontWeight": { "type": ["string", "null"], "enum": ["normal", "bold", null] },
+        "baseline": { "type": ["number", "null"] },
+        "horizontalAlign": { "enum": ["left", "center", "right"] },
+        "verticalAlign": { "enum": ["top", "middle", "bottom"] }
+      }
+    },
+    "freehand": {
+      "type": "object",
+      "required": ["type", "id", "points"],
+      "properties": {
+        "type": { "const": "freehand" },
+        "points": {
+          "type": "array",
+          "minItems": 2,
+          "items": { "$ref": "#/$defs/point" }
+        },
+        "smooth": { "type": "boolean" }
+      }
+    },
+    "element": {
+      "description": "A board element, discriminated by `type`.",
+      "allOf": [
+        { "$ref": "#/$defs/elementBase" },
+        {
+          "oneOf": [
+            { "$ref": "#/$defs/box" },
+            { "$ref": "#/$defs/line" },
+            { "$ref": "#/$defs/text" },
+            { "$ref": "#/$defs/freehand" }
+          ]
+        }
+      ]
+    }
+  }
+}

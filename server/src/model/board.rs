@@ -131,7 +131,7 @@ pub struct Board {
 }
 
 fn default_schema() -> String {
-    "https://mori.example/schemas/board-v1.json".to_string()
+    "/schemas/board-v1.json".to_string()
 }
 
 fn default_title() -> String {

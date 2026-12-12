@@ -7,6 +7,10 @@
 *.db-journal
 *.db-wal
 
+# Local backups
+/backups/
+*.dump
+
 # Local environment (real secrets) — keep .env-example tracked
 .env
 .env.local
