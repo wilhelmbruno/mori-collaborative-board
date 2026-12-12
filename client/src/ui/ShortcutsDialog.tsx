@@ -65,6 +65,9 @@ export function ShortcutsDialog({ open, onOpenChange, tools }: ShortcutsDialogPr
               <Row keys={['Drag', 'empty space']}>Marquee select</Row>
               <Row keys={['Shift', 'drag']}>Constrain the move to 45° steps</Row>
               <Row keys={[alt, 'drag']}>Duplicate instead of moving</Row>
+              <Row keys={['Q', 'drag']}>Rotate the selection about its centre</Row>
+              <Row keys={['Shift', 'Q', 'drag']}>Snap the rotation to 15°</Row>
+              <Row keys={[alt, 'Q', 'drag']}>Duplicate and rotate the copy</Row>
               <Row keys={['Delete']}>Delete (also Backspace)</Row>
               <Row keys={['G']}>Group / ungroup</Row>
               <Row keys={['+']}>Bring to front</Row>

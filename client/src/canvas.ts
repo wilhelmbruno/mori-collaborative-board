@@ -73,47 +73,58 @@ function attachmentPoint(
   anchor?: Point,
 ): Point {
   const bounds = elementBounds(target);
+  const cx = bounds.x + bounds.width / 2;
+  const cy = bounds.y + bounds.height / 2;
+  const centre = { x: cx, y: cy };
+  const rad = isRotatable(target) ? rotationRad(target) : 0;
+  // Aim in the target's own frame, then rotate the landing point back out, so a
+  // bound end stays on the rotated outline instead of the unrotated one.
+  const aim = rad === 0 ? toward : rotatePoint(toward, centre, -rad);
+
+  let local: Point;
   if (anchor) {
-    return {
+    local = {
       x: bounds.x + clamp01(anchor.x) * bounds.width,
       y: bounds.y + clamp01(anchor.y) * bounds.height,
     };
+  } else {
+    switch (side) {
+      case 'top':
+        local = { x: cx, y: bounds.y };
+        break;
+      case 'right':
+        local = { x: bounds.x + bounds.width, y: cy };
+        break;
+      case 'bottom':
+        local = { x: cx, y: bounds.y + bounds.height };
+        break;
+      case 'left':
+        local = { x: bounds.x, y: cy };
+        break;
+      default: {
+        const dx = aim.x - cx;
+        const dy = aim.y - cy;
+        if (dx === 0 && dy === 0) {
+          local = { x: cx, y: cy };
+        } else if (target.type === 'ellipse') {
+          const rx = Math.max(bounds.width / 2, 0.01);
+          const ry = Math.max(bounds.height / 2, 0.01);
+          const scale = 1 / Math.hypot(dx / rx, dy / ry);
+          local = { x: cx + dx * scale, y: cy + dy * scale };
+        } else {
+          // Boxes (and text): stop at whichever edge the direction reaches first.
+          const hw = Math.max(bounds.width / 2, 0.01);
+          const hh = Math.max(bounds.height / 2, 0.01);
+          const tx = dx === 0 ? Number.POSITIVE_INFINITY : hw / Math.abs(dx);
+          const ty = dy === 0 ? Number.POSITIVE_INFINITY : hh / Math.abs(dy);
+          const scale = Math.min(tx, ty);
+          local = { x: cx + dx * scale, y: cy + dy * scale };
+        }
+      }
+    }
   }
 
-  const cx = bounds.x + bounds.width / 2;
-  const cy = bounds.y + bounds.height / 2;
-
-  switch (side) {
-    case 'top':
-      return { x: cx, y: bounds.y };
-    case 'right':
-      return { x: bounds.x + bounds.width, y: cy };
-    case 'bottom':
-      return { x: cx, y: bounds.y + bounds.height };
-    case 'left':
-      return { x: bounds.x, y: cy };
-    default:
-      break;
-  }
-
-  const dx = toward.x - cx;
-  const dy = toward.y - cy;
-  if (dx === 0 && dy === 0) return { x: cx, y: cy };
-
-  if (target.type === 'ellipse') {
-    const rx = Math.max(bounds.width / 2, 0.01);
-    const ry = Math.max(bounds.height / 2, 0.01);
-    const scale = 1 / Math.hypot(dx / rx, dy / ry);
-    return { x: cx + dx * scale, y: cy + dy * scale };
-  }
-
-  // Boxes (and text): stop at whichever edge the direction reaches first.
-  const hw = Math.max(bounds.width / 2, 0.01);
-  const hh = Math.max(bounds.height / 2, 0.01);
-  const tx = dx === 0 ? Number.POSITIVE_INFINITY : hw / Math.abs(dx);
-  const ty = dy === 0 ? Number.POSITIVE_INFINITY : hh / Math.abs(dy);
-  const scale = Math.min(tx, ty);
-  return { x: cx + dx * scale, y: cy + dy * scale };
+  return rad === 0 ? local : rotatePoint(local, centre, rad);
 }
 
 /** A spot on an element's outline, in normalized target coordinates. */
@@ -137,14 +148,18 @@ function nearestBoundary(target: Element, point: Point): BoundaryHit {
   const bounds = elementBounds(target);
   const cx = bounds.x + bounds.width / 2;
   const cy = bounds.y + bounds.height / 2;
-  const nx = bounds.width === 0 ? 0.5 : clamp01((point.x - bounds.x) / bounds.width);
-  const ny = bounds.height === 0 ? 0.5 : clamp01((point.y - bounds.y) / bounds.height);
+  const rad = isRotatable(target) ? rotationRad(target) : 0;
+  // Work in the target's own frame; rotation is an isometry, so the returned
+  // distance is still correct in board units.
+  const p = rad === 0 ? point : rotatePoint(point, { x: cx, y: cy }, -rad);
+  const nx = bounds.width === 0 ? 0.5 : clamp01((p.x - bounds.x) / bounds.width);
+  const ny = bounds.height === 0 ? 0.5 : clamp01((p.y - bounds.y) / bounds.height);
 
   if (target.type === 'ellipse') {
     const rx = Math.max(bounds.width / 2, 0.01);
     const ry = Math.max(bounds.height / 2, 0.01);
-    const dx = point.x - cx;
-    const dy = point.y - cy;
+    const dx = p.x - cx;
+    const dy = p.y - cy;
     if (dx !== 0 || dy !== 0) {
       const scale = 1 / Math.hypot(dx / rx, dy / ry);
       const px = cx + dx * scale;
@@ -163,23 +178,23 @@ function nearestBoundary(target: Element, point: Point): BoundaryHit {
           x: bounds.width === 0 ? 0.5 : clamp01((px - bounds.x) / bounds.width),
           y: bounds.height === 0 ? 0.5 : clamp01((py - bounds.y) / bounds.height),
         },
-        distance: Math.hypot(point.x - px, point.y - py),
+        distance: Math.hypot(p.x - px, p.y - py),
       };
     }
   }
 
   const candidates: BoundaryHit[] = [
-    { side: 'top', anchor: { x: nx, y: 0 }, distance: Math.abs(point.y - bounds.y) },
+    { side: 'top', anchor: { x: nx, y: 0 }, distance: Math.abs(p.y - bounds.y) },
     {
       side: 'bottom',
       anchor: { x: nx, y: 1 },
-      distance: Math.abs(point.y - (bounds.y + bounds.height)),
+      distance: Math.abs(p.y - (bounds.y + bounds.height)),
     },
-    { side: 'left', anchor: { x: 0, y: ny }, distance: Math.abs(point.x - bounds.x) },
+    { side: 'left', anchor: { x: 0, y: ny }, distance: Math.abs(p.x - bounds.x) },
     {
       side: 'right',
       anchor: { x: 1, y: ny },
-      distance: Math.abs(point.x - (bounds.x + bounds.width)),
+      distance: Math.abs(p.x - (bounds.x + bounds.width)),
     },
   ];
   let best = candidates[0]!;
@@ -474,7 +489,7 @@ export interface CanvasHandlers {
   onViewportChange?: (viewport: Point) => void;
 }
 
-type Mode = 'idle' | 'draw' | 'move' | 'marquee' | 'resize' | 'pan' | 'custom';
+type Mode = 'idle' | 'draw' | 'move' | 'marquee' | 'resize' | 'rotate' | 'pan' | 'custom';
 type Handle = 'nw' | 'n' | 'ne' | 'e' | 'se' | 's' | 'sw' | 'w';
 
 interface HandleSpec {
@@ -584,6 +599,61 @@ function elementBounds(element: Element): DragRect {
   }
 }
 
+/** True for the elements that rotate about their own centre. Connectors are
+ * defined by their points, so they follow a rotated target rather than rotate. */
+function isRotatable(element: Element): boolean {
+  return element.type === 'rectangle' || element.type === 'ellipse' || element.type === 'text';
+}
+
+/** An element's rotation in radians (the model stores degrees, clockwise). */
+function rotationRad(element: Element): number {
+  return ((element.rotation ?? 0) * Math.PI) / 180;
+}
+
+/** Rotate `point` around `centre` by `radians` (clockwise in screen space). */
+function rotatePoint(point: Point, centre: Point, radians: number): Point {
+  if (radians === 0) return { ...point };
+  const cos = Math.cos(radians);
+  const sin = Math.sin(radians);
+  const dx = point.x - centre.x;
+  const dy = point.y - centre.y;
+  return {
+    x: centre.x + dx * cos - dy * sin,
+    y: centre.y + dx * sin + dy * cos,
+  };
+}
+
+/** The centre an element rotates about (its own, unrotated, bounds centre). */
+function elementCentre(element: Element): Point {
+  const b = elementBounds(element);
+  return { x: b.x + b.width / 2, y: b.y + b.height / 2 };
+}
+
+/** Normalise degrees into `[0, 360)`. */
+function normaliseDegrees(degrees: number): number {
+  return ((degrees % 360) + 360) % 360;
+}
+
+/**
+ * Axis-aligned bounds of an element as it appears on the board, i.e. the box
+ * around its rotated outline. `elementBounds` stays local so rendering, labels
+ * and resizing keep working in the element's own frame.
+ */
+function worldBounds(element: Element): DragRect {
+  const local = elementBounds(element);
+  const rad = isRotatable(element) ? rotationRad(element) : 0;
+  if (rad === 0) return local;
+  const centre = elementCentre(element);
+  return bbox(
+    [
+      { x: local.x, y: local.y },
+      { x: local.x + local.width, y: local.y },
+      { x: local.x + local.width, y: local.y + local.height },
+      { x: local.x, y: local.y + local.height },
+    ].map((corner) => rotatePoint(corner, centre, rad)),
+  );
+}
+
 /** Union bounding box of several elements. */
 function unionBounds(elements: Element[]): DragRect | null {
   if (elements.length === 0) return null;
@@ -592,7 +662,7 @@ function unionBounds(elements: Element[]): DragRect | null {
   let maxX = -Infinity;
   let maxY = -Infinity;
   for (const element of elements) {
-    const b = elementBounds(element);
+    const b = worldBounds(element);
     minX = Math.min(minX, b.x);
     minY = Math.min(minY, b.y);
     maxX = Math.max(maxX, b.x + b.width);
@@ -602,7 +672,7 @@ function unionBounds(elements: Element[]): DragRect | null {
 }
 
 function intersects(rect: DragRect, element: Element): boolean {
-  const b = elementBounds(element);
+  const b = worldBounds(element);
   return (
     b.x < rect.x + rect.width &&
     b.x + b.width > rect.x &&
@@ -935,6 +1005,15 @@ export class BoardCanvas {
   private resizeLineId: string | null = null;
   private resizeLineIndex: 0 | 1 | null = null;
 
+  /** `Q` is held: dragging rotates the selection instead of moving it. */
+  private qHeld = false;
+  /** The point the rotate gesture measures angles about (selection centre). */
+  private rotateCentre: Point | null = null;
+  /** Pointer angle at gesture start; `null` until the pointer leaves the centre. */
+  private rotateStartAngle: number | null = null;
+  /** Whether the current rotate gesture changed anything worth persisting. */
+  private rotateChanged = false;
+
   constructor(private readonly handlers: CanvasHandlers) {
     this.canvas = document.createElement('canvas');
     this.canvas.style.cssText = 'display:block;width:100vw;height:100vh';
@@ -952,6 +1031,9 @@ export class BoardCanvas {
     window.addEventListener('mousemove', this.onMove);
     window.addEventListener('mouseup', this.onUp);
     window.addEventListener('keydown', this.onKey);
+    window.addEventListener('keyup', this.onKeyUp);
+    // A lost keyup (window blur, app switch) must not leave Q "stuck" on.
+    window.addEventListener('blur', this.onBlur);
     this.canvas.addEventListener('contextmenu', this.onContextMenu);
     this.canvas.addEventListener('dblclick', this.onDoubleClick);
   }
@@ -1276,8 +1358,12 @@ export class BoardCanvas {
 
   /** Which anchor handle (if any) a board point is over on the given element. */
   private anchorSideAt(target: Element, point: Point): ConnectorSide | undefined {
-    for (const anchor of anchorPositions(elementBounds(target))) {
-      if (distance(anchor.position, point) <= ANCHOR_HIT) return anchor.side;
+    const bounds = elementBounds(target);
+    const rad = isRotatable(target) ? rotationRad(target) : 0;
+    const centre = { x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2 };
+    for (const anchor of anchorPositions(bounds)) {
+      const position = rad === 0 ? anchor.position : rotatePoint(anchor.position, centre, rad);
+      if (distance(position, point) <= ANCHOR_HIT) return anchor.side;
     }
     return undefined;
   }
@@ -1440,6 +1526,13 @@ export class BoardCanvas {
     ) {
       return;
     }
+    // `Q` is a held modifier for rotating, not a shortcut on its own. Match the
+    // physical key (`event.code`) because macOS Option composes letters, so
+    // `Option+Q` yields `œ` and `event.key` would miss it.
+    if (event.code === 'KeyQ' && !event.metaKey && !event.ctrlKey) {
+      this.qHeld = true;
+      return;
+    }
     // Clipboard shortcuts (and avoid treating modified keys as tool shortcuts).
     if (event.metaKey || event.ctrlKey || event.altKey) {
       const key = event.key.toLowerCase();
@@ -1515,6 +1608,14 @@ export class BoardCanvas {
         this.commitCheckpoint();
       }
     }
+  };
+
+  private onKeyUp = (event: KeyboardEvent): void => {
+    if (event.code === 'KeyQ') this.qHeld = false;
+  };
+
+  private onBlur = (): void => {
+    this.qHeld = false;
   };
 
   private toggleGroup(): void {
@@ -2044,16 +2145,22 @@ export class BoardCanvas {
 
     if (this.selected.has(hit.id)) {
       this.checkpoint();
-      this.mode = 'move';
       this.start = point;
       this.current = point;
-      // Alt-drag duplicates instead of moving the originals; the clones are
-      // created on the first move, so an Alt-click stays a no-op.
-      this.pendingDuplicate = event.altKey;
       this.appliedDelta = { x: 0, y: 0 };
       this.dragOrigin.clear();
       for (const element of this.board.elements) {
         if (this.selected.has(element.id)) this.dragOrigin.set(element.id, element);
+      }
+      // `Q` held: rotate the selection instead of moving it. Lines are left
+      // alone, but their endpoints reflow against rotated targets.
+      if (this.qHeld && this.selectedElements().some(isRotatable)) {
+        this.beginRotate(point, event.altKey);
+      } else {
+        this.mode = 'move';
+        // Alt-drag duplicates instead of moving the originals; the clones are
+        // created on the first move, so an Alt-click stays a no-op.
+        this.pendingDuplicate = event.altKey;
       }
     }
     this.render();
@@ -2099,6 +2206,7 @@ export class BoardCanvas {
       this.anchorPreview = resolved.targetId ? resolved.to : null;
     }
     if (this.mode === 'move') this.applyMove(point, event.shiftKey);
+    else if (this.mode === 'rotate') this.applyRotate(point, event.shiftKey);
     else if (this.mode === 'resize') this.applyResize(point, event.shiftKey);
     this.render();
   };
@@ -2106,8 +2214,10 @@ export class BoardCanvas {
   private onUp = (event: MouseEvent): void => {
     const moved =
       this.mode === 'move' && (this.appliedDelta.x !== 0 || this.appliedDelta.y !== 0);
+    const rotated = this.mode === 'rotate' && this.rotateChanged;
     if (this.mode === 'draw') this.finishDraw();
     else if (this.mode === 'move') this.finishMove();
+    else if (this.mode === 'rotate') this.finishRotate();
     else if (this.mode === 'marquee') this.finishMarquee();
     else if (this.mode === 'resize') this.finishResize();
     else if (this.mode === 'pan') this.finishPan();
@@ -2118,14 +2228,18 @@ export class BoardCanvas {
       );
     }
 
-    // A Shift-click that never moved is a selection toggle; a Shift-drag was a
-    // constrained move instead, so the element stays selected.
-    if (this.pendingShiftDeselect && !moved) {
+    // A Shift-click that never moved (or rotated) is a selection toggle; a
+    // Shift-drag was a constrained move or rotation instead, so the element
+    // stays selected.
+    if (this.pendingShiftDeselect && !moved && !rotated) {
       for (const id of this.pendingShiftDeselect) this.selected.delete(id);
     }
     this.pendingShiftDeselect = null;
     this.pendingDuplicate = false;
     this.appliedDelta = { x: 0, y: 0 };
+    this.rotateCentre = null;
+    this.rotateStartAngle = null;
+    this.rotateChanged = false;
 
     this.commitCheckpoint();
     this.anchorTargetId = null;
@@ -2216,6 +2330,74 @@ export class BoardCanvas {
       if (element) moved.push(element);
     }
     if (moved.length > 0) this.handlers.onUpdate(this.withAttached(moved));
+  }
+
+  /** Start a `Q`+drag rotation about the selection's centre. */
+  private beginRotate(point: Point, duplicate: boolean): void {
+    const bounds = unionBounds(this.selectedElements());
+    if (!bounds) return;
+    const centre = { x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2 };
+    this.mode = 'rotate';
+    this.rotateCentre = centre;
+    // Clicking the exact centre has no defined angle; defer until the pointer
+    // leaves it, so the first small movement does not jump the selection.
+    this.rotateStartAngle =
+      distance(point, centre) < 0.5
+        ? null
+        : Math.atan2(point.y - centre.y, point.x - centre.x);
+    this.rotateChanged = false;
+    this.pendingDuplicate = duplicate;
+  }
+
+  /**
+   * Rotate the selection by the pointer's angular travel around its centre. The
+   * same delta is applied to each element about its own centre (multi-selection
+   * elements rotate in place, not around a shared pivot), and connectors reflow
+   * so attached ends meet the rotated outline.
+   */
+  private applyRotate(point: Point, constrain: boolean): void {
+    const centre = this.rotateCentre;
+    if (!centre) return;
+    const angle = Math.atan2(point.y - centre.y, point.x - centre.x);
+    if (this.rotateStartAngle === null) {
+      this.rotateStartAngle = angle;
+      return;
+    }
+
+    // Keep the delta in (-π, π] so crossing the ±π seam does not spin wildly.
+    let delta = Math.atan2(
+      Math.sin(angle - this.rotateStartAngle),
+      Math.cos(angle - this.rotateStartAngle),
+    );
+    if (constrain) {
+      const step = Math.PI / 12; // 15°
+      delta = Math.round(delta / step) * step;
+    }
+
+    if (this.pendingDuplicate && delta !== 0) this.duplicateSelection();
+
+    const degrees = (delta * 180) / Math.PI;
+    for (const [id, origin] of this.dragOrigin) {
+      if (!isRotatable(origin)) continue;
+      const index = this.board.elements.findIndex((e) => e.id === id);
+      if (index < 0) continue;
+      this.board.elements[index] = {
+        ...origin,
+        rotation: normaliseDegrees((origin.rotation ?? 0) + degrees),
+      };
+    }
+    if (delta !== 0) this.rotateChanged = true;
+    this.reflowConnectors();
+  }
+
+  private finishRotate(): void {
+    if (!this.rotateChanged) return;
+    const rotated: Element[] = [];
+    for (const id of this.dragOrigin.keys()) {
+      const element = this.board.elements.find((e) => e.id === id);
+      if (element && isRotatable(element)) rotated.push(element);
+    }
+    if (rotated.length > 0) this.handlers.onUpdate(this.withAttached(rotated));
   }
 
   private finishMarquee(): void {
@@ -2352,6 +2534,11 @@ export class BoardCanvas {
   /** Handles for the current selection: line endpoints, or box corners/edges. */
   private currentHandles(): HandleSpec[] {
     const elements = this.selectedElements();
+    // Resizing happens in the element's own (unrotated) frame; a rotated
+    // selection must be straightened first, so hide the handles meanwhile.
+    if (elements.some((element) => isRotatable(element) && (element.rotation ?? 0) !== 0)) {
+      return [];
+    }
     if (elements.length === 1) {
       const only = elements[0];
       if (only && only.type === 'line') {
@@ -2383,7 +2570,16 @@ export class BoardCanvas {
 
   private updateCursor(point: Point): void {
     const handle = this.hitHandle(point);
-    this.canvas.style.cursor = handle ? handle.cursor : this.cursorFor(this.tool);
+    if (handle) {
+      this.canvas.style.cursor = handle.cursor;
+      return;
+    }
+    // `Q` turns the next drag on an element into a rotation.
+    if (this.qHeld && this.hitTest(point)) {
+      this.canvas.style.cursor = 'grab';
+      return;
+    }
+    this.canvas.style.cursor = this.cursorFor(this.tool);
   }
 
   private groupOf(element: Element): string[] {
@@ -2429,7 +2625,16 @@ export class BoardCanvas {
     ctx.setLineDash([]);
     for (const element of elements) {
       const b = elementBounds(element);
+      const rad = isRotatable(element) ? rotationRad(element) : 0;
+      ctx.save();
+      if (rad !== 0) {
+        const centre = elementCentre(element);
+        ctx.translate(centre.x, centre.y);
+        ctx.rotate(rad);
+        ctx.translate(-centre.x, -centre.y);
+      }
       ctx.strokeRect(b.x - 2, b.y - 2, b.width + 4, b.height + 4);
+      ctx.restore();
     }
     ctx.restore();
   }
@@ -2463,8 +2668,15 @@ export class BoardCanvas {
 
     const bounds = elementBounds(target);
     const hovered = this.anchorSideAt(target, this.current);
+    const rad = isRotatable(target) ? rotationRad(target) : 0;
     const { ctx } = this;
     ctx.save();
+    if (rad !== 0) {
+      const centre = elementCentre(target);
+      ctx.translate(centre.x, centre.y);
+      ctx.rotate(rad);
+      ctx.translate(-centre.x, -centre.y);
+    }
 
     // Highlight the drop target, then its handles.
     ctx.fillStyle = SELECTION_FILL[this.canvasTheme];
@@ -2501,16 +2713,18 @@ export class BoardCanvas {
       ctx.lineWidth = 1.5;
       ctx.stroke();
     }
+    ctx.restore();
 
-    // Where the endpoint will land if released now.
+    // Where the endpoint will land if released now (a board-space point).
     if (this.anchorPreview) {
+      ctx.save();
       ctx.beginPath();
       ctx.arc(this.anchorPreview.x, this.anchorPreview.y, ANCHOR_RADIUS + 3, 0, Math.PI * 2);
       ctx.strokeStyle = SELECTION_COLOR[this.canvasTheme];
       ctx.lineWidth = 1.5;
       ctx.stroke();
+      ctx.restore();
     }
-    ctx.restore();
   }
 
   private drawPreview(): void {
@@ -2570,6 +2784,15 @@ export class BoardCanvas {
   private draw(element: Element): void {
     const ctx = this.ctx;
     ctx.save();
+    // Rotate the shape (and its label) about its own centre. Connectors carry
+    // their geometry in `points`, so they are never rotated this way.
+    const rad = isRotatable(element) ? rotationRad(element) : 0;
+    if (rad !== 0) {
+      const centre = elementCentre(element);
+      ctx.translate(centre.x, centre.y);
+      ctx.rotate(rad);
+      ctx.translate(-centre.x, -centre.y);
+    }
     switch (element.type) {
       case 'rectangle': {
         if (!this.drawExtensionShape(element)) {
@@ -2760,17 +2983,22 @@ export class BoardCanvas {
 function hitElement(element: Element, p: Point): boolean {
   switch (element.type) {
     case 'rectangle':
-    case 'ellipse': {
+    case 'ellipse':
+    case 'text': {
+      // Test in the element's own frame so a rotated box is hit where it is
+      // drawn, not where its unrotated bounds would be.
+      const local = isRotatable(element) ? rotatePoint(p, elementCentre(element), -rotationRad(element)) : p;
       const b = elementBounds(element);
-      return p.x >= b.x && p.x <= b.x + b.width && p.y >= b.y && p.y <= b.y + b.height;
+      return (
+        local.x >= b.x &&
+        local.x <= b.x + b.width &&
+        local.y >= b.y &&
+        local.y <= b.y + b.height
+      );
     }
     case 'line': {
       const [a, b] = element.points;
       return distanceToSegment(p, a, b) <= 6;
-    }
-    case 'text': {
-      const b = elementBounds(element);
-      return p.x >= b.x && p.x <= b.x + b.width && p.y >= b.y && p.y <= b.y + b.height;
     }
     case 'freehand':
       return false;
