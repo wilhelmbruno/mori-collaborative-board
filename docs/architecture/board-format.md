@@ -54,7 +54,13 @@ All elements share a base shape:
 
 - `id` — unique stable id within the board (string).
 - `type` — one of the discriminators below.
-- `rotation` — degrees, clockwise (default `0`).
+- `rotation` — degrees, clockwise (default `0`). Rotation is about the
+  element's own bounding-box centre and applies to `rectangle`, `ellipse` and
+  `text`. A `line`'s geometry is its `points`, so it is never rotated itself; a
+  connector bound to a rotated shape resolves its endpoint against the rotated
+  outline, so the attached end stays on the shape. Rotation is presentation over
+  local geometry: `x`/`y`/`width`/`height` remain the unrotated box, which keeps
+  resizing and labels working in the element's own frame.
 - `stroke`, `fill` — style objects above.
 - `text` — optional embedded label (see Text below) or `null`.
 - `groupId` — optional group membership (see Grouping and z-order).

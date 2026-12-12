@@ -10,6 +10,18 @@ patch releases are additive or fixes.
 
 ## [Unreleased]
 
+### Added
+
+- **Element rotation.** Hold **Q** and drag to rotate rectangles, ellipses and
+  text about their own centre; **Shift** snaps the angle to 15° and
+  **Alt/Option** duplicates the selection while rotating. Multi-selections
+  rotate each element in place, rotated elements show a rotated selection frame
+  (resize handles are hidden until the rotation is cleared), picking follows the
+  rotated outline, and connectors attached to a rotated shape reflow to meet it.
+  The `rotation` field was already persisted by the server and understood by the
+  draw.io/Excalidraw exporters; the client now draws and edits it. Listed in the
+  in-app Shortcuts dialog.
+
 ## [0.4.2] — 2026-12-11
 
 ### Added
