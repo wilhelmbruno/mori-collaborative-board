@@ -41,10 +41,11 @@ and `make sbom`.
   and the full suite; never bundled into a release cut.
 - **Toolchains are pinned:** Rust `1.100.0` (`rust-toolchain.toml`), Node 22
   (`.nvmrc`, matching the Docker build stage), and the Docker base images.
-- **Deferred majors as of 0.6.1:** React 19, Tailwind 4, Vite 8 (which also
-  clears the dev-only esbuild advisory), TypeScript 7,
-  `@vitejs/plugin-react` 6, and `lucide-react` 1. Plan these as a separate,
-  tested upgrade pass.
+- **Landed:** Vite 8 (Rolldown) and `@vitejs/plugin-react` 6; this also clears
+  the dev-only esbuild advisory — `npm audit` is clean.
+- **Deferred majors:** React 19 / `@types/react` 19, Tailwind 4,
+  `tailwind-merge` 3, TypeScript 7, and `lucide-react` 1. Plan these as a
+  separate, tested upgrade pass.
 - **Automate later:** add Renovate when the CI host is chosen — grouped
   patch/minor updates, majors separate, auto-merge only after `make verify`.
 

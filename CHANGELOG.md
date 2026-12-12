@@ -17,10 +17,12 @@ patch releases are additive or fixes.
   pinned Rust `1.100.0` (`rust-toolchain.toml`) and Node 22 (`.nvmrc`), and
   refreshed within-semver dependencies for Cargo, the client, and the MCP
   adapter. `make verify` covers formatting, clippy, typecheck, unit tests and
-  every end-to-end suite. Major upgrades (React 19, Tailwind 4, Vite 8,
-  TypeScript 7, `@vitejs/plugin-react` 6, `lucide-react` 1) are deliberately
-  deferred; `npm audit` still reports the dev-only esbuild advisory until the
-  Vite 8 migration.
+  every end-to-end suite. Major upgrades (React 19, Tailwind 4, TypeScript 7,
+  `lucide-react` 1, `tailwind-merge` 3) remain deliberate follow-ups.
+- **Vite 8 migration.** The client build now uses Vite 8 (Rolldown) with
+  `@vitejs/plugin-react` 6. The bundle is slightly smaller, the build is
+  faster, and `npm audit` is clean — the dev-only esbuild advisory is gone.
+  Verified with the full suite and a Node 22 container build.
 
 ## [0.6.1] — 2026-12-12
 
