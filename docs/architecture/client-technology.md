@@ -7,8 +7,8 @@ Status: **Accepted** (see `../decisions/` for the corresponding ADR).
 Use a **TypeScript single-page application** with:
 
 - **Canvas rendering:** HTML `<canvas>` with the **Canvas 2D API**, kept as **vanilla, imperative TypeScript** for the initial phase (WebGL/WebGPU can be introduced later if rendering needs GPU acceleration). The drawing surface and real-time path stay outside React.
-- **Tooling:** [**Vite**](https://vitejs.dev/) for dev server, bundling, and production build.
-- **UI chrome:** **React + Tailwind CSS + [shadcn/ui](https://ui.shadcn.com/)** for toolbars, dialogs, panels, and settings (see ADR-0006). React is confined to low-frequency chrome; it never re-renders during drawing.
+- **Tooling:** [**Vite 8**](https://vitejs.dev/) (Rolldown) for the dev server, bundling, and production build.
+- **UI chrome:** **React 19 + Tailwind CSS 4 + [shadcn/ui](https://ui.shadcn.com/)** for toolbars, dialogs, panels, and settings (see ADR-0006). The theme is CSS-first (`@theme` in `index.css`, Tailwind's Vite plugin). React is confined to low-frequency chrome; it never re-renders during drawing.
 - **Rendering the board model:** a typed in-memory scene graph that mirrors the wire protocol's objects 1:1, keeping client state predictable and cheap to reconcile.
 - **Real-time transport:** native `WebSocket`, speaking the custom wire protocol directly (no heavy framework layer).
 
