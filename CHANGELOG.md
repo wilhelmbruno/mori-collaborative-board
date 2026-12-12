@@ -10,6 +10,16 @@ patch releases are additive or fixes.
 
 ## [Unreleased]
 
+### Added
+
+- **Batched agent edits.** A new additive `batch` edit applies several edits as
+  one atomic operation: one WebSocket frame, one server persist, one revision and
+  one `APPLY`. The MCP adapter now sends a multi-element tool call (diagram
+  writes, `add_elements`, moves/aligns and their connector reflow) as a single
+  batch, so peers never see a half-applied call and a human's Cmd/Ctrl+Z takes
+  the whole agent action back in one step. Batches are capped at 512 primitive
+  edits; nested batches count toward the cap. No protocol version bump.
+
 ## [0.5.0] — 2026-12-12
 
 ### Added

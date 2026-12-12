@@ -198,8 +198,6 @@ shapes and connectors — **not** text labels, which are the hardest part.
 
 These are being tracked as current work, not deferred:
 
-- **Batched agent edits** — one frame/transaction per multi-element agent call,
-  applied atomically, as one undo step.
 - **Per-edit attribution and audit** — record which token/user produced each edit.
 - **Agent token rate limiting.**
 - **Backup/restore and retention** for board snapshots.

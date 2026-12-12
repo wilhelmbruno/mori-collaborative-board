@@ -8,7 +8,7 @@
  * stays truthful even when no browser is open to heal it.
  */
 
-import type { Board, ElementRecord } from './moriClient.js';
+import type { ElementRecord } from './moriClient.js';
 
 export type ConnectorSide = 'top' | 'right' | 'bottom' | 'left' | 'center';
 
@@ -30,6 +30,27 @@ function clamp01(value: number): number {
 
 function number(value: unknown, fallback = 0): number {
   return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
+}
+
+/** Shapes that rotate about their own centre; connectors carry geometry in points. */
+function isRotatable(element: ElementRecord): boolean {
+  return element.type === 'rectangle' || element.type === 'ellipse' || element.type === 'text';
+}
+
+function rotationRad(element: ElementRecord): number {
+  return (number(element.rotation) * Math.PI) / 180;
+}
+
+function rotatePoint(point: Point, centre: Point, radians: number): Point {
+  if (radians === 0) return { ...point };
+  const cos = Math.cos(radians);
+  const sin = Math.sin(radians);
+  const dx = point.x - centre.x;
+  const dy = point.y - centre.y;
+  return {
+    x: centre.x + dx * cos - dy * sin,
+    y: centre.y + dx * sin + dy * cos,
+  };
 }
 
 /** Approximate bounds. Text is estimated — the adapter cannot measure fonts. */
@@ -86,43 +107,57 @@ export function attachmentPoint(
 ): Point | null {
   const bounds = elementBounds(target);
   if (!bounds) return null;
+  const cx = bounds.x + bounds.width / 2;
+  const cy = bounds.y + bounds.height / 2;
+  const centre = { x: cx, y: cy };
+  const rad = isRotatable(target) ? rotationRad(target) : 0;
+  // Aim in the target's own frame, then rotate the landing point back out, so a
+  // bound end stays on the rotated outline.
+  const aim = rad === 0 ? toward : rotatePoint(toward, centre, -rad);
+
+  let local: Point;
   if (anchor) {
-    return {
+    local = {
       x: bounds.x + clamp01(number(anchor.x)) * bounds.width,
       y: bounds.y + clamp01(number(anchor.y)) * bounds.height,
     };
+  } else {
+    switch (side) {
+      case 'top':
+        local = { x: cx, y: bounds.y };
+        break;
+      case 'right':
+        local = { x: bounds.x + bounds.width, y: cy };
+        break;
+      case 'bottom':
+        local = { x: cx, y: bounds.y + bounds.height };
+        break;
+      case 'left':
+        local = { x: bounds.x, y: cy };
+        break;
+      default: {
+        const dx = aim.x - cx;
+        const dy = aim.y - cy;
+        if (dx === 0 && dy === 0) {
+          local = { x: cx, y: cy };
+        } else if (target.type === 'ellipse') {
+          const rx = Math.max(bounds.width / 2, 0.01);
+          const ry = Math.max(bounds.height / 2, 0.01);
+          const scale = 1 / Math.hypot(dx / rx, dy / ry);
+          local = { x: cx + dx * scale, y: cy + dy * scale };
+        } else {
+          const hw = Math.max(bounds.width / 2, 0.01);
+          const hh = Math.max(bounds.height / 2, 0.01);
+          const tx = dx === 0 ? Number.POSITIVE_INFINITY : hw / Math.abs(dx);
+          const ty = dy === 0 ? Number.POSITIVE_INFINITY : hh / Math.abs(dy);
+          const scale = Math.min(tx, ty);
+          local = { x: cx + dx * scale, y: cy + dy * scale };
+        }
+      }
+    }
   }
 
-  const cx = bounds.x + bounds.width / 2;
-  const cy = bounds.y + bounds.height / 2;
-  switch (side) {
-    case 'top':
-      return { x: cx, y: bounds.y };
-    case 'right':
-      return { x: bounds.x + bounds.width, y: cy };
-    case 'bottom':
-      return { x: cx, y: bounds.y + bounds.height };
-    case 'left':
-      return { x: bounds.x, y: cy };
-    default:
-      break;
-  }
-
-  const dx = toward.x - cx;
-  const dy = toward.y - cy;
-  if (dx === 0 && dy === 0) return { x: cx, y: cy };
-  if (target.type === 'ellipse') {
-    const rx = Math.max(bounds.width / 2, 0.01);
-    const ry = Math.max(bounds.height / 2, 0.01);
-    const scale = 1 / Math.hypot(dx / rx, dy / ry);
-    return { x: cx + dx * scale, y: cy + dy * scale };
-  }
-  const hw = Math.max(bounds.width / 2, 0.01);
-  const hh = Math.max(bounds.height / 2, 0.01);
-  const tx = dx === 0 ? Number.POSITIVE_INFINITY : hw / Math.abs(dx);
-  const ty = dy === 0 ? Number.POSITIVE_INFINITY : hh / Math.abs(dy);
-  const scale = Math.min(tx, ty);
-  return { x: cx + dx * scale, y: cy + dy * scale };
+  return rad === 0 ? local : rotatePoint(local, centre, rad);
 }
 
 /** Attach one end of a connector to `target` (`side` pins an edge, `anchor` a spot). */
@@ -189,7 +224,7 @@ function resolveConnector(
  * connectors that changed, so the caller can persist them. Endpoints whose
  * target vanished are detached.
  */
-export function reflowConnectors(board: Board): ElementRecord[] {
+export function reflowConnectors(board: { elements: ElementRecord[] }): ElementRecord[] {
   const byId = new Map(board.elements.map((element) => [element.id, element]));
   const changed: ElementRecord[] = [];
   board.elements = board.elements.map((element) => {

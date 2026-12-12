@@ -22,7 +22,7 @@ Boards are **personal by default**: only the owner sees a drawing until they exp
 - **Live collaboration** — server-authoritative edits over WebSocket, presence roster, and remote cursors.
 - **Invitation links** — signed, expiring links grant collaborator access; the owner can reset them.
 - **OIDC authentication** — target Entra ID, works with any compliant provider. No passwords stored.
-- **Agent integration (MCP)** — a stdio adapter lets an AI agent read and edit boards as the user, through the same authoritative edit path.
+- **Agent integration (MCP)** — a stdio adapter lets an AI agent read and edit boards as the user, through the same authoritative edit path; multi-element tool calls are sent as one atomic batch.
 - **Swappable storage** — SQLite for local development, PostgreSQL in production/Compose.
 - **Single container image** — static musl server + client bundle on `distroless/static`, targeting Kubernetes/OpenShift.
 

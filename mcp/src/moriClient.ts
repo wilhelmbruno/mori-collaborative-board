@@ -26,6 +26,7 @@ export interface Board {
 export type Edit =
   | { op: 'upsert_element'; element: ElementRecord }
   | { op: 'delete_element'; id: string }
+  | { op: 'batch'; edits: Edit[] }
   | { op: 'reorder'; ids: string[]; position: 'front' | 'back' }
   | { op: 'set_group'; ids: string[]; groupId: string | null };
 
@@ -99,6 +100,12 @@ function matchesEdit(actual: Edit, expected: Edit): boolean {
       return actual.op === 'upsert_element' && actual.element.id === expected.element.id;
     case 'delete_element':
       return actual.op === 'delete_element' && actual.id === expected.id;
+    case 'batch':
+      return (
+        actual.op === 'batch' &&
+        actual.edits.length === expected.edits.length &&
+        expected.edits.every((inner, index) => matchesEdit(actual.edits[index]!, inner))
+      );
     case 'reorder':
       return (
         actual.op === 'reorder' &&
@@ -321,6 +328,12 @@ export class MoriClient {
 
   async edit(boardId: string, edit: Edit): Promise<void> {
     return this.session(boardId).edit(edit);
+  }
+
+  /** Apply several edits atomically (one frame, one revision, one undo step). */
+  async batch(boardId: string, edits: Edit[]): Promise<void> {
+    if (edits.length === 0) return;
+    return this.session(boardId).edit({ op: 'batch', edits });
   }
 
   close(): void {

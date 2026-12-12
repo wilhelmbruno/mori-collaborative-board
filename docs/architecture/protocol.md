@@ -88,11 +88,20 @@ Edit operations (JSON payloads, discriminated by `op`):
 |---|---|---|
 | `upsert_element` | `element` | Insert, or replace by element id (idempotent). |
 | `delete_element` | `id` | Remove by id (idempotent). |
+| `batch` | `edits` | Apply several edits as one atomic operation: one revision, one `APPLY`, one undo step for a human. Edits apply in array order; an empty batch is a no-op. Used by the MCP adapter so a tool call that creates many elements is one frame. |
 | `reorder` | `ids`, `position` (`front`/`back`) | Move the ids to the end or start of the z-order. |
 | `set_order` | `ids` | Order the ids as given, each keeping a slot the listed ids already occupy. Unlisted ids (e.g. added by a peer) keep their position and relative order. Used by undo to restore stacking without a full document replace. |
 | `set_group` | `ids`, `groupId` (`null` clears) | Set or clear the group of the ids. |
 
 Every operation is idempotent so an echoed edit can be re-applied safely, and each is small enough to batch (§ Compactness notes).
+
+A `batch` is applied under the board lock, persisted **once**, and broadcast as a
+single `APPLY` whose `seq` advances by exactly one; peers never observe a
+half-applied batch. The server applies batches only after a successful write, so
+a failed persist leaves both memory and storage at the previous revision. A
+batch may not exceed 512 primitive edits (nested batches are counted
+recursively); larger batches are rejected. Batches are an additive `op` variant,
+so the protocol version does not change.
 
 `APPLY` carries `{ seq, edit, origin }`, where `origin` is `user` (a browser
 session) or `agent` (a connection authenticated with an API token — an agent,
@@ -123,7 +132,7 @@ Live cursors/presence are **ephemeral and fan-out-only**, deliberately separate 
 ## Compactness notes
 
 - Point-heavy objects (freehand strokes) use a **compact numeric-pair encoding** (flat `[x0,y0,x1,y1,...]`) rather than verbose `{x,y}` JSON objects. (Freehand is deferred — see `board-format.md` — but the compact encoding is reserved for when it arrives.)
-- Batched `EDIT` frames (multiple edits per WebSocket message) are allowed to cut per-message overhead.
+- Batched `EDIT` frames are expressed as a single `batch` edit (multiple edits per WebSocket message) to cut per-message overhead. The MCP adapter sends one batch per tool call, including any attached connectors it reflows.
 - Compression is opt-in via the `flags` byte; not enabled for the smallest messages where compression overhead dominates.
 
 ## Versioning policy

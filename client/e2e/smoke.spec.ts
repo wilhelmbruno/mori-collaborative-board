@@ -1104,6 +1104,31 @@ test('undo removes an agent edit', async ({ page }) => {
   }
 });
 
+test('a batched agent edit is one undo step', async ({ page }) => {
+  await page.goto('/?as=undo-agent-batch');
+  await expect(page.getByRole('button', { name: 'Rectangle' })).toBeVisible();
+
+  const agent = await connectAgent(page);
+  try {
+    // One logical agent action: two elements in a single atomic batch.
+    await agent.apply({
+      op: 'batch',
+      edits: [
+        { op: 'upsert_element', element: agentRect('agent-batch-a', 420, 320) },
+        { op: 'upsert_element', element: agentRect('agent-batch-b', 600, 320) },
+      ],
+    });
+    await expect.poll(async () => (await boardElements(page)).length).toBe(2);
+
+    await page.waitForTimeout(200);
+    // A single undo takes the whole batch back, not one element at a time.
+    await page.keyboard.press('Control+z');
+    await expect.poll(async () => (await boardElements(page)).length).toBe(0);
+  } finally {
+    agent.close();
+  }
+});
+
 test('undo takes back a newer agent edit before the user action', async ({ page }) => {
   await page.goto('/?as=undo-agent-order');
   const box = await canvasBox(page);

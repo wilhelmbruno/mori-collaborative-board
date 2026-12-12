@@ -235,6 +235,18 @@ The protocol's `Edit` enum supports structural changes in addition to element up
 
 Both are additive variants on the existing `op`-tagged `Edit` enum and require no protocol version bump.
 
+### Batched writes
+
+A multi-element tool call is sent as **one `batch` edit** (see `protocol.md`),
+not a stream of per-element `upsert_element` frames. The adapter computes any
+connector reflow against a local copy of the board and appends those updates to
+the same batch, so the whole call is:
+
+- one WebSocket message and one server persist;
+- one revision and one `APPLY` for peers;
+- **one undo step** for a human in the browser (agent edits are recorded per
+  `APPLY`).
+
 ## Non-goals
 
 - The agent is **not** a separate user with independent access; it borrows the user's identity and permissions.
@@ -249,7 +261,6 @@ Both are additive variants on the existing `op`-tagged `Edit` enum and require n
 
 ## Open questions
 
-- How aggressively to batch agent edits (a tool call may produce many elements) into one frame.
 - Audit log storage and retention (token id is recorded on creation; per-edit attribution is next).
-- Whether to offer the remote MCP endpoint in the initial phase.
+- Whether to offer the remote MCP endpoint in the initial phase (deferred past 1.0; see `../../BACKLOG.md`).
 - Rate-limiting policy for agent tokens.

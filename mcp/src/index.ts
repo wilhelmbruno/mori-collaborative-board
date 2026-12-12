@@ -22,7 +22,7 @@ import * as anchors from './anchors.js';
 import * as diagram from './diagram.js';
 import * as shapes from './elements.js';
 import { parseMermaid } from './mermaid.js';
-import { MoriClient, type Board, type ElementRecord } from './moriClient.js';
+import { MoriClient, type Board, type Edit, type ElementRecord } from './moriClient.js';
 import * as spatial from './spatial.js';
 
 function messageOf(error: unknown): string {
@@ -245,18 +245,41 @@ async function main(): Promise<void> {
     fillColor: z.string().optional().describe('CSS color or "transparent"'),
   };
 
-  /**
-   * Re-read the board and persist any connectors whose attached endpoints moved
-   * (or were detached by a delete). Keeps the stored geometry truthful even when
-   * no browser is open to reflow it.
-   */
-  const persistReflow = async (boardId: string): Promise<ElementRecord[]> => {
-    const board = await client.getBoard(boardId);
-    const changed = anchors.reflowConnectors(board);
-    for (const element of changed) {
-      await client.edit(boardId, { op: 'upsert_element', element });
+  /** Apply the geometry-changing edits to a local copy of the element list. */
+  const applyLocal = (elements: ElementRecord[], edit: Edit): void => {
+    if (edit.op === 'upsert_element') {
+      const index = elements.findIndex((element) => element.id === edit.element.id);
+      if (index >= 0) elements[index] = edit.element;
+      else elements.push(edit.element);
+    } else if (edit.op === 'delete_element') {
+      const index = elements.findIndex((element) => element.id === edit.id);
+      if (index >= 0) elements.splice(index, 1);
     }
-    return changed;
+  };
+
+  /**
+   * Send one atomic batch: the caller's edits plus any attached connectors whose
+   * endpoints they move (or detach). Reflowing a local copy keeps a whole tool
+   * call to one frame, one revision and one undo step for a human.
+   */
+  const commitEdits = async (
+    boardId: string,
+    elements: ElementRecord[],
+    edits: Edit[],
+  ): Promise<ElementRecord[]> => {
+    if (edits.length === 0) return [];
+    const next = elements.slice();
+    for (const edit of edits) applyLocal(next, edit);
+    const reflowed = anchors.reflowConnectors({ elements: next });
+    const batch =
+      reflowed.length > 0
+        ? [
+            ...edits,
+            ...reflowed.map((element) => ({ op: 'upsert_element' as const, element })),
+          ]
+        : edits;
+    await client.batch(boardId, batch);
+    return reflowed;
   };
 
   /**
@@ -346,12 +369,13 @@ async function main(): Promise<void> {
 
     const existing = new Map(board.elements.map((element) => [element.id as string, element]));
     const keep = new Set(result.elements.map((element) => element.id as string));
+    const edits: Edit[] = [];
 
     let removed = 0;
     for (const element of inGroup) {
       const id = element.id as string;
       if (keep.has(id) || !isDiagramElement(element)) continue;
-      await client.edit(boardId, { op: 'delete_element', id });
+      edits.push({ op: 'delete_element', id });
       removed += 1;
     }
 
@@ -368,10 +392,11 @@ async function main(): Promise<void> {
       const id = element.id as string;
       const current = existing.get(id);
       if (current && canonical(current) === canonical(element)) continue;
-      await client.edit(boardId, { op: 'upsert_element', element });
+      edits.push({ op: 'upsert_element', element });
       written += 1;
     }
 
+    await commitEdits(boardId, board.elements, edits);
     return { placement, result, removed, written };
   };
 
@@ -802,11 +827,15 @@ async function main(): Promise<void> {
           }
           seen.add(element.id);
         }
-        for (const element of args.elements) {
-          await client.edit(id, { op: 'upsert_element', element: element as ElementRecord });
-        }
-        // Resolve any bindings inside the batch and persist the geometry.
-        await persistReflow(id);
+        // Resolve bindings inside the batch and persist the geometry with it.
+        await commitEdits(
+          id,
+          board.elements,
+          args.elements.map((element) => ({
+            op: 'upsert_element' as const,
+            element: element as ElementRecord,
+          })),
+        );
         return { ids: args.elements.map((element) => element.id as string) };
       }),
   );
@@ -853,11 +882,11 @@ async function main(): Promise<void> {
         if (typeof element.id !== 'string' || typeof element.type !== 'string') {
           throw new Error('element must include string "id" and "type" fields');
         }
-        await requireElements(id, [element.id]);
-        await client.edit(id, { op: 'upsert_element', element });
         // Moving/resizing geometry reflows attached connectors. Replacing an
-        // element without its binding fields intentionally detaches them.
-        await persistReflow(id);
+        // element without its binding fields intentionally detaches them. The
+        // element and its reflowed connectors travel as one atomic batch.
+        const byId = await requireElements(id, [element.id]);
+        await commitEdits(id, [...byId.values()], [{ op: 'upsert_element', element }]);
         return { id: element.id };
       }),
   );
@@ -892,11 +921,10 @@ async function main(): Promise<void> {
     },
     async (args) =>
       run(async () => {
-        const board = client.resolveBoardId(args.boardId);
-        await requireElements(board, [args.id]);
-        await client.edit(board, { op: 'delete_element', id: args.id });
-        // Connectors attached to the deleted element are detached.
-        await persistReflow(board);
+        const id = client.resolveBoardId(args.boardId);
+        const byId = await requireElements(id, [args.id]);
+        // Connectors attached to the deleted element are detached in the same batch.
+        await commitEdits(id, [...byId.values()], [{ op: 'delete_element', id: args.id }]);
         return { id: args.id, deleted: true };
       }),
   );
@@ -933,10 +961,11 @@ async function main(): Promise<void> {
         const targetX = args.x ?? origin.x + (args.dx ?? 0);
         const targetY = args.y ?? origin.y + (args.dy ?? 0);
         shapes.translate(element, targetX - origin.x, targetY - origin.y);
-        await client.edit(boardId, { op: 'upsert_element', element });
         // Anything attached to the moved element (or to the moved connector)
-        // is re-resolved and persisted here.
-        const reflowed = await persistReflow(boardId);
+        // is re-resolved and persisted in the same batch.
+        const reflowed = await commitEdits(boardId, board.elements, [
+          { op: 'upsert_element', element },
+        ]);
         return { id: element.id, x: targetX, y: targetY, reflowed: reflowed.map((e) => e.id) };
       }),
   );
@@ -987,10 +1016,11 @@ async function main(): Promise<void> {
           args.align ?? 'center',
         );
         for (const element of moving) shapes.translate(element, dx, dy);
-        for (const element of moving) {
-          await client.edit(boardId, { op: 'upsert_element', element });
-        }
-        const reflowed = await persistReflow(boardId);
+        const reflowed = await commitEdits(
+          boardId,
+          board.elements,
+          moving.map((element) => ({ op: 'upsert_element' as const, element })),
+        );
         return {
           ids: args.ids,
           dx: Math.round(dx),
@@ -1038,15 +1068,16 @@ async function main(): Promise<void> {
           : spatial.boundsOf(picked);
         if (!referenceBox) throw new Error('elements without geometry cannot be aligned');
 
+        const edits: Edit[] = [];
         for (const element of picked) {
           const box = anchors.elementBounds(element);
           if (!box) continue;
           const { dx, dy } = spatial.offsetAlign(box, referenceBox, args.axis);
           if (dx === 0 && dy === 0) continue;
           shapes.translate(element, dx, dy);
-          await client.edit(boardId, { op: 'upsert_element', element });
+          edits.push({ op: 'upsert_element', element });
         }
-        const reflowed = await persistReflow(boardId);
+        const reflowed = await commitEdits(boardId, board.elements, edits);
         return { ids: args.ids, axis: args.axis, reflowed: reflowed.map((element) => element.id) };
       }),
   );

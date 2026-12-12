@@ -357,17 +357,23 @@ async function main(): Promise<void> {
     onViewportChange: (offset) => cursors.setOffset(offset),
   });
 
-  const applyEdit = (edit: Edit): void => {
+  const applyEdit = (edit: Edit, reflow = true): void => {
     switch (edit.op) {
       case 'upsert_element':
         canvas.upsert(edit.element);
         // The sender persisted its own reflowed connectors; recompute locally so
         // this view heals even if that edit never arrived (e.g. agent edits).
-        canvas.reflowConnectors();
+        if (reflow) canvas.reflowConnectors();
         break;
       case 'delete_element':
         canvas.remove(edit.id);
-        canvas.reflowConnectors();
+        if (reflow) canvas.reflowConnectors();
+        break;
+      case 'batch':
+        // One logical edit: apply in order so an agent call looks like a single
+        // change to the local undo history, and reflow once at the end.
+        for (const inner of edit.edits) applyEdit(inner, false);
+        if (reflow) canvas.reflowConnectors();
         break;
       case 'reorder':
         canvas.reorder(edit.ids, edit.position);

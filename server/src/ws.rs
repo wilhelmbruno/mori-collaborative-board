@@ -29,6 +29,11 @@ fn actor_kind(principal: &Principal) -> ActorKind {
 /// removes by id. Idempotent, so re-applying an echoed edit is safe.
 pub fn apply_edit(board: &mut Board, edit: &Edit) {
     match edit {
+        Edit::Batch { edits } => {
+            for inner in edits {
+                apply_edit(board, inner);
+            }
+        }
         Edit::UpsertElement { element } => {
             let id = element.id();
             if let Some(existing) = board.elements.iter_mut().find(|e| e.id() == id) {
@@ -287,14 +292,31 @@ async fn handle_frame(
         }
         msg::EDIT => {
             let edit: Edit = frame.parse_payload()?;
+            let edit_count = protocol::edit_count(&edit);
+            if edit_count == 0 {
+                return Ok(());
+            }
+            if edit_count > protocol::MAX_BATCH_EDITS {
+                return Err(format!(
+                    "edit batch too large: {edit_count} edits (max {})",
+                    protocol::MAX_BATCH_EDITS
+                )
+                .into());
+            }
             let encoded = {
                 let mut s = room.state.lock().await;
-                apply_edit(&mut s.board, &edit);
-                s.revision += 1;
-                s.board.updated_at = Utc::now();
-                state.storage.save_board(&s.board, s.revision).await?;
+                let seq = s.revision + 1;
+                // Apply to a copy and commit only after a successful save: a
+                // failed persist must not leave the in-memory board ahead of
+                // storage, and a batch is all-or-nothing for peers.
+                let mut board = s.board.clone();
+                apply_edit(&mut board, &edit);
+                board.updated_at = Utc::now();
+                state.storage.save_board(&board, seq).await?;
+                s.board = board;
+                s.revision = seq;
                 let apply = Apply {
-                    seq: s.revision as u64,
+                    seq: seq as u64,
                     edit: edit.clone(),
                     origin: actor_kind(principal),
                 };
@@ -482,5 +504,53 @@ mod tests {
             .iter()
             .all(|e| e.group_id().map(String::as_str) == Some("g9")));
         assert!(board.groups.iter().any(|g| g.id == "g9"));
+    }
+
+    #[test]
+    fn batch_applies_edits_in_order() {
+        let mut board = empty_board();
+        apply_edit(
+            &mut board,
+            &Edit::Batch {
+                edits: vec![
+                    Edit::UpsertElement {
+                        element: rect("a", None),
+                    },
+                    Edit::UpsertElement {
+                        element: rect("b", None),
+                    },
+                    Edit::UpsertElement {
+                        element: rect("c", None),
+                    },
+                    Edit::DeleteElement {
+                        id: "a".to_string(),
+                    },
+                ],
+            },
+        );
+        let order: Vec<&str> = board.elements.iter().map(|e| e.id()).collect();
+        assert_eq!(order, vec!["b", "c"]);
+    }
+
+    #[test]
+    fn edit_count_flattens_nested_batches() {
+        let edit = Edit::Batch {
+            edits: vec![
+                Edit::UpsertElement {
+                    element: rect("a", None),
+                },
+                Edit::Batch {
+                    edits: vec![
+                        Edit::DeleteElement {
+                            id: "b".to_string(),
+                        },
+                        Edit::DeleteElement {
+                            id: "c".to_string(),
+                        },
+                    ],
+                },
+            ],
+        };
+        assert_eq!(protocol::edit_count(&edit), 3);
     }
 }

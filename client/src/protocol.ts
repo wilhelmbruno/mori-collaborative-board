@@ -61,6 +61,8 @@ export function parsePayload<T>(frame: Frame): T {
 export type Edit =
   | { op: 'upsert_element'; element: import('./model/board').Element }
   | { op: 'delete_element'; id: string }
+  /** Several edits applied atomically: one revision and one APPLY. */
+  | { op: 'batch'; edits: Edit[] }
   | { op: 'reorder'; ids: string[]; position: 'front' | 'back' }
   /**
    * Order the listed elements as given. Elements keep the slots they already

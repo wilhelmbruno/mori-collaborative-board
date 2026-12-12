@@ -140,6 +140,10 @@ pub enum Edit {
     UpsertElement { element: crate::model::Element },
     /// Remove an element by id.
     DeleteElement { id: String },
+    /// Apply several edits as one atomic operation: one revision, one APPLY.
+    /// Used by the agent adapter so a tool call that produces many elements is
+    /// one frame and one undo step for a human. Edits apply in array order.
+    Batch { edits: Vec<Edit> },
     /// Reorder the given elements to the front (end) or back (start) of z-order.
     Reorder {
         ids: Vec<String>,
@@ -155,6 +159,18 @@ pub enum Edit {
     /// the z-order slot it already occupies, so unlisted ids stay where they are
     /// (used to restore order after an undo).
     SetOrder { ids: Vec<String> },
+}
+
+/// Maximum number of primitive edits a single batch may carry. Keeps one
+/// client from holding the per-board lock (and one persist) for unbounded work.
+pub const MAX_BATCH_EDITS: usize = 512;
+
+/// Count the primitive edits in an edit, flattening nested batches.
+pub fn edit_count(edit: &Edit) -> usize {
+    match edit {
+        Edit::Batch { edits } => edits.iter().map(edit_count).sum(),
+        _ => 1,
+    }
 }
 
 /// Which end of the z-order to move elements to.

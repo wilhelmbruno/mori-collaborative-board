@@ -390,6 +390,59 @@ async function main() {
     assert(applyOrder.msgType === Msg.APPLY, 'reorder frame is APPLY');
     assert(applyOrder.payload.seq >= 7, 'reorder apply has higher sequence');
 
+    // Batch: several edits in one frame are applied atomically — one revision,
+    // one APPLY and (for a human) one undo step. This is the agent adapter path.
+    const batchA = {
+      id: '44444444-4444-4444-4444-444444444444',
+      type: 'rectangle',
+      x: 10,
+      y: 300,
+      width: 80,
+      height: 40,
+      stroke: { color: '#1e1e1e', width: 2, opacity: 1 },
+      fill: { color: 'transparent', opacity: 1 },
+    };
+    const batchB = { ...batchA, id: '55555555-5555-5555-5555-555555555555', x: 120 };
+    ws.send(
+      encodeFrame(Msg.EDIT, {
+        op: 'batch',
+        edits: [
+          { op: 'upsert_element', element: batchA },
+          { op: 'upsert_element', element: batchB },
+        ],
+      }),
+    );
+    const applyBatch = pending.shift() ?? (await nextFrame());
+    assert(applyBatch.msgType === Msg.APPLY, 'batch frame is APPLY');
+    assert(applyBatch.payload.edit.op === 'batch', 'apply reflects the batch');
+    assert(applyBatch.payload.edit.edits.length === 2, 'batch carries both edits');
+    assert(
+      applyBatch.payload.seq === applyOrder.payload.seq + 1,
+      'a batch advances the revision exactly once',
+    );
+    const afterBatch = await (
+      await fetch(`${BASE}/api/boards/${created.id}`)
+    ).json();
+    assert(
+      afterBatch.elements.some((element) => element.id === batchA.id) &&
+        afterBatch.elements.some((element) => element.id === batchB.id),
+      'both batch elements are persisted',
+    );
+
+    // Clean up so the later persistence checks see the original element set.
+    ws.send(
+      encodeFrame(Msg.EDIT, {
+        op: 'batch',
+        edits: [
+          { op: 'delete_element', id: batchA.id },
+          { op: 'delete_element', id: batchB.id },
+        ],
+      }),
+    );
+    const applyBatchDelete = pending.shift() ?? (await nextFrame());
+    assert(applyBatchDelete.msgType === Msg.APPLY, 'batch delete frame is APPLY');
+    assert(applyBatchDelete.payload.edit.op === 'batch', 'apply reflects the batch delete');
+
     // Presence: a second, distinct collaborator appears in the roster, then leaves.
     const ws2 = new WebSocket(`ws://127.0.0.1:3999/ws?board=${created.id}&as=bob`);
     ws2.binaryType = 'arraybuffer';
