@@ -10,6 +10,8 @@ patch releases are additive or fixes.
 
 ## [Unreleased]
 
+## [0.6.0] — 2026-12-12
+
 ### Added
 
 - **Batched agent edits.** A new additive `batch` edit applies several edits as
