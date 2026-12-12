@@ -1,6 +1,7 @@
 import { fileURLToPath, URL } from 'node:url';
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
+import tailwindcss from '@tailwindcss/vite';
 
 // Client dev server / build. The production build is a static bundle that the
 // Rust server serves from a single container image (see docs/deployment/image.md).
@@ -9,7 +10,7 @@ import react from '@vitejs/plugin-react';
 // :3000. `/auth` must be proxied too, otherwise the OIDC login/callback routes
 // fall through to Vite's SPA fallback (a blank 200 page).
 export default defineConfig({
-  plugins: [react()],
+  plugins: [react(), tailwindcss()],
   resolve: {
     alias: {
       '@': fileURLToPath(new URL('./src', import.meta.url)),
