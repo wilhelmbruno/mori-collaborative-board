@@ -21,6 +21,13 @@ patch releases are additive or fixes.
   expanded to cover container smoke tests, accessibility/WCAG checks, the
   acc-deploy and prod-PR steps, and the open decisions. The CI runner host
   remains undecided; the pipeline stays host-neutral through the `Makefile`.
+- **Optional LLM-assisted owner summaries.** Documented in
+  `docs/deployment/ci-cd.md` and `docs/deployment/security-and-dependencies.md`:
+  a self-hosted model (e.g. available to GitLab runners) may draft the
+  plain-language promotion summary under strict guardrails — pipeline-computed
+  facts, test-derived acceptance steps, schema-constrained output, prompt-
+  injection handling, an offline fallback template, and human review. It is
+  non-authoritative and not required.
 
 ## [0.6.3] — 2026-12-13
 

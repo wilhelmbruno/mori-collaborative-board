@@ -196,6 +196,25 @@ Rules for the summary: lead with the user-visible change, state whether **user
 data** is at risk, give numbered things to test, and never include raw scanner
 output. Link to the technical detail for anyone who wants it.
 
+### Optional: LLM-assisted drafting
+
+A self-hosted model (for example one available to GitLab runners) can draft the
+summary from the commit log, the changelog, the test titles and the
+**already-classified** scan results. Keep these rules:
+
+- The pipeline computes the facts (digest, pass/fail, severities, the "no known
+  exploitable vulnerabilities" sentence). The model only rewrites prose and
+  proposes acceptance steps.
+- Never let the model decide whether a finding is exploitable, or state a
+  security conclusion the scanner did not produce.
+- Source acceptance steps from real Playwright test titles and the changelog, so
+  they name real menu items and flows.
+- Treat commit messages and advisory text as untrusted (prompt injection),
+  exclude secrets, redact internal hostnames, pin the model version, use
+  temperature 0, and fall back to the deterministic template if the model is
+  unavailable.
+- A human can edit the result; the owner still makes the decision.
+
 ## Artifacts and retention
 
 - Store the image digest, SBOM (CycloneDX), provenance, scan report, and test
@@ -210,6 +229,8 @@ output. Link to the technical detail for anyone who wants it.
   key).
 - Whether to add DAST (a running-instance scan) on acc before prod promotion.
 - License allowlist contents (to be recorded in `cargo-deny` config).
+- Whether to use a self-hosted LLM (e.g. on GitLab runners) to draft the
+  owner-facing summary; see the guardrails above.
 
 See [`ci-cd.md`](ci-cd.md) for where each gate runs, and
 [`environments.md`](environments.md) for how a passing artifact is promoted.

@@ -234,6 +234,35 @@ Every promotion includes a generated summary for the product owner: what changed
 technical-to-plain translation table live in
 [`security-and-dependencies.md`](security-and-dependencies.md#communicating-to-the-product-owner).
 
+### Optional: LLM-assisted drafting (e.g. GitLab with an on-prem model)
+
+If the runner is GitLab and a self-hosted model is available, it can **draft**
+the owner summary. Use it as a writing assistant, not an authority:
+
+- **Facts come from the pipeline.** The digest, pass/fail results, scan
+  severities and the "no known exploitable vulnerabilities" sentence are
+  computed by the pipeline and passed to the model as fixed inputs. The model
+  rewrites them; it does not decide them.
+- **Acceptance steps come from real tests.** Feed it the Conventional Commit
+  log, the `CHANGELOG` entry, and the Playwright test titles (which name real
+  menu items and journeys) so it does not invent UI. Diff stat and the
+  classified findings fill in "what changed".
+- **Schema-constrained, temperature 0, pinned model.** Generate the summary
+  template (or JSON rendered into it), pin the model/version in config, and keep
+  a deterministic template as the fallback. The release must not block if the
+  model is unavailable.
+- **Treat all inputs as untrusted.** Commit messages, PR bodies and advisory
+  text can contain prompt injection. Delimit them, never interpolate secrets or
+  environment variables, and redact internal hostnames before sending.
+- **Non-blocking and human-editable.** A maintainer can edit the generated text;
+  the owner still decides. Never let the model produce the security verdict.
+- **On-prem is the point.** Keeping diffs, commit text and vulnerability data
+  inside the organisation is why this is acceptable; still log what is sent and
+  keep the endpoint least-privilege.
+
+The plain template and translation table remain the contract; the model is an
+optional accelerator, and the pipeline works without it.
+
 ## Command reference
 
 | Command | Purpose |
@@ -386,7 +415,11 @@ so the pipeline can be built incrementally without losing them.
    retry security gates.
 9. **Notification channel** — where the owner gets "acc is ready to test" and
    "prod rollback happened" (chat/email/dashboard).
-10. **Preview environments** — optional per-PR environments; deferred.
+10. **LLM-assisted owner summary** — whether and when to add a self-hosted model
+    (for example on GitLab runners) to draft the summary. The guardrails above
+    are the condition for adopting it; the deterministic template stays the
+    fallback.
+11. **Preview environments** — optional per-PR environments; deferred.
 
 ## Extending this document
 

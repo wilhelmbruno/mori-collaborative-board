@@ -64,8 +64,11 @@ is a thin adapter.
   rollouts (Argo Rollouts), and in-cluster Tekton pipelines. They can be added
   without changing the decisions above.
 - **Open questions** (tracked in `../deployment/ci-cd.md`): runner host, deploy
-  repo vs in-repo `deploy/`, signing backend (cosign keyless vs managed), and the
-  migration tool.
+  repo vs in-repo `deploy/`, signing backend (cosign keyless vs managed), the
+  migration tool, and whether to use a self-hosted LLM (e.g. on GitLab runners)
+  to draft the owner summary. The summary generator is optional and
+  non-authoritative; see
+  [`../deployment/security-and-dependencies.md`](../deployment/security-and-dependencies.md).
 
 See `../deployment/ci-cd.md` (pipeline), `../deployment/environments.md`
 (GitOps layout and promotion), and `../deployment/security-and-dependencies.md`
