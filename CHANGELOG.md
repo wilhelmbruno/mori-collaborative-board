@@ -10,6 +10,18 @@ patch releases are additive or fixes.
 
 ## [Unreleased]
 
+### Added
+
+- **CI/CD delivery documentation.** A proposed delivery model (ADR-0013) and
+  two new deployment docs: `docs/deployment/environments.md` (acc/prod,
+  digest-based ArgoCD promotion, rollback, per-environment secrets/OIDC) and
+  `docs/deployment/security-and-dependencies.md` (blocking security gates,
+  vulnerability severity/SLA and exceptions, Renovate policy, and a
+  plain-language template for the product owner). `docs/deployment/ci-cd.md` was
+  expanded to cover container smoke tests, accessibility/WCAG checks, the
+  acc-deploy and prod-PR steps, and the open decisions. The CI runner host
+  remains undecided; the pipeline stays host-neutral through the `Makefile`.
+
 ## [0.6.3] — 2026-12-13
 
 ### Added

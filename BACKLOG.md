@@ -201,5 +201,9 @@ per-edit attribution and the audit log, agent token rate limiting,
 backup/restore, and the published board JSON Schema. New deferred work belongs in
 the sections above.
 
-CI/CD is intentionally **not** tracked here; its hosting/runtime target is still
-being decided, so the design lives in `docs/deployment/ci-cd.md` for now.
+CI/CD is intentionally **not** tracked here. Its runner host is still being
+chosen, but the delivery model is documented in
+[`docs/decisions/adr-0013-delivery-model.md`](docs/decisions/adr-0013-delivery-model.md),
+with environment/GitOps details in `docs/deployment/environments.md` and the
+security/dependency policy in `docs/deployment/security-and-dependencies.md`.
+The pipeline itself lives in `docs/deployment/ci-cd.md`.

@@ -40,6 +40,8 @@ mori/
 │   │   ├── openshift.md          # Kubernetes/OpenShift deployment guidance
 │   │   ├── image.md              # Single-container image strategy
 │   │   ├── backup.md             # Backup, restore and retention
+│   │   ├── environments.md       # acc/prod environments, ArgoCD GitOps promotion
+│   │   ├── security-and-dependencies.md  # CVE policy, dependency automation, owner comms
 │   │   └── ci-cd.md              # CI/CD pipeline + testing strategy (living doc)
 │   ├── auth/
 │   │   └── oidc.md               # OIDC/Entra ID authentication design
@@ -58,6 +60,7 @@ mori/
 - **Single image.** For the initial phase, server + client are shipped in one container image. Do not introduce a multi-image deployment without updating `docs/deployment/image.md`.
 - **Scale targets.** Code must not hard-limit concurrency, but initial capacity target is ~20 simultaneous sessions. Sizing guidance lives in `docs/deployment/openshift.md`.
 - **Security focus.** Auth is a first-class concern; personal-vs-shared access controls must be enforced server-side, never client-side.
+- **CI/CD is host-neutral.** The `Makefile` is the executable contract; runners (GitHub Actions, GitLab, OpenShift Pipelines) are thin adapters. The runner host is still undecided. Do not apply manifests to a cluster from CI — write an image digest to the GitOps overlay and let ArgoCD reconcile; see `docs/deployment/environments.md`.
 - **Extensions stay in one directory.** Customer-branch menu items, tools, palette overrides, and styles live in `client/src/extensions/plugins/` and are auto-discovered. Do not add customer-specific code to core files; see `docs/extensions.md`.
 
 ## Development commands
@@ -95,6 +98,8 @@ mori/
 - **Docker Compose (local image + Postgres):** `docs/deployment/docker-compose.md`
 - **Container image strategy:** `docs/deployment/image.md`
 - **Backup / restore / retention:** `docs/deployment/backup.md`
+- **Environments / ArgoCD promotion:** `docs/deployment/environments.md`
+- **Security / dependency policy / owner comms:** `docs/deployment/security-and-dependencies.md`
 - **CI/CD & testing:** `docs/deployment/ci-cd.md`
 - **Authentication design:** `docs/auth/oidc.md`
 - **Design decisions log:** `docs/decisions/`

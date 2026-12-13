@@ -11,7 +11,7 @@ Mori is intentionally small-footprint and stateless in the "hot" path:
 - An **Ingress** (or OpenShift **Route**) for TLS termination and the public hostname.
 - A **PostgreSQL** service/instance for durable board state (SQLite is only for local/dev).
 
-> For a local deployment of exactly this shape (single image + Postgres), see `docker-compose.md`.
+> For a local deployment of exactly this shape (single image + Postgres), see `docker-compose.md`. For the acceptance/production promotion model (digest-based GitOps with ArgoCD), see `environments.md`.
 
 ```mermaid
 flowchart LR

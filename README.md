@@ -196,6 +196,8 @@ Start with [`docs/architecture/overview.md`](docs/architecture/overview.md), the
 - [Extensions](docs/extensions.md)
 - [Authentication (OIDC)](docs/auth/oidc.md)
 - [Deployment on OpenShift](docs/deployment/openshift.md)
+- [Environments and GitOps promotion](docs/deployment/environments.md)
+- [Security and dependencies](docs/deployment/security-and-dependencies.md)
 - [Single-container image](docs/deployment/image.md)
 - [Backup and restore](docs/deployment/backup.md)
 - [CI/CD and testing](docs/deployment/ci-cd.md)
