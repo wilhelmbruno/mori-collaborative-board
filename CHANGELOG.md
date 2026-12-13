@@ -10,6 +10,16 @@ patch releases are additive or fixes.
 
 ## [Unreleased]
 
+### Added
+
+- **Drawing management.** The hamburger menu now has **Drawings** (a board
+  list): open any of your boards, see which one is current, and delete boards you
+  own (with an inline confirmation). Creating a new drawing is offered from the
+  same dialog. Only that board's owner may delete it; collaborators and API
+  tokens are refused. Deleting the board you are viewing closes its live room and
+  moves the app to another drawing (or a fresh one), and deletes cascade to
+  collaborators, invites, board-scoped tokens and edit history.
+
 ## [0.6.2] — 2026-12-12
 
 ### Changed

@@ -1,4 +1,15 @@
-import { Bot, Download, FilePlus, Keyboard, Link as LinkIcon, LogOut, Menu, Palette, Pencil } from 'lucide-react';
+import {
+  Bot,
+  Download,
+  FilePlus,
+  Keyboard,
+  LayoutGrid,
+  Link as LinkIcon,
+  LogOut,
+  Menu,
+  Palette,
+  Pencil,
+} from 'lucide-react';
 
 import { Button } from '@/components/ui/button';
 import { menuItems } from '@/extensions/registry';
@@ -14,6 +25,7 @@ import {
 interface AppMenuProps {
   displayName: string;
   authMode: 'dev' | 'oidc';
+  onManageBoards: () => void;
   onNew: () => void;
   onRename: () => void;
   onExport: () => void;
@@ -26,6 +38,7 @@ interface AppMenuProps {
 export function AppMenu({
   displayName,
   authMode,
+  onManageBoards,
   onNew,
   onRename,
   onExport,
@@ -49,6 +62,10 @@ export function AppMenu({
         <DropdownMenuContent align="start">
           <DropdownMenuLabel className="truncate">{displayName}</DropdownMenuLabel>
           <DropdownMenuSeparator />
+          <DropdownMenuItem onSelect={onManageBoards}>
+            <LayoutGrid className="h-4 w-4" />
+            Drawings
+          </DropdownMenuItem>
           <DropdownMenuItem onSelect={onNew}>
             <FilePlus className="h-4 w-4" />
             New

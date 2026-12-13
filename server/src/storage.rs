@@ -113,6 +113,11 @@ pub trait Storage: Send + Sync {
         title: &str,
     ) -> Result<bool, StorageError>;
 
+    /// Delete a board owned by `owner_id`, including its collaborators, invites,
+    /// board-scoped API tokens and audit rows. Returns `false` if the user does
+    /// not own the board.
+    async fn delete_board(&self, board_id: Uuid, owner_id: Uuid) -> Result<bool, StorageError>;
+
     /// Fetch a board the user may access (owner or collaborator), or `None`.
     async fn get_board(
         &self,
@@ -351,6 +356,32 @@ impl Storage for SqliteStorage {
         .execute(&self.pool)
         .await?;
         Ok(result.rows_affected() > 0)
+    }
+
+    async fn delete_board(&self, board_id: Uuid, owner_id: Uuid) -> Result<bool, StorageError> {
+        // SQLite has no foreign keys here, so remove the board's dependants in
+        // the same transaction. The board delete is the ownership check.
+        let mut tx = self.pool.begin().await?;
+        let result = sqlx::query("DELETE FROM boards WHERE id = ? AND owner_id = ?")
+            .bind(board_id.to_string())
+            .bind(owner_id.to_string())
+            .execute(&mut *tx)
+            .await?;
+        if result.rows_affected() == 0 {
+            tx.rollback().await?;
+            return Ok(false);
+        }
+        let board = board_id.to_string();
+        for sql in [
+            "DELETE FROM board_edits WHERE board_id = ?",
+            "DELETE FROM board_invite_state WHERE board_id = ?",
+            "DELETE FROM board_collaborators WHERE board_id = ?",
+            "DELETE FROM api_tokens WHERE board_id = ?",
+        ] {
+            sqlx::query(sql).bind(&board).execute(&mut *tx).await?;
+        }
+        tx.commit().await?;
+        Ok(true)
     }
 
     async fn get_board(

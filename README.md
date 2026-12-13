@@ -8,6 +8,7 @@ Boards are **personal by default**: only the owner sees a drawing until they exp
 
 ## Highlights
 
+- **Manage your drawings** — the **Drawings** menu lists every board you can open, marks the current one, and lets you delete old ones (owner only). Deleting the board you are viewing closes it for everyone and moves you to another drawing.
 - **Attached connectors** — draw an arrow from or onto a shape, or drag an existing line/arrow endpoint onto one, and it stays attached; moving or resizing the shape drags the endpoint along. While attaching, the target is highlighted and four anchor handles appear — release on one to pin that edge midpoint, between handles to pin that exact spot, or inside for auto. Drag the endpoint away to detach, and attached connectors stay connected when exported to draw.io.
 - **Undo/redo** — **Cmd/Ctrl+Z** reverts your own last change (draw, move, resize, text, color, group, z-order, delete, attach, paste), and **Cmd/Ctrl+Shift+Z** re-applies it. The history has no length cap and is per user: it never touches a collaborator's work.
 - **Dark mode** — separate app-theme and canvas-appearance settings (each System / Light / Dark), persisted between sessions and defaulting to the OS preference.

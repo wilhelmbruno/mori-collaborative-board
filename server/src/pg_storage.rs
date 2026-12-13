@@ -162,6 +162,17 @@ impl Storage for PostgresStorage {
         Ok(result.rows_affected() > 0)
     }
 
+    async fn delete_board(&self, board_id: Uuid, owner_id: Uuid) -> Result<bool, StorageError> {
+        // Collaborators, invites, board-scoped tokens and audit rows all have
+        // ON DELETE CASCADE foreign keys in this schema.
+        let result = sqlx::query("DELETE FROM boards WHERE id = $1 AND owner_id = $2")
+            .bind(board_id)
+            .bind(owner_id)
+            .execute(&self.pool)
+            .await?;
+        Ok(result.rows_affected() > 0)
+    }
+
     async fn get_board(
         &self,
         board_id: Uuid,

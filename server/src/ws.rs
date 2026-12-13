@@ -3,7 +3,7 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use axum::extract::ws::{Message, WebSocket};
+use axum::extract::ws::{CloseFrame, Message, Utf8Bytes, WebSocket};
 use chrono::Utc;
 use std::collections::{HashMap, HashSet};
 use uuid::Uuid;
@@ -159,6 +159,7 @@ pub async fn handle_socket(
 
     let room = state.rooms.get_or_create(stored).await;
     let mut rx = room.tx.subscribe();
+    let mut closed = room.closed.subscribe();
     let (mut sink, mut stream) = socket.split();
 
     // One id per connection; used to distinguish tabs and filter cursor echoes.
@@ -220,6 +221,17 @@ pub async fn handle_socket(
                 }
             }
             _ = shutdown.changed() => break,
+            _ = closed.changed() => {
+                // The board was deleted: close with a reason the client maps to
+                // "go home" instead of reconnecting to a missing board.
+                let _ = sink
+                    .send(Message::Close(Some(CloseFrame {
+                        code: 1000,
+                        reason: Utf8Bytes::from_static("board deleted"),
+                    })))
+                    .await;
+                break;
+            }
             incoming = stream.next() => {
                 last_seen = Instant::now();
                 match incoming {

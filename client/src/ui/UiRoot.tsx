@@ -11,6 +11,7 @@ import type { ThemeController } from '@/theme/controller';
 import { AppMenu } from './AppMenu';
 import { AppearanceDialog } from './AppearanceDialog';
 import { BoardNameDialog, DEFAULT_BOARD_TITLE } from './BoardNameDialog';
+import { BoardsDialog } from './BoardsDialog';
 import { ExportDialog } from './ExportDialog';
 import { ToolsBar } from './ToolsBar';
 import { ColorMenu } from './ColorMenu';
@@ -30,6 +31,9 @@ interface UiRootProps {
   getTitle: () => string;
   onNewDrawing: (title: string) => Promise<void>;
   onRenameDrawing: (title: string) => Promise<void>;
+  onOpenBoard: (id: string) => void;
+  /** The current board was deleted: leave it and open another (or a new one). */
+  onBoardDeleted: () => void;
   onCenterView: () => void;
   onExport: (format: ExportFormat) => Promise<void>;
 }
@@ -44,6 +48,8 @@ export function UiRoot({
   getTitle,
   onNewDrawing,
   onRenameDrawing,
+  onOpenBoard,
+  onBoardDeleted,
   onCenterView,
   onExport,
 }: UiRootProps) {
@@ -54,6 +60,7 @@ export function UiRoot({
   const [tokenOpen, setTokenOpen] = useState(false);
   const [newOpen, setNewOpen] = useState(false);
   const [renameOpen, setRenameOpen] = useState(false);
+  const [boardsOpen, setBoardsOpen] = useState(false);
   const [renameInitial, setRenameInitial] = useState('');
   const [exportOpen, setExportOpen] = useState(false);
   const [appearanceOpen, setAppearanceOpen] = useState(false);
@@ -83,7 +90,7 @@ export function UiRoot({
 
   // Cmd/Ctrl+N opens the new-drawing dialog while no other dialog is showing.
   useEffect(() => {
-    if (newOpen || renameOpen) return;
+    if (newOpen || renameOpen || boardsOpen) return;
     const onKey = (event: KeyboardEvent) => {
       if (!(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey) return;
       if (event.key.toLowerCase() !== 'n') return;
@@ -92,7 +99,7 @@ export function UiRoot({
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [newOpen, renameOpen]);
+  }, [newOpen, renameOpen, boardsOpen]);
 
   // "?" opens the shortcut list, unless a dialog already has focus.
   useEffect(() => {
@@ -118,6 +125,7 @@ export function UiRoot({
       <AppMenu
         displayName={me.displayName}
         authMode={me.authMode}
+        onManageBoards={() => setBoardsOpen(true)}
         onNew={() => setNewOpen(true)}
         onRename={() => {
           setRenameInitial(getTitle());
@@ -158,6 +166,14 @@ export function UiRoot({
         canvasTheme={themeState.canvas}
         onAppThemeChange={(preference) => theme.setAppPreference(preference)}
         onCanvasThemeChange={(preference) => theme.setCanvasPreference(preference)}
+      />
+      <BoardsDialog
+        open={boardsOpen}
+        onOpenChange={setBoardsOpen}
+        currentBoardId={boardId}
+        onOpenBoard={onOpenBoard}
+        onNewDrawing={() => setNewOpen(true)}
+        onCurrentDeleted={onBoardDeleted}
       />
       <BoardNameDialog
         open={newOpen}

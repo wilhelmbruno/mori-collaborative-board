@@ -438,6 +438,18 @@ async function main(): Promise<void> {
     .catch(() => undefined);
   void document.fonts.ready.then(() => canvas.refresh());
 
+  /** Leave a deleted board: open another one, or create a fresh one. */
+  const leaveToAnotherBoard = (): void => {
+    void (async () => {
+      try {
+        const next = await firstOrCreateBoard();
+        window.location.assign(boardLink(next.id));
+      } catch {
+        window.location.assign(homeLink());
+      }
+    })();
+  };
+
   createRoot(document.getElementById('app')!).render(
     <StrictMode>
       <UiRoot
@@ -457,6 +469,8 @@ async function main(): Promise<void> {
           boardTitle = normalizeTitle(updated.title);
           document.title = browserTitle(boardTitle);
         }}
+        onOpenBoard={(id) => window.location.assign(boardLink(id))}
+        onBoardDeleted={leaveToAnotherBoard}
         onCenterView={() => canvas.centerOnContent()}
         onExport={async (format) => {
           await exportBoard(canvas, format);
@@ -545,8 +559,14 @@ async function main(): Promise<void> {
       }
     };
 
-    ws.onclose = () => {
+    ws.onclose = (event) => {
       if (socket === ws) socket = null;
+      // The board was deleted server-side: do not reconnect to a missing board.
+      // Leave immediately (the DELETE response may still be in flight).
+      if (event.reason === 'board deleted') {
+        leaveToAnotherBoard();
+        return;
+      }
       connection.set('reconnecting');
       // A 401 means the session is gone and the API layer is redirecting to login.
       void getMe().then(

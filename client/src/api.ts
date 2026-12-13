@@ -108,6 +108,14 @@ export async function getBoard(id: string): Promise<Board> {
   return (await res.json()) as Board;
 }
 
+/** Delete a board the current user owns. */
+export async function deleteBoard(id: string): Promise<void> {
+  const res = await apiFetch(`/api/boards/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  if (!res.ok && res.status !== 204) {
+    throw new Error(await errorMessage(res, 'Could not delete the drawing'));
+  }
+}
+
 /** Create a fresh invite link for a board the current user owns. */
 export async function createInvite(boardId: string): Promise<InviteLink> {
   const res = await apiFetch(`/api/boards/${encodeURIComponent(boardId)}/invites`, {

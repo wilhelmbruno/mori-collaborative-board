@@ -59,7 +59,10 @@ pub fn router(state: Arc<AppState>, static_dir: &str) -> Router {
         .route("/auth/callback", get(oidc::callback))
         .route("/auth/logout", get(oidc::logout))
         .route("/api/boards", get(list_boards).post(create_board))
-        .route("/api/boards/{id}", get(get_board).patch(rename_board))
+        .route(
+            "/api/boards/{id}",
+            get(get_board).patch(rename_board).delete(delete_board),
+        )
         .route(
             "/api/boards/{id}/invites",
             post(create_invite).delete(revoke_invites),
@@ -294,6 +297,44 @@ async fn rename_board(
     }
 }
 
+/// Delete a board the current user owns. API tokens (agents) may not delete
+/// boards, and an open board's room is closed with a reason so clients go home
+/// instead of reconnecting.
+async fn delete_board(
+    State(state): State<Arc<AppState>>,
+    CurrentUser(principal): CurrentUser,
+    Path(id): Path<String>,
+) -> Result<StatusCode, ApiError> {
+    if principal.credential == Credential::ApiToken || principal.board_scope.is_some() {
+        return Err((
+            StatusCode::FORBIDDEN,
+            "API tokens cannot delete boards".to_string(),
+        ));
+    }
+    let board_id = parse_board_id(&id)?;
+    require_owner(&state, board_id, principal.user_id).await?;
+
+    // Hold the live room's state lock while deleting so a concurrent edit cannot
+    // be persisted after the board is gone. Then close the room so every
+    // connection leaves with a reason.
+    let room = state.rooms.get(board_id).await;
+    let guard = match &room {
+        Some(room) => Some(room.state.lock().await),
+        None => None,
+    };
+    let deleted = state
+        .storage
+        .delete_board(board_id, principal.user_id)
+        .await
+        .map_err(internal)?;
+    drop(guard);
+    if !deleted {
+        return Err((StatusCode::NOT_FOUND, "board not found".to_string()));
+    }
+    state.rooms.close(board_id).await;
+    Ok(StatusCode::NO_CONTENT)
+}
+
 /* ------------------------------ Invitations ------------------------------ */
 
 #[derive(Serialize)]
@@ -339,7 +380,7 @@ async fn require_owner(state: &AppState, board_id: Uuid, user_id: Uuid) -> Resul
     if owner != Some(user_id) {
         return Err((
             StatusCode::FORBIDDEN,
-            "only the board owner can manage invite links".to_string(),
+            "only the board owner can do that".to_string(),
         ));
     }
     Ok(())

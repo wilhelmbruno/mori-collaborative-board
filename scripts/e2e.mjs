@@ -512,8 +512,69 @@ async function main() {
     });
     assert(asAlice.ok, 'alice can see her own board');
 
+    // Deleting drawings: owner-only, cascades, and closes a live room with a reason.
+    const doomed = await (
+      await fetch(`${BASE}/api/boards`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ title: 'doomed' }),
+      })
+    ).json();
+
+    const collaboratorDelete = await fetch(`${BASE}/api/boards/${created.id}`, {
+      method: 'DELETE',
+      headers: { 'X-Mori-Test-User': 'bob' },
+    });
+    assert(collaboratorDelete.status === 403, 'a collaborator cannot delete the board');
+
+    const strangerDelete = await fetch(`${BASE}/api/boards/${doomed.id}`, {
+      method: 'DELETE',
+      headers: { 'X-Mori-Test-User': 'bob' },
+    });
+    assert(strangerDelete.status === 404, 'a stranger cannot even see the board');
+
+    const deleteToken = await (
+      await fetch(`${BASE}/api/tokens`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: '{}',
+      })
+    ).json();
+    const tokenDelete = await fetch(`${BASE}/api/boards/${doomed.id}`, {
+      method: 'DELETE',
+      headers: { authorization: `Bearer ${deleteToken.token}` },
+    });
+    assert(tokenDelete.status === 403, 'API tokens cannot delete boards');
+
+    // A live connection must be told to leave rather than silently reconnect.
+    const wsDel = new WebSocket(`ws://127.0.0.1:3999/ws?board=${doomed.id}`);
+    wsDel.binaryType = 'arraybuffer';
+    await new Promise((resolve, reject) => {
+      wsDel.onopen = () => resolve();
+      wsDel.onerror = () => reject(new Error('delete ws error'));
+    });
+    wsDel.send(encodeFrame(Msg.HELLO, { clientVersion: 1 }));
+    await new Promise((resolve) => {
+      wsDel.onmessage = () => resolve();
+    });
+    const closedEvent = new Promise((resolve) => {
+      wsDel.onclose = (event) => resolve(event);
+    });
+    const delRes = await fetch(`${BASE}/api/boards/${doomed.id}`, { method: 'DELETE' });
+    assert(delRes.status === 204, 'the owner deletes the board (204)');
+    const closeEvent = await closedEvent;
+    assert(closeEvent.reason === 'board deleted', 'the live room closes with a reason');
+
+    const afterDelete = await (await fetch(`${BASE}/api/boards`)).json();
+    assert(
+      !afterDelete.some((board) => board.id === doomed.id),
+      'the deleted board is gone from the list',
+    );
+    const repeatDelete = await fetch(`${BASE}/api/boards/${doomed.id}`, { method: 'DELETE' });
+    assert(repeatDelete.status === 404, 'deleting the same board again is a 404');
+
     console.log(
-      'E2E PASS: ... -> persisted; invites; presence; cursor relay; API tokens; identity isolation',
+      'E2E PASS: ... -> persisted; invites; presence; cursor relay; API tokens; identity isolation; board deletion',
     );
   } finally {
     server.kill('SIGTERM');

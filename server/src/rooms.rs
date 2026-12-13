@@ -9,7 +9,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use tokio::sync::{broadcast, Mutex};
+use tokio::sync::{broadcast, watch, Mutex};
 use uuid::Uuid;
 
 use crate::model::Board;
@@ -31,6 +31,8 @@ pub struct BoardRoom {
     pub tx: broadcast::Sender<Vec<u8>>,
     /// Live connections on this board. Ephemeral; never persisted.
     pub participants: Mutex<HashMap<Uuid, Participant>>,
+    /// Set when the board is deleted; every connection closes with a reason.
+    pub closed: watch::Sender<bool>,
 }
 
 impl BoardRoom {
@@ -87,6 +89,7 @@ impl Rooms {
             return room.clone();
         }
         let (tx, _rx) = broadcast::channel(BROADCAST_CAPACITY);
+        let (closed, _) = watch::channel(false);
         let room = Arc::new(BoardRoom {
             state: Mutex::new(RoomState {
                 board: stored.board,
@@ -94,9 +97,25 @@ impl Rooms {
             }),
             tx,
             participants: Mutex::new(HashMap::new()),
+            closed,
         });
         map.insert(board_id, room.clone());
         room
+    }
+
+    /// The room for a board, if it is active in this process.
+    pub async fn get(&self, board_id: Uuid) -> Option<Arc<BoardRoom>> {
+        self.inner.lock().await.get(&board_id).cloned()
+    }
+
+    /// Close a board's room: remove it from the registry and tell every live
+    /// connection to leave. The caller must already have deleted the board from
+    /// storage (or be prepared for clients to reconnect to a missing board).
+    pub async fn close(&self, board_id: Uuid) {
+        let room = self.inner.lock().await.remove(&board_id);
+        if let Some(room) = room {
+            let _ = room.closed.send(true);
+        }
     }
 }
 
