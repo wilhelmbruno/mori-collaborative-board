@@ -10,6 +10,8 @@ patch releases are additive or fixes.
 
 ## [Unreleased]
 
+## [0.6.3] — 2026-12-13
+
 ### Added
 
 - **Drawing management.** The hamburger menu now has **Drawings** (a board
