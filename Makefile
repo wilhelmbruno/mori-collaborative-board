@@ -21,7 +21,7 @@ VERSION ?= dev
 IMAGE ?= mori:$(VERSION)
 
 .DEFAULT_GOAL := help
-.PHONY: help install browsers fmt fmt-check lint typecheck build test e2e verify image scan sbom clean
+.PHONY: help install browsers fmt fmt-check lint typecheck build test e2e verify audit image scan sbom clean
 
 help:
 	@printf '%s\n' \
@@ -35,6 +35,7 @@ help:
 	  'make test           Rust unit tests + MCP tests' \
 	  'make e2e            Build, then run every end-to-end suite' \
 	  'make verify         fmt-check + lint + test + e2e (the PR gate)' \
+	  'make audit          Dependency advisories and license checks (needs cargo-audit)' \
 	  'make image          Build the image (VERSION=dev by default)' \
 	  'make scan           Trivy scan the image (requires trivy)' \
 	  'make sbom           Write a CycloneDX SBOM (requires syft)' \
@@ -70,6 +71,7 @@ build:
 test:
 	cd $(SERVER_DIR) && cargo test
 	cd $(MCP_DIR) && npm test
+	node --test scripts/check-licenses.test.mjs
 
 e2e: build
 	node scripts/e2e.mjs
@@ -78,6 +80,9 @@ e2e: build
 	cd $(CLIENT_DIR) && npx playwright test
 
 verify: fmt-check lint test e2e
+
+audit:
+	sh scripts/audit.sh
 
 image:
 	docker build -t $(IMAGE) .
