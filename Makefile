@@ -21,7 +21,7 @@ VERSION ?= dev
 IMAGE ?= mori:$(VERSION)
 
 .DEFAULT_GOAL := help
-.PHONY: help install browsers fmt fmt-check lint typecheck build test e2e verify audit image scan sbom clean
+.PHONY: help install browsers fmt fmt-check lint typecheck build test e2e verify audit image image-smoke scan sbom clean
 
 help:
 	@printf '%s\n' \
@@ -37,6 +37,7 @@ help:
 	  'make verify         fmt-check + lint + test + e2e (the PR gate)' \
 	  'make audit          Dependency advisories and license checks (needs cargo-audit)' \
 	  'make image          Build the image (VERSION=dev by default)' \
+	  'make image-smoke    Smoke-test the built image (needs Docker; IMAGE=…)' \
 	  'make scan           Trivy scan the image (requires trivy)' \
 	  'make sbom           Write a CycloneDX SBOM (requires syft)' \
 	  'make clean          Remove build artifacts' \
@@ -71,7 +72,7 @@ build:
 test:
 	cd $(SERVER_DIR) && cargo test
 	cd $(MCP_DIR) && npm test
-	node --test scripts/check-licenses.test.mjs
+	node --test scripts/check-licenses.test.mjs scripts/lib/frames.test.mjs
 
 e2e: build
 	node scripts/e2e.mjs
@@ -86,6 +87,10 @@ audit:
 
 image:
 	docker build -t $(IMAGE) .
+
+image-smoke:
+	@command -v docker >/dev/null 2>&1 || { echo 'Docker is not installed' >&2; exit 1; }
+	IMAGE=$(IMAGE) node scripts/image-smoke.mjs
 
 scan:
 	@command -v trivy >/dev/null 2>&1 || { echo 'trivy is not installed' >&2; exit 1; }
