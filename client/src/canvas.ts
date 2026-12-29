@@ -698,6 +698,36 @@ function intersects(rect: DragRect, element: Element): boolean {
   );
 }
 
+/** Rotate an element rigidly about `pivot` by `radians` (clockwise screen). */
+function rotateElementAbout(element: Element, pivot: Point, radians: number): Element {
+  switch (element.type) {
+    case 'rectangle':
+    case 'ellipse':
+    case 'text': {
+      const centre = elementCentre(element);
+      const moved = rotatePoint(centre, pivot, radians);
+      return {
+        ...element,
+        x: element.x + (moved.x - centre.x),
+        y: element.y + (moved.y - centre.y),
+        rotation: normaliseDegrees((element.rotation ?? 0) + (radians * 180) / Math.PI),
+      };
+    }
+    case 'line': {
+      const [a, b] = element.points;
+      return {
+        ...element,
+        points: [rotatePoint(a, pivot, radians), rotatePoint(b, pivot, radians)],
+      };
+    }
+    case 'freehand':
+      return {
+        ...element,
+        points: element.points.map((point) => rotatePoint(point, pivot, radians)),
+      };
+  }
+}
+
 /** Translate an element by (dx, dy), returning a new element. */
 function translateElement(element: Element, dx: number, dy: number): Element {
   switch (element.type) {
@@ -1330,16 +1360,25 @@ export class BoardCanvas {
    */
   reflowConnectors(): Element[] {
     const byId = new Map(this.board.elements.map((element) => [element.id, element]));
-    const changed: Element[] = [];
-    for (let index = 0; index < this.board.elements.length; index += 1) {
-      const element = this.board.elements[index];
-      if (!element || element.type !== 'line') continue;
-      const next = resolveConnector(element, byId);
-      if (next !== element) {
-        this.board.elements[index] = next;
-        changed.push(next);
+    const changedById = new Map<string, Element>();
+    // Auto-anchored connectors aim at the other endpoint, so when both ends
+    // move together the pair settles over a few passes. Iterate to convergence.
+    for (let pass = 0; pass < 10; pass += 1) {
+      let changed = false;
+      for (let index = 0; index < this.board.elements.length; index += 1) {
+        const element = this.board.elements[index];
+        if (!element || element.type !== 'line') continue;
+        const next = resolveConnector(element, byId);
+        if (next !== element) {
+          this.board.elements[index] = next;
+          byId.set(next.id, next);
+          changedById.set(next.id, next);
+          changed = true;
+        }
       }
+      if (!changed) break;
     }
+    const changed = [...changedById.values()];
     if (changed.length > 0) this.render();
     return changed;
   }
@@ -2368,9 +2407,9 @@ export class BoardCanvas {
 
   /**
    * Rotate the selection by the pointer's angular travel around its centre. The
-   * same delta is applied to each element about its own centre (multi-selection
-   * elements rotate in place, not around a shared pivot), and connectors reflow
-   * so attached ends meet the rotated outline.
+   * selection rotates rigidly as a group about its bounds centre (relative
+   * positions and angles are preserved); free connectors rotate with it and
+   * bound connectors reflow so attached ends meet the rotated outline.
    */
   private applyRotate(point: Point, constrain: boolean): void {
     const centre = this.rotateCentre;
@@ -2393,15 +2432,10 @@ export class BoardCanvas {
 
     if (this.pendingDuplicate && delta !== 0) this.duplicateSelection();
 
-    const degrees = (delta * 180) / Math.PI;
     for (const [id, origin] of this.dragOrigin) {
-      if (!isRotatable(origin)) continue;
       const index = this.board.elements.findIndex((e) => e.id === id);
       if (index < 0) continue;
-      this.board.elements[index] = {
-        ...origin,
-        rotation: normaliseDegrees((origin.rotation ?? 0) + degrees),
-      };
+      this.board.elements[index] = rotateElementAbout(origin, centre, delta);
     }
     if (delta !== 0) this.rotateChanged = true;
     this.reflowConnectors();
@@ -2412,7 +2446,7 @@ export class BoardCanvas {
     const rotated: Element[] = [];
     for (const id of this.dragOrigin.keys()) {
       const element = this.board.elements.find((e) => e.id === id);
-      if (element && isRotatable(element)) rotated.push(element);
+      if (element) rotated.push(element);
     }
     if (rotated.length > 0) this.handlers.onUpdate(this.withAttached(rotated));
   }

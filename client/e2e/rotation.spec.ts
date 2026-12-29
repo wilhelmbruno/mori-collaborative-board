@@ -79,6 +79,13 @@ function rotationOf(element: BoardElement): number {
   return Math.round(element.rotation ?? 0);
 }
 
+/** Rotate a point 90° clockwise around `pivot` (screen coordinates). */
+function rotate90(point: { x: number; y: number }, pivot: { x: number; y: number }) {
+  const dx = point.x - pivot.x;
+  const dy = point.y - pivot.y;
+  return { x: pivot.x - dy, y: pivot.y + dx };
+}
+
 test('Q+drag rotates a rectangle about its centre', async ({ page }) => {
   await page.goto('/?as=rotate-basic');
   const box = await canvasBox(page);
@@ -204,4 +211,187 @@ test('undo restores the rotation', async ({ page }) => {
 
   await page.keyboard.press('Control+z');
   await expect.poll(async () => rotationOf((await rects(page))[0]!)).toBe(0);
+});
+
+test('Q+drag rotates a multi-selection rigidly around its bounds centre', async ({ page }) => {
+  await page.goto('/?as=rotate-group-rigid');
+  const box = await canvasBox(page);
+  await drawRect(page, box, { x: 200, y: 200 }, { width: 100, height: 80 });
+  await drawRect(page, box, { x: 400, y: 300 }, { width: 100, height: 80 });
+  await expect.poll(async () => (await rects(page)).length).toBe(2);
+
+  // Marquee both rectangles: (180,180) → (520,400).
+  await dragWith(page, box, { x: 180, y: 180 }, { x: 520, y: 400 });
+  // Selection bounds x 200..500, y 200..380 → centre (350,290).
+  // Grab the centre of the left box (250,240) and swing 90° clockwise
+  // (its centre orbits to (400,190)).
+  await dragWith(page, box, { x: 250, y: 240 }, { x: 400, y: 190 }, ['q', 'Shift']);
+
+  await expect
+    .poll(async () =>
+      (await rects(page))
+        .map((r) => ({
+          x: Math.round(r.x ?? 0),
+          y: Math.round(r.y ?? 0),
+          rotation: Math.round(r.rotation ?? 0),
+        }))
+        .sort((a, b) => a.x - b.x),
+    )
+    .toEqual([
+      { x: 250, y: 350, rotation: 90 },
+      { x: 350, y: 150, rotation: 90 },
+    ]);
+});
+
+test('a selected free connector rotates rigidly with the group', async ({ page }) => {
+  await page.goto('/?as=rotate-group-line');
+  const box = await canvasBox(page);
+  await drawRect(page, box, { x: 200, y: 200 }, { width: 100, height: 80 });
+  await page.getByRole('button', { name: 'Line' }).click();
+  await page.mouse.move(box.x + 400, box.y + 300);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 500, box.y + 300, { steps: 5 });
+  await page.mouse.up();
+  await expect.poll(async () => (await boardElements(page)).length).toBe(2);
+
+  // Marquee both; selection bounds x 200..500, y 200..300 → centre (350,250).
+  await dragWith(page, box, { x: 150, y: 150 }, { x: 550, y: 350 });
+  await dragWith(page, box, { x: 250, y: 240 }, { x: 360, y: 150 }, ['q', 'Shift']);
+
+  await expect
+    .poll(async () => {
+      const all = await boardElements(page);
+      const rect = all.find((element) => element.type === 'rectangle');
+      const line = all.find((element) => element.type === 'line');
+      return {
+        rect: {
+          x: Math.round(rect?.x ?? 0),
+          y: Math.round(rect?.y ?? 0),
+          rotation: Math.round(rect?.rotation ?? 0),
+        },
+        line: (line?.points ?? []).map((p) => ({ x: Math.round(p.x), y: Math.round(p.y) })),
+      };
+    })
+    .toEqual({
+      rect: { x: 310, y: 110, rotation: 90 },
+      line: [
+        { x: 300, y: 300 },
+        { x: 300, y: 400 },
+      ],
+    });
+});
+
+test('a connector bound to group targets reflows rigidly with them', async ({ page }) => {
+  await page.goto('/?as=rotate-group-bound');
+  const box = await canvasBox(page);
+  await drawRect(page, box, { x: 150, y: 300 }, { width: 100, height: 80 });
+  await drawRect(page, box, { x: 450, y: 300 }, { width: 100, height: 80 });
+  await expect.poll(async () => (await rects(page)).length).toBe(2);
+
+  await page.getByRole('button', { name: 'Arrow' }).click();
+  await page.mouse.move(box.x + 200, box.y + 340);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 500, box.y + 340, { steps: 8 });
+  await page.mouse.up();
+
+  const [left, right] = (await rects(page)).sort((a, b) => (a.x ?? 0) - (b.x ?? 0));
+  await expect
+    .poll(async () => {
+      const line = (await boardElements(page)).find((element) => element.type === 'line');
+      return [line?.startBinding?.elementId, line?.endBinding?.elementId];
+    })
+    .toEqual([left!.id, right!.id]);
+  const lineBefore = (await boardElements(page)).find((element) => element.type === 'line');
+  const [startBefore, endBefore] = lineBefore!.points!;
+
+  // Select both rectangles (not the arrow): click left, Shift-click right.
+  await page.mouse.click(box.x + 200, box.y + 320);
+  await page.keyboard.down('Shift');
+  await page.mouse.click(box.x + 500, box.y + 320);
+  await page.keyboard.up('Shift');
+
+  // Selection bounds x 150..550, y 300..380 → centre (350,340).
+  await dragWith(page, box, { x: 200, y: 320 }, { x: 370, y: 190 }, ['q', 'Shift']);
+  await expect
+    .poll(async () => (await rects(page)).map(rotationOf).sort((a, b) => a - b))
+    .toEqual([90, 90]);
+
+  const pivot = { x: 350, y: 340 };
+  const expectedStart = rotate90(startBefore!, pivot);
+  const expectedEnd = rotate90(endBefore!, pivot);
+  await expect
+    .poll(async () => {
+      const updated = await boardElements(page);
+      const line = updated.find((element) => element.type === 'line');
+      const [start, end] = line?.points ?? [];
+      return {
+        bindings: [line?.startBinding?.elementId, line?.endBinding?.elementId],
+        withinTolerance:
+          !!start &&
+          !!end &&
+          Math.abs(start.x - expectedStart.x) < 1 &&
+          Math.abs(start.y - expectedStart.y) < 1 &&
+          Math.abs(end.x - expectedEnd.x) < 1 &&
+          Math.abs(end.y - expectedEnd.y) < 1,
+      };
+    })
+    .toEqual({ bindings: [left!.id, right!.id], withinTolerance: true });
+});
+
+test('undo restores a multi-selection rotation', async ({ page }) => {
+  await page.goto('/?as=rotate-group-undo');
+  const box = await canvasBox(page);
+  await drawRect(page, box, { x: 200, y: 200 }, { width: 100, height: 80 });
+  await drawRect(page, box, { x: 400, y: 300 }, { width: 100, height: 80 });
+  await expect.poll(async () => (await rects(page)).length).toBe(2);
+
+  await dragWith(page, box, { x: 180, y: 180 }, { x: 520, y: 400 });
+  await dragWith(page, box, { x: 250, y: 240 }, { x: 400, y: 190 }, ['q', 'Shift']);
+  await expect
+    .poll(async () => (await rects(page)).map(rotationOf).sort((a, b) => a - b))
+    .toEqual([90, 90]);
+
+  await page.keyboard.press('Control+z');
+  await expect
+    .poll(async () =>
+      (await rects(page))
+        .map((r) => ({
+          x: Math.round(r.x ?? 0),
+          y: Math.round(r.y ?? 0),
+          rotation: Math.round(r.rotation ?? 0),
+        }))
+        .sort((a, b) => a.x - b.x),
+    )
+    .toEqual([
+      { x: 200, y: 200, rotation: 0 },
+      { x: 400, y: 300, rotation: 0 },
+    ]);
+});
+
+test('alt+Q duplicates a multi-selection and rotates the copy rigidly', async ({ page }) => {
+  await page.goto('/?as=rotate-group-alt');
+  const box = await canvasBox(page);
+  await drawRect(page, box, { x: 200, y: 200 }, { width: 100, height: 80 });
+  await drawRect(page, box, { x: 400, y: 300 }, { width: 100, height: 80 });
+  await expect.poll(async () => (await rects(page)).length).toBe(2);
+
+  await dragWith(page, box, { x: 180, y: 180 }, { x: 520, y: 400 });
+  await dragWith(page, box, { x: 250, y: 240 }, { x: 400, y: 190 }, ['q', 'Alt', 'Shift']);
+
+  await expect
+    .poll(async () =>
+      (await rects(page))
+        .map((r) => ({
+          x: Math.round(r.x ?? 0),
+          y: Math.round(r.y ?? 0),
+          rotation: Math.round(r.rotation ?? 0),
+        }))
+        .sort((a, b) => a.x - b.x),
+    )
+    .toEqual([
+      { x: 200, y: 200, rotation: 0 },
+      { x: 250, y: 350, rotation: 90 },
+      { x: 350, y: 150, rotation: 90 },
+      { x: 400, y: 300, rotation: 0 },
+    ]);
 });
