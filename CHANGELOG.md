@@ -10,6 +10,8 @@ features a minor bump, and fixes a patch release.
 
 ## [Unreleased]
 
+## [1.1.1] — 2026-12-29
+
 ### Fixed
 
 - **Live drag modifiers.** Q and Alt/Option now behave like held modifiers for
