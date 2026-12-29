@@ -177,8 +177,8 @@ Text fields:
 **Anchoring model.** Text is positioned by a **bounding box** (`x`, `y`, `width`, `height`) as the source of truth — this keeps text shape-like (alignable, resizable, combinable with a background fill). The **`baseline`** field records the measured offset from the box top to the first glyph baseline, captured once when the text is laid out.
 
 - Editing and layout operate against the box; the stored `baseline` avoids re-measuring the font on every draw.
-- **Excalidraw export** passes box + `baseline` through directly (Excalidraw has the same fields).
-- **draw.io / SVG export** converts to a baseline anchor with `baselineY = y + baseline` (already measured, so no per-font heuristic is needed).
+- **Excalidraw export** (deferred post-1.0 — see `../../BACKLOG.md`) will pass box + `baseline` through directly (Excalidraw has the same fields).
+- **draw.io export** converts to a baseline anchor with `baselineY = y + baseline` (already measured, so no per-font heuristic is needed).
 
 > Rich text (bold runs, inline styling) is explicitly out of scope for v1; plain single-style text keeps the client, protocol, and exporters simple.
 >
@@ -258,12 +258,12 @@ Rendering note: z-order is still resolved from `elements` order; `groups` do not
 
 ## Export mapping notes
 
-- **Excalidraw** (`export`): rectangle/ellipse → `rectangle`/`ellipse` elements; connectors → Excalidraw `line`/`arrow` elements with `points` and arrowheads mapped from `startArrowhead`/`endArrowhead`; standalone text → a `text` element; an **embedded label (on a shape or connector) → a separate `text` element bound to its container** via `containerId` + `boundElements` (Excalidraw's container-text model — a small, well-defined conversion, not a fidelity problem); groups → Excalidraw `groupIds`; rotation → `angle`; `stroke`/`fill` → `strokeColor`/`strokeWidth`/`opacity`/`backgroundColor`. Emit Excalidraw's required defaults (`roughness`, `seed`, `fillStyle`, `strokeStyle`, `version`, `versionNonce`, `isDeleted`, `boundElements`, `updated`, `link`, `locked`) with sensible values. (`freehand` is not part of v1 and has no exporter mapping yet.)
+- **Excalidraw** (`export`; **deferred post-1.0** — see `../../BACKLOG.md`): planned mapping — rectangle/ellipse → `rectangle`/`ellipse` elements; connectors → Excalidraw `line`/`arrow` elements with `points` and arrowheads mapped from `startArrowhead`/`endArrowhead`; standalone text → a `text` element; an **embedded label (on a shape or connector) → a separate `text` element bound to its container** via `containerId` + `boundElements`; groups → Excalidraw `groupIds`; rotation → `angle`; `stroke`/`fill` → `strokeColor`/`strokeWidth`/`opacity`/`backgroundColor`; plus Excalidraw's required defaults (`roughness`, `seed`, `fillStyle`, `strokeStyle`, `version`, `versionNonce`, `isDeleted`, `boundElements`, `updated`, `link`, `locked`). (`freehand` is not part of v1 and has no exporter mapping yet.)
 - **draw.io** (export): each element becomes an `mxCell` under a `<mxGraphModel>`; connectors map to `mxCell` edges with arrowhead styles mapped to `startArrow`/`endArrow` (solid → classic, open, diamond, circle → oval); shapes map to geometries with an **embedded label → the cell's `value`**, and connectors map their **label → the edge cell's `value`** (draw.io's native label model). **Attached endpoints become real connections**: the edge cell gets `source`/`target` cell references plus `exitX/exitY/exitPerimeter` (and `entryX/entryY`) — a pinned side or spot is exported as that exact normalized point, while auto anchoring is exported as the center with `perimeter=1`, so diagrams.net projects onto the outline toward the other end, exactly as Mori does. Groups are flattened and labels use draw.io's own wrapping, so the result is editable rather than pixel-identical. Freehand is dropped.
 - **PNG** (export): a camera-independent raster snapshot rendered client-side from the native model at up to 2× with a white background; not a lossless interchange format.
 
-## Open questions
+## Resolved, deferred, and out of scope for v1
 
-- Freehand smoothing algorithm (resolved when `freehand` is introduced, not before).
-- Full machine-readable JSON Schema artifacts (`$schema` URL, generated types) — a follow-up once the element set is stable.
-- Nested groups (groups of groups) — explicitly out of scope for v1; the flat `groupId` model is the extensible base.
+- **Resolved:** the board JSON Schema is published at `/schemas/board-v1.json` (source `client/public/schemas/board-v1.json`) and a Playwright contract test validates a real board against it.
+- **Deferred post-1.0:** freehand smoothing is part of the freehand backlog item (`../../BACKLOG.md`); Excalidraw export is deferred post-1.0 (`../../BACKLOG.md`).
+- **Out of scope for v1:** nested groups (groups of groups) — the flat `groupId` model is the extensible base.

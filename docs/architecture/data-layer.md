@@ -156,12 +156,12 @@ server binary with `sqlx::migrate!`, and applied with `mori-server migrate`
 
 ## JSON data format
 
-Each board document is a JSON object with a stable, versioned envelope and a clean, native vector payload. We **store** a tidy, lossless vector format of our own; interop is handled by **export adapters** (Excalidraw, and draw.io if the mapping is tractable) rather than by adopting another tool's schema as our storage format.
+Each board document is a JSON object with a stable, versioned envelope and a clean, native vector payload. We **store** a tidy, lossless vector format of our own; interop is handled by **export adapters** (draw.io is implemented; Excalidraw export is deferred post-1.0 — see `../../BACKLOG.md`) rather than by adopting another tool's schema as our storage format.
 
 ### Design stance
 
 - **Native format = clean and vector-first.** We own a minimal, lossless shape schema (no hand-drawn `roughness`/`seed` styling noise, no Excalidraw-specific fields) as the single source of truth.
-- **Export = adapters.** A pure function turns our native elements into Excalidraw `.excalidraw` JSON and — as a stretch goal — draw.io `.drawio` (mxGraph) XML. Imports, where they exist, are the inverse.
+- **Export = adapters.** The shipped adapters produce draw.io `.drawio` (mxGraph) XML, native JSON and PNG; Excalidraw `.excalidraw` JSON export is deferred post-1.0 (`../../BACKLOG.md`), as are imports.
 - **Keep the two concerns separate.** Storage stays clean and versionable; exporters can drift and be enhanced without touching the durable format.
 
 ### Envelope
@@ -208,12 +208,14 @@ A minimal, vector-clean element set that maps cleanly onto our tool set and both
 
 ### Export targets
 
-| Target | Format | Feasibility |
+| Target | Format | Status |
 |---|---|---|
-| Excalidraw | `.excalidraw` JSON | High — our element types are a subset of Excalidraw's; map our native fields to Excalidraw's (`stroke`→`strokeColor`/`strokeWidth`, `fill`→`backgroundColor`, etc.) and emit required defaults (`roughness`, `seed`, `fillStyle`, …) with sensible values. |
-| draw.io | `.drawio` XML (mxGraph) | Moderate — a bridge, not a drop-in. Rectangles/ellipses/connectors/text map naturally to `mxCell` shapes/edges; freehand strokes and rich styling are lossy or need approximation. Scope this as a later, optional exporter. |
+| draw.io | `.drawio` XML (mxGraph) | Implemented — rectangles/ellipses/connectors/text map to `mxCell` shapes/edges; attached connectors become real source/target connections; groups are flattened and export is editable rather than pixel-identical. |
+| Native JSON | `.mori.json` | Implemented — lossless board JSON. |
+| PNG | `.png` | Implemented — camera-independent 2× raster snapshot of the canvas appearance. |
+| Excalidraw | `.excalidraw` JSON | **Deferred post-1.0** (`../../BACKLOG.md`) — mapping notes are in `board-format.md`. |
 
-> Excalidraw import (reading `.excalidraw` into Mori) is comparatively easy and may be added alongside export; draw.io import is lower value initially and can be deferred.
+> Excalidraw and draw.io import are deferred post-1.0 (see `../../BACKLOG.md`).
 
 ### Rules and extensibility
 
@@ -227,9 +229,9 @@ A minimal, vector-clean element set that maps cleanly onto our tool set and both
 Two nested choices, both valid early on:
 
 1. **Snapshot model (start here).** Store the whole board as a single JSONB document (`boards.snapshot`), keyed by an incrementing `version`. Edits read-modify-write the snapshot under a transaction; `version` acts as an optimistic-concurrency check. Simplest to implement and reason about; fine at small board sizes.
-2. **Append-only edit log (later).** Store each `EDIT` as a row in an `board_edits` table (board id, seq, payload). Boards are reconstructed by replaying the log, with periodic snapshots as checkpoints. Enables richer history/undo across collaborators and more efficient partial persistence when boards grow.
+2. **Append-only edit log (deferred post-1.0; preferred CRDT path).** Store each accepted edit as an ordered operation row per board (board id, seq, operation, payload). Boards are reconstructed by replaying the log, with periodic snapshots as checkpoints. Enables richer history/undo across collaborators and more efficient partial persistence when boards grow; tracked in `../../BACKLOG.md` as the preferred substrate for an op-based CRDT.
 
-**Recommendation:** implement the **snapshot model** first, but through the storage adapter so we can move to an append-only log (or object storage for large snapshots) without touching the domain layer.
+**Recommendation:** the **snapshot model** is the current implementation, behind the storage adapter so we can move to the append-only edit log (or object storage for large snapshots) without touching the domain layer.
 
 ## Access enforcement
 
@@ -243,11 +245,11 @@ Two nested choices, both valid early on:
 |---|---|---|
 | 0 (now) | SQLite (local dev) | Single file, runs inside the container image |
 | 1 (initial deploy) | Single Postgres instance (operator or managed) | Meets ~20 sessions comfortably |
-| 2 (growth) | Postgres + object storage for large snapshots, or an append-only edit log | Preserve the adapter boundary |
+| 2 (growth) | Postgres + object storage for large snapshots, or an append-only edit log (post-1.0 preferred CRDT path — see `../../BACKLOG.md`) | Preserve the adapter boundary |
 | 3 (horizontal) | Shared Postgres + sticky-less fanout (see `../deployment/openshift.md`) | Documented as a separate ADR before adoption |
 
-## Open questions
+## Resolved decisions
 
-- When (if ever) to introduce the append-only edit log. Its relationship to a future CRDT (op-based versus state-based) is discussed in `../../BACKLOG.md`; the log is independently useful for history, audit and partial persistence.
-- Backup/restore and retention policy for board snapshots.
-- Keeping the published JSON Schema (`/schemas/board-v1.json`) in sync as element features are added; the Playwright contract test validates a real board against it and guards the element union.
+- **Append-only edit log:** deferred post-1.0 and recorded in `../../BACKLOG.md` as the preferred substrate for an op-based CRDT.
+- **Backup/restore and retention:** shipped via `scripts/backup.sh`, `scripts/restore.sh`, `docs/deployment/backup.md` and `MORI_BACKUP_RETENTION_DAYS`.
+- **JSON Schema sync:** the schema is published at `/schemas/board-v1.json`; a Playwright contract test validates a real board against it and guards the element union.

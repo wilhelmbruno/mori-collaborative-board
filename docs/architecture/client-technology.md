@@ -94,8 +94,8 @@ Consequences to keep in mind:
 - Source maps in dev; stripped in the production image.
 - React/Radix/Tailwind add to the bundle (~73 kB gzip at time of writing); acceptable for chrome — the canvas hot path stays vanilla.
 
-## Open questions
+## Deferred / accepted decisions
 
-- Whether to adopt a CRDT for offline support later (deferred by design; server authority for now).
-- Whether to code-split heavier UI chrome as it grows.
-- Inline (in-canvas) text editing to replace the modal text-entry dialog.
+- CRDT / offline support is deferred post-1.0 (`../../BACKLOG.md`); the server stays authoritative for now.
+- In-canvas inline text editing replaced the modal text-entry dialog (implemented) — see the editing notes above.
+- Code-splitting heavier UI chrome is accepted as-is for now; the production bundle size is tracked in `CHANGELOG.md` and can be split later if it grows.

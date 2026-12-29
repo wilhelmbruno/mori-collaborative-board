@@ -60,7 +60,7 @@ mori/
 - **Single image.** For the initial phase, server + client are shipped in one container image. Do not introduce a multi-image deployment without updating `docs/deployment/image.md`.
 - **Scale targets.** Code must not hard-limit concurrency, but initial capacity target is ~20 simultaneous sessions. Sizing guidance lives in `docs/deployment/openshift.md`.
 - **Security focus.** Auth is a first-class concern; personal-vs-shared access controls must be enforced server-side, never client-side.
-- **CI/CD is host-neutral.** The `Makefile` is the executable contract; runners (GitHub Actions, GitLab, OpenShift Pipelines) are thin adapters. The runner host is still undecided. Do not apply manifests to a cluster from CI — write an image digest to the GitOps overlay and let ArgoCD reconcile; see `docs/deployment/environments.md`.
+- **CI/CD is host-neutral.** The `Makefile` is the executable contract; runners (GitHub Actions, GitLab, OpenShift Pipelines) are thin adapters. GitHub Actions is the first runner adapter (`.github/workflows/ci.yml`); the delivery model is documented in ADR-0013 and `docs/deployment/environments.md`. Do not apply manifests to a cluster from CI — write an image digest to the GitOps overlay and let ArgoCD reconcile.
 - **Extensions stay in one directory.** Customer-branch menu items, tools, palette overrides, and styles live in `client/src/extensions/plugins/` and are auto-discovered. Do not add customer-specific code to core files; see `docs/extensions.md`.
 
 ## Development commands

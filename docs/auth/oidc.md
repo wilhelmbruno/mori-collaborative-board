@@ -166,10 +166,10 @@ Authentication must not make automated testing (unit, integration, e2e, Playwrig
 - **Auth-flow tests (separate suite):** the real OIDC redirect/callback/session-cookie flow and token validation are covered by a smaller suite running against a **local mock OIDC provider** (static JWKS + authorize/token endpoints), so the critical auth logic is tested without an external IdP.
 - **Guardrails:** `X-Mori-Test-User` / `?as=` are honored **only** in `dev` mode; `oidc` mode ignores them. The production image runs `oidc`.
 
-> See `../../deployment/ci-cd.md` for the full pipeline, command reference, and an example workflow.
+> See `../../deployment/ci-cd.md` for the full pipeline, command reference, and the committed workflow in `.github/workflows/ci.yml`.
 
-## Open questions
+## Session and scope decisions
 
-- Token/session refresh policy (how long a session lives, idle timeout).
-- Whether to use OIDC scopes (`openid profile email`) beyond the minimum.
-- Revocation UX for invitations and collaborators.
+- **Session lifetime:** the signed session cookie is issued with a 24-hour TTL (`SESSION_TTL_SECS`); there is no sliding refresh — re-login after expiry.
+- **Scopes:** configurable via `MORI_OIDC_SCOPES` (default `openid profile email`).
+- **Revocation:** resetting invite links increments the board invite epoch and revokes all outstanding links; existing collaborators keep access. Per-collaborator removal is not implemented yet and is a documented limitation.

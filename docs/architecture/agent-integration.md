@@ -260,7 +260,7 @@ the same batch, so the whole call is:
 - Rate-limit and audit agent-initiated edits by token (implemented: per-token edit bucket and the `board_edits` audit log).
 - Validate every tool argument server-side (as with any client) before applying an edit; the server remains the source of truth.
 
-## Open questions
+## Deferred / resolved
 
-- Whether to offer the remote MCP endpoint in the initial phase (deferred past 1.0; see `../../BACKLOG.md`).
-- How long to retain the audit log in production (the default is 90 days).
+- The remote MCP endpoint is deferred post-1.0 (see `../../BACKLOG.md`).
+- Audit-log retention is configurable via `MORI_AUDIT_RETENTION_DAYS` (default 90 days; `0` keeps forever; pruned at startup and every six hours).

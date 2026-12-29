@@ -17,8 +17,10 @@ and note them in `CHANGELOG.md`. Items we are actively building live in
 | **Redis fanout** | One server replica comfortably covers the ~20-session target; a shared broker adds an operational dependency | We need more than one replica (HA or scale), or sticky sessions become painful |
 | **Freehand / brush** | Text and vector shapes cover the product; freehand would pull in a compact encoding, renderer, hit-testing and lossy export work | Users ask for sketching, or we have spare protocol/format budget |
 | **Remote MCP endpoint** | A network-facing MCP endpoint has a much larger security surface than the local stdio adapter | Hosted agents must attach without a local install |
-| **Excalidraw import** | Export already covers sharing out of Mori; import needs a careful, lossy mapping | Users need to migrate existing `.excalidraw` files in |
+| **Excalidraw export** | draw.io, native JSON and PNG cover sharing out of Mori; Excalidraw's mapping and fidelity policy need their own work | Users or integrations need `.excalidraw` output (see below) |
+| **Excalidraw import** | Sharing out is covered by draw.io/native JSON/PNG; import needs a careful, lossy mapping | Users need to migrate existing `.excalidraw` files in |
 | **draw.io import** | Lowest value and highest mapping cost of the import targets | Enterprise migration demand justifies the bridge |
+| **Append-only edit log (CRDT path)** | Current snapshot + `board_edits` audit suffices at the ~20-session target; the substrate choice belongs with the future CRDT ADR | Offline/CRDT convergence or multi-replica ordering becomes a requirement — preferred path to an op-based CRDT (see below) |
 | **CRDT / offline support** | Changes the document model, persistence, protocol and undo semantics; the authoritative single-writer model is simpler and sufficient at this scale | Offline editing or multi-replica convergence becomes a product requirement (see the detailed note below) |
 
 ## Redis fanout (multi-replica scale-out)
@@ -77,21 +79,47 @@ trust boundary between Mori and the agent host.
 
 **References.** `docs/architecture/agent-integration.md` (§ Remote MCP).
 
+## Excalidraw export
+
+**What.** Emit an `.excalidraw` JSON file from the native board model. Today the
+client exports PNG, draw.io XML and native JSON; the Excalidraw exporter was
+described in early design docs but never implemented.
+
+**Why deferred.** Sharing out of Mori is covered by draw.io (editable
+diagrams.net XML), native JSON and PNG. A faithful Excalidraw export has to map
+Mori's container labels to Excalidraw's `containerId`/`boundElements` model,
+groups to `groupIds`, rotation to `angle`, and emit Excalidraw's required
+defaults (`roughness`, `seed`, `fillStyle`, `strokeStyle`, `version`,
+`versionNonce`, `isDeleted`, `updated`, `link`, `locked`). That is a bounded
+adapter, but it is not needed for 1.0.
+
+**Start when.** Users or integrations need `.excalidraw` output specifically
+(not just an editable diagram).
+
+**Prerequisites.** A written mapping table (including freehand policy —
+freehand itself is deferred and currently has no exporter mapping), a policy for
+unrepresentable fields, validation of the generated document, and round-trip
+tests against representative drawings.
+
+**References.** `docs/architecture/board-format.md` (§ Export mapping notes),
+`docs/architecture/data-layer.md` (§ Export targets).
+
 ## Excalidraw import
 
-**What.** Read an `.excalidraw` file into Mori's native format. Export already
-exists; import is the reverse mapping.
+**What.** Read an `.excalidraw` file into Mori's native format. Import is the
+reverse mapping of Excalidraw export (itself post-1.0; see above).
 
-**Why deferred.** Sharing out of Mori is covered by export. Import has to deal
-with Excalidraw's container-text model (`containerId`/`boundElements`), group
-ids, bindings, roughness/seed and fields Mori does not model. A sloppy import is
-worse than none.
+**Why deferred.** Sharing out of Mori is covered by draw.io/native JSON/PNG.
+Import has to deal with Excalidraw's container-text model
+(`containerId`/`boundElements`), group ids, bindings, roughness/seed and fields
+Mori does not model. A sloppy import is worse than none.
 
 **Prerequisites.** A written mapping table in both directions, a policy for
 unrepresentable fields (drop vs approximate), validation of untrusted files, and
 round-trip tests against representative drawings.
 
-**References.** `docs/architecture/data-layer.md` (§ Import/export targets).
+**References.** `docs/architecture/data-layer.md` (§ Import/export targets),
+`docs/architecture/board-format.md` (§ Export mapping notes).
 
 ## draw.io import
 
@@ -105,6 +133,34 @@ common “hand the diagram to a draw.io user” case.
 mxGraph style model to approximate.
 
 **References.** `docs/architecture/data-layer.md` (§ Import/export targets).
+
+## Append-only edit log (CRDT path)
+
+**What.** Persist each accepted edit as an ordered operation row per board
+(board id, seq, operation, payload) and reconstruct boards by replaying the log
+with periodic snapshot checkpoints. The existing `board_edits` audit table
+records attribution for accepted edits, but is retention-pruned and is not a
+replayable board log.
+
+**Why deferred.** The snapshot model plus the attributed `board_edits` audit
+meets the ~20-session target with a simpler read/write path. An operation log
+would add replay/compaction, event-schema versioning, checkpoints and a new
+consistency model for partial persistence and history. The product owner has
+decided this is the **preferred path to a future op-based CRDT** — not an
+optional audit-only change — so it is tracked here rather than as an open
+question.
+
+**Start when.** Offline editing or multi-replica convergence becomes a
+requirement (the CRDT trigger), or partial persistence/replay history is needed
+before then.
+
+**Prerequisites.** An ADR defining the consistency and ordering model; an
+operation/event schema with versioning; replay + snapshot compaction with
+tests; retention/pruning rules; interaction with undo/redo and the existing
+audit log; a plan for migrating existing snapshot boards.
+
+**References.** `docs/architecture/data-layer.md` (§ Representing a drawing,
+§ Migrations), the CRDT note below, `docs/decisions/adr-0012-batched-edits-audit-throttling.md`.
 
 ## CRDT / offline support (detailed note)
 
@@ -160,14 +216,13 @@ other. There are two independent axes:
 
 So:
 
-- An **append-only edit log is useful on its own** — audit, per-edit attribution,
-  replay/debugging, and more efficient partial persistence — even if we never
-  adopt a CRDT.
+- An **append-only edit log is useful on its own** — replay/debugging and more
+  efficient partial persistence — even if we never adopt a CRDT.
 - A **CRDT does not have to use a log** (state-based CRDTs merge snapshots), but
-  the clean, op-based design does. If we pick that design, the log becomes a
-  **prerequisite**, not an optional extra.
-- The edit log is currently an **open question** in `docs/architecture/data-layer.md`,
-  not deferred by this file. Decide it on its own merits.
+  the clean, op-based design does. The append-only edit log is therefore the
+  **preferred way to implement a future CRDT**, and is tracked in this backlog
+  (see **Append-only edit log** above). If we pick the op-based design, the log
+  is a prerequisite, not an optional extra.
 
 ### Options (for the future ADR, not a commitment)
 
@@ -181,14 +236,16 @@ So:
 3. **Stay authoritative.** No CRDT; keep last-writer-wins. Correct unless offline
    or multi-writer convergence becomes a requirement.
 
-Recommendation for when we start: write the ADR first, spike option 1 or 2 with
-an existing library before committing to a hand-rolled CRDT, and start with
+Recommendation for when we start: write the ADR first, adopt the append-only
+edit log (the preferred op-log substrate tracked above), spike option 1 or 2
+with an existing library before committing to a hand-rolled CRDT, and start with
 shapes and connectors — **not** text labels, which are the hardest part.
 
 ### Prerequisites before any code
 
 - An accepted ADR defining the consistency model and what “offline” means.
-- A decision on the append-only edit log (op log) versus CRDT snapshots.
+- Adopt the append-only edit log (preferred CRDT path, tracked above) instead of
+  CRDT snapshots.
 - A text/label model that can grow into a sequence CRDT.
 - A board-format and protocol version bump plan, and a server-before-client
   upgrade story.
@@ -201,8 +258,8 @@ per-edit attribution and the audit log, agent token rate limiting,
 backup/restore, and the published board JSON Schema. New deferred work belongs in
 the sections above.
 
-CI/CD is intentionally **not** tracked here. Its runner host is still being
-chosen, but the delivery model is documented in
+CI/CD is intentionally **not** tracked here. GitHub Actions is the first runner
+adapter; the delivery model is documented in
 [`docs/decisions/adr-0013-delivery-model.md`](docs/decisions/adr-0013-delivery-model.md),
 with environment/GitOps details in `docs/deployment/environments.md` and the
 security/dependency policy in `docs/deployment/security-and-dependencies.md`.

@@ -67,7 +67,7 @@ A user can attach their own **AI agent** to help draw. This is done via a separa
 Two kinds of state with different requirements:
 
 - **Ephemeral / hot state** — active sessions, connected peers, **cursors/presence**, in-flight edits — lives in memory and is never persisted.
-- **Durable state** — board contents, memberships/invitations, API tokens — is written through a swappable **storage adapter**: SQLite (local/dev) or **PostgreSQL** (production/Compose), both implemented. Boards use a clean native vector JSON format (with Excalidraw/draw.io as export targets). See `data-layer.md`, `board-format.md`, and `../deployment/openshift.md`.
+- **Durable state** — board contents, memberships/invitations, API tokens — is written through a swappable **storage adapter**: SQLite (local/dev) or **PostgreSQL** (production/Compose), both implemented. Boards use a clean native vector JSON format (draw.io export, native JSON and PNG are implemented; Excalidraw export is deferred post-1.0 — see `../../BACKLOG.md`). See `data-layer.md`, `board-format.md`, and `../deployment/openshift.md`.
 
 ## Core flows
 
@@ -119,7 +119,7 @@ Two kinds of state with different requirements:
 - **No artificial concurrency limits.** Code should scale by available resources; the ~20-session target is a sizing assumption, not an enforced ceiling.
 - **Presence is ephemeral.** Cursors/selection are fan-out-only, lossy-tolerant, and never persisted to storage or the board document.
 
-## Open questions / next steps
+## Resolved decisions
 
-- Message ordering model (per-board single-writer serialization vs. per-object) — the snapshot model implies per-board serialization initially.
-- Undo/redo scope across collaborators.
+- **Message ordering:** per-board single-writer serialization — one authoritative ordered edit stream per board (`rooms.rs`, `protocol.md`).
+- **Undo/redo scope:** client-side and per user, replayed through the authoritative edit path (ADR-0010).

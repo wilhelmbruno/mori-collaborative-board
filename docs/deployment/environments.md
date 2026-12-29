@@ -185,7 +185,6 @@ version.
 
 ## Open questions
 
-- Runner host (public GitHub vs private vs in-cluster) — see `ci-cd.md`.
 - Deploy repo vs in-repo `deploy/` tree.
 - ArgoCD `PostSync` job vs external uptime monitor for post-deploy checks.
 - Whether acc should keep the previous digest warm for comparative testing.

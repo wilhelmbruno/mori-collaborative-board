@@ -5,7 +5,7 @@ Status: **living document** — start here, extend as the pipeline grows.
 This describes how changes are validated automatically and shipped as the single
 Mori image. It covers the pipeline stages, the testing strategy (including why
 tests don't need an external identity provider), the security gates, the exact
-commands, and an example workflow you can adapt.
+commands, and the committed workflow in `.github/workflows/ci.yml`.
 
 Related decisions and docs:
 
@@ -379,27 +379,29 @@ targets, never re-implement the steps.
 These are the parts that still need a decision or implementation. They are listed
 so the pipeline can be built incrementally without losing them.
 
-1. **Runner host** — resolved for the PR gates: GitHub Actions is the first
-   adapter (`.github/workflows/ci.yml`); the design stays host-neutral through
-   the `Makefile`. Promotion jobs and the fork-PR policy remain open.
-2. **Deploy repo vs in-repo `deploy/`** — see [`environments.md`](environments.md).
-3. **Signing backend** — cosign keyless vs a managed key; wire signature
+Resolved: the runner host for the PR gates is **GitHub Actions** (first adapter,
+`.github/workflows/ci.yml`; the `Makefile` stays host-neutral), and database
+migrations use embedded sqlx migrations (`server/migrations/`, see
+`../architecture/data-layer.md`).
+
+1. **Deploy repo vs in-repo `deploy/`** — see [`environments.md`](environments.md).
+2. **Signing backend** — cosign keyless vs a managed key; wire signature
    verification into ArgoCD.
-4. **Backup check** — a prod promotion that includes a migration should confirm a
+3. **Backup check** — a prod promotion that includes a migration should confirm a
    recent backup exists (see [`backup.md`](backup.md)).
-5. **Load/performance gate** — a single-pod capacity check near the ~20-session
+4. **Load/performance gate** — a single-pod capacity check near the ~20-session
    target; not a PR gate yet.
-6. **DAST** — an authenticated scan against acc before prod promotion.
-7. **Flaky-test policy** — quarantine with an owner and an expiry; never silently
+5. **DAST** — an authenticated scan against acc before prod promotion.
+6. **Flaky-test policy** — quarantine with an owner and an expiry; never silently
    retry security gates.
-8. **Notification channel** — where the owner gets "acc is ready to test" and
+7. **Notification channel** — where the owner gets "acc is ready to test" and
    "prod rollback happened" (chat/email/dashboard).
-9. **LLM-assisted owner summary** — whether and when to add a self-hosted model
+8. **LLM-assisted owner summary** — whether and when to add a self-hosted model
    (for example on GitLab runners) to draft the summary. The guardrails above
    are the condition for adopting it; the deterministic template stays the
    fallback.
-10. **Preview environments** — optional per-PR environments; deferred.
-11. **Multi-arch images** — the registry currently publishes `linux/amd64` only;
+9. **Preview environments** — optional per-PR environments; deferred.
+10. **Multi-arch images** — the registry currently publishes `linux/amd64` only;
     add Buildx/QEMU or a native arm64 runner with a manifest merge when a
     deployment needs it.
 
