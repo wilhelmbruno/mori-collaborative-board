@@ -10,6 +10,13 @@ features a minor bump, and fixes a patch release.
 
 ## [Unreleased]
 
+### Fixed
+
+- **Stale own-edit echoes no longer roll back local state.** The client now
+  ignores the server `APPLY` echo of edits it already applied optimistically
+  (matching pending local edits), so a delayed echo cannot overwrite a newer
+  local undo/redo and suppress the corresponding edit to the server.
+
 ## [1.1.1] — 2026-12-29
 
 ### Fixed

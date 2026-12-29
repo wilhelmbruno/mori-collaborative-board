@@ -22,7 +22,14 @@ import { PresenceController } from './presence';
 import { ConnectionController } from './connection';
 import { RemoteCursors } from './remoteCursors';
 import { ThemeController } from './theme/controller';
-import { buildUndoEntry, planPatch, snapshotBoard, type Patch, type UndoEntry } from './undo';
+import {
+  buildUndoEntry,
+  deepEqual,
+  planPatch,
+  snapshotBoard,
+  type Patch,
+  type UndoEntry,
+} from './undo';
 import { UiRoot } from './ui/UiRoot';
 import { openColorMenu } from './ui/bridge';
 import {
@@ -199,6 +206,11 @@ async function main(): Promise<void> {
   let selfConnectionId: string | null = null;
   const outbox: Edit[] = [];
   const MAX_OUTBOX = 1000;
+  // Edits sent on the open socket whose APPLY echo has not arrived yet. The
+  // local board already reflects them, so their echoes are acknowledgements:
+  // re-applying an old echo can roll back newer local state (for example an
+  // undo/redo that ran before the echo landed).
+  const pendingOwnEdits: Edit[] = [];
 
   // Agent edits that landed after this user's last action, newest last. Cmd+Z
   // walks these back first (reverse chronological), then the local history.
@@ -217,6 +229,7 @@ async function main(): Promise<void> {
   const send = (edit: Edit): void => {
     if (socket && socket.readyState === WebSocket.OPEN) {
       socket.send(encodeFrame(Msg.EDIT, edit));
+      pendingOwnEdits.push(edit);
       return;
     }
     // Keep edits made while disconnected; they are replayed after WELCOME.
@@ -231,7 +244,16 @@ async function main(): Promise<void> {
       const edit = outbox.shift();
       if (!edit) break;
       ws.send(encodeFrame(Msg.EDIT, edit));
+      pendingOwnEdits.push(edit);
     }
+  };
+
+  /** Drop the matching pending local edit when its own APPLY echo arrives. */
+  const consumeOwnEcho = (edit: Edit): boolean => {
+    const index = pendingOwnEdits.findIndex((pending) => deepEqual(pending, edit));
+    if (index < 0) return false;
+    pendingOwnEdits.splice(index, 1);
+    return true;
   };
   let lastCursorSent = 0;
   let cursorTimer: number | null = null;
@@ -521,6 +543,7 @@ async function main(): Promise<void> {
           agentUndo.length = 0;
           agentRedo.length = 0;
           pendingApplies.length = 0;
+          pendingOwnEdits.length = 0;
           // The title comes from the REST bootstrap; a room's welcome snapshot can
           // lag behind a rename, so do not let it clobber the tab title.
           canvas.setBoard(welcome.board);
@@ -532,9 +555,13 @@ async function main(): Promise<void> {
           break;
         }
         case Msg.APPLY: {
+          const apply = parsePayload<Apply>(frame);
+          // Our own echoed edits are already applied optimistically; ignore the
+          // acknowledgement so a delayed echo cannot overwrite newer local state.
+          if (apply.origin !== 'agent' && consumeOwnEcho(apply.edit)) break;
           // While a gesture or inline edit is in flight the board is mid-action:
           // wait for it to settle so the recorded patches describe real states.
-          pendingApplies.push(parsePayload<Apply>(frame));
+          pendingApplies.push(apply);
           flushPendingApplies();
           break;
         }

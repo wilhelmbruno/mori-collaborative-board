@@ -690,6 +690,97 @@ test('redo restores a multi-selection rotation', async ({ page }) => {
   ]);
 });
 
+test('delayed own edit echoes do not break redo', async ({ page }) => {
+  // Hold server APPLY frames so stale echoes of the user's own earlier edits
+  // land after undo; with no dedupe they roll local state back and suppress the
+  // redo edit, leaving the server unrotated.
+  await page.addInitScript(() => {
+    const held: Array<() => void> = [];
+    const api = window as unknown as {
+      __heldApplies: () => number;
+      __releaseApplies: (count: number) => void;
+    };
+    api.__heldApplies = () => held.length;
+    api.__releaseApplies = (count) => {
+      for (let index = 0; index < Math.min(count, held.length); index += 1) {
+        held.shift()!();
+      }
+    };
+    const Original = window.WebSocket;
+    class HeldWebSocket extends Original {
+      set onmessage(handler: ((this: WebSocket, ev: MessageEvent) => unknown) | null) {
+        if (!handler) {
+          super.onmessage = null;
+          return;
+        }
+        super.onmessage = (ev: MessageEvent) => {
+          if (ev.data instanceof ArrayBuffer && ev.data.byteLength >= 8) {
+            const view = new DataView(ev.data);
+            if (view.getUint8(2) === 5) {
+              const copy = ev.data.slice(0);
+              held.push(() => {
+                handler.call(this, new MessageEvent('message', { data: copy }));
+              });
+              return;
+            }
+          }
+          handler.call(this, ev);
+        };
+      }
+      get onmessage() {
+        return super.onmessage;
+      }
+    }
+    // @ts-expect-error test override
+    window.WebSocket = HeldWebSocket;
+  });
+
+  await page.goto('/?as=rotate-group-redo-echo');
+  const box = await canvasBox(page);
+  await drawRect(page, box, { x: 200, y: 200 }, { width: 100, height: 80 });
+  await drawRect(page, box, { x: 400, y: 300 }, { width: 100, height: 80 });
+  await expect.poll(async () => (await rects(page)).length).toBe(2);
+
+  await dragWith(page, box, { x: 180, y: 180 }, { x: 520, y: 400 });
+  await dragWith(page, box, { x: 250, y: 240 }, { x: 400, y: 190 }, ['q', 'Shift']);
+  const rotated = async () =>
+    (await rects(page))
+      .map((r) => ({
+        x: Math.round(r.x ?? 0),
+        y: Math.round(r.y ?? 0),
+        rotation: Math.round(r.rotation ?? 0),
+      }))
+      .sort((a, b) => a.x - b.x);
+  await expect.poll(rotated).toEqual([
+    { x: 250, y: 350, rotation: 90 },
+    { x: 350, y: 150, rotation: 90 },
+  ]);
+  // Two creation echoes + two rotation echoes are now queued.
+  await expect
+    .poll(() =>
+      page.evaluate(() => (window as unknown as { __heldApplies: () => number }).__heldApplies()),
+    )
+    .toBe(4);
+  const beforeUndo = 4;
+
+  await page.keyboard.press('Control+z');
+  await expect.poll(rotated).toEqual([
+    { x: 200, y: 200, rotation: 0 },
+    { x: 400, y: 300, rotation: 0 },
+  ]);
+
+  await page.evaluate(
+    (count) =>
+      (window as unknown as { __releaseApplies: (n: number) => void }).__releaseApplies(count),
+    beforeUndo,
+  );
+  await page.keyboard.press('Control+Shift+z');
+  await expect.poll(rotated).toEqual([
+    { x: 250, y: 350, rotation: 90 },
+    { x: 350, y: 150, rotation: 90 },
+  ]);
+});
+
 test('alt+Q remaps cloned bound connectors to the cloned shapes', async ({ page }) => {
   await page.goto('/?as=rotate-group-alt-bound');
   const box = await canvasBox(page);
