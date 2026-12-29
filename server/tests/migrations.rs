@@ -107,7 +107,10 @@ async fn fresh_sqlite_requires_migrate_and_migrate_is_idempotent() {
         display_name: "Migrated User".to_string(),
     };
     storage.upsert_user(&user).await.unwrap();
-    let board = storage.create_board(user.id, "Migrated board").await.unwrap();
+    let board = storage
+        .create_board(user.id, "Migrated board")
+        .await
+        .unwrap();
     assert_eq!(storage.list_boards(user.id).await.unwrap().len(), 1);
     assert_eq!(storage.board_owner(board.id).await.unwrap(), Some(user.id));
 

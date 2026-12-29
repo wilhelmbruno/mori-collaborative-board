@@ -78,10 +78,9 @@ pub async fn pending_sqlite(pool: &SqlitePool) -> Result<Vec<i64>, StorageError>
 
 /// Versions known to the embedded PostgreSQL migrator that are not applied yet.
 pub async fn pending_postgres(pool: &PgPool) -> Result<Vec<i64>, StorageError> {
-    let has_table: bool =
-        sqlx::query_scalar("SELECT to_regclass('_sqlx_migrations') IS NOT NULL")
-            .fetch_one(pool)
-            .await?;
+    let has_table: bool = sqlx::query_scalar("SELECT to_regclass('_sqlx_migrations') IS NOT NULL")
+        .fetch_one(pool)
+        .await?;
     let applied: Vec<i64> = if !has_table {
         Vec::new()
     } else {
