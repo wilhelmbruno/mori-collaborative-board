@@ -21,7 +21,7 @@ VERSION ?= dev
 IMAGE ?= mori:$(VERSION)
 
 .DEFAULT_GOAL := help
-.PHONY: help install browsers fmt fmt-check lint typecheck build test e2e verify audit image image-smoke scan sbom clean
+.PHONY: help install browsers fmt fmt-check lint typecheck build test e2e verify a11y audit image image-smoke scan sbom clean
 
 help:
 	@printf '%s\n' \
@@ -34,6 +34,7 @@ help:
 	  'make build          Build server, client bundle and MCP adapter' \
 	  'make test           Rust unit tests + MCP tests' \
 	  'make e2e            Build, then run every end-to-end suite' \
+	  'make a11y           Accessibility checks (axe + keyboard/contrast; builds first)' \
 	  'make verify         fmt-check + lint + test + e2e (the PR gate)' \
 	  'make audit          Dependency advisories and license checks (needs cargo-audit)' \
 	  'make image          Build the image (VERSION=dev by default)' \
@@ -79,6 +80,9 @@ e2e: build
 	node scripts/oidc-e2e.mjs
 	node scripts/mcp-e2e.mjs
 	cd $(CLIENT_DIR) && npx playwright test
+
+a11y: build
+	cd $(CLIENT_DIR) && npx playwright test e2e/a11y.spec.ts
 
 verify: fmt-check lint test e2e
 

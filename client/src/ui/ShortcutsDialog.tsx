@@ -45,7 +45,12 @@ export function ShortcutsDialog({ open, onOpenChange, tools }: ShortcutsDialogPr
           </DialogDescription>
         </DialogHeader>
 
-        <div className="flex flex-1 flex-col gap-4 overflow-y-auto pr-1 sm:flex-row sm:gap-8">
+        <div
+          className="flex flex-1 flex-col gap-4 overflow-y-auto pr-1 sm:flex-row sm:gap-8"
+          role="region"
+          aria-label="Shortcut list"
+          tabIndex={0}
+        >
           <div className="flex-1 space-y-4">
             <Section title="Tools">
               <ul className="grid grid-cols-2 gap-x-4 gap-y-1.5">

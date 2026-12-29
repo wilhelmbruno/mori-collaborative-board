@@ -53,9 +53,15 @@ export function AppMenu({
 
   return (
     <div className="fixed left-3 top-3 z-10">
-      <DropdownMenu>
+      <DropdownMenu modal={false}>
         <DropdownMenuTrigger asChild>
-          <Button type="button" variant="outline" size="icon" aria-label="Menu">
+          <Button
+            type="button"
+            variant="outline"
+            size="icon"
+            aria-label="Menu"
+            data-app-menu-trigger
+          >
             <Menu className="h-5 w-5" />
           </Button>
         </DropdownMenuTrigger>
