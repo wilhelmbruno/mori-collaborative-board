@@ -233,7 +233,10 @@ function resolveConnector(line: Line, byId: Map<string, Element>): Line {
     if (!target || target.id === line.id || target.type === 'line') return undefined;
     const toward = points[index === 0 ? 1 : 0];
     const point = attachmentPoint(target, toward, binding.side, binding.anchor);
-    if (point.x !== points[index].x || point.y !== points[index].y) {
+    if (
+      Math.abs(point.x - points[index].x) > 1e-6 ||
+      Math.abs(point.y - points[index].y) > 1e-6
+    ) {
       points[index] = point;
       changed = true;
     }
@@ -1060,6 +1063,8 @@ export class BoardCanvas {
   private rotateStartAngle: number | null = null;
   /** Rotation of the clicked anchor element at gesture start (degrees). */
   private rotateAnchorStart = 0;
+  /** Snapshots of unselected connectors attached to rotated targets at gesture start. */
+  private rotateConnectorOrigins = new Map<string, Line>();
   /** Whether the current rotate gesture changed anything worth persisting. */
   private rotateChanged = false;
 
@@ -1364,8 +1369,9 @@ export class BoardCanvas {
     const byId = new Map(this.board.elements.map((element) => [element.id, element]));
     const changedById = new Map<string, Element>();
     // Auto-anchored connectors aim at the other endpoint, so when both ends
-    // move together the pair settles over a few passes. Iterate to convergence.
-    for (let pass = 0; pass < 10; pass += 1) {
+    // move together the pair settles over a few passes (with a tolerance in
+    // resolveConnector so an already-settled pair reports no change).
+    for (let pass = 0; pass < 50; pass += 1) {
       let changed = false;
       for (let index = 0; index < this.board.elements.length; index += 1) {
         const element = this.board.elements[index];
@@ -2322,6 +2328,7 @@ export class BoardCanvas {
     this.rotateCentre = null;
     this.rotateStartAngle = null;
     this.rotateAnchorStart = 0;
+    this.rotateConnectorOrigins.clear();
     this.rotateChanged = false;
 
     this.commitCheckpoint();
@@ -2423,6 +2430,25 @@ export class BoardCanvas {
     this.mode = 'rotate';
     this.rotateCentre = centre;
     this.rotateAnchorStart = anchor.rotation ?? 0;
+    this.rotateConnectorOrigins.clear();
+    const rotatingTargets = new Set(
+      this.selectedElements()
+        .filter(isRotatable)
+        .map((element) => element.id),
+    );
+    for (const element of this.board.elements) {
+      if (element.type !== 'line' || this.selected.has(element.id)) continue;
+      const bound =
+        (element.startBinding !== undefined &&
+          rotatingTargets.has(element.startBinding.elementId)) ||
+        (element.endBinding !== undefined && rotatingTargets.has(element.endBinding.elementId));
+      if (bound) {
+        this.rotateConnectorOrigins.set(element.id, {
+          ...element,
+          points: [{ ...element.points[0] }, { ...element.points[1] }],
+        });
+      }
+    }
     // Clicking the exact centre has no defined angle; defer until the pointer
     // leaves it, so the first small movement does not jump the selection.
     this.rotateStartAngle =
@@ -2461,10 +2487,27 @@ export class BoardCanvas {
 
     if (this.pendingDuplicate && delta !== 0) this.duplicateSelection();
 
+    const rotatingIds = new Set(this.dragOrigin.keys());
     for (const [id, origin] of this.dragOrigin) {
       const index = this.board.elements.findIndex((e) => e.id === id);
       if (index < 0) continue;
       this.board.elements[index] = rotateElementAbout(origin, centre, delta);
+    }
+    // Seed unselected connectors attached to rotated targets from their
+    // gesture-start geometry, so the result is rigid and independent of how
+    // many pointer-move events happened (and of remote/reload reflow passes).
+    for (const [id, origin] of this.rotateConnectorOrigins) {
+      if (this.dragOrigin.has(id)) continue;
+      const index = this.board.elements.findIndex((e) => e.id === id);
+      if (index < 0) continue;
+      const rotatedBinding = (binding: ConnectorBinding | undefined) =>
+        binding !== undefined && rotatingIds.has(binding.elementId);
+      const [start, end] = origin.points;
+      const points: [Point, Point] = [
+        rotatedBinding(origin.startBinding) ? rotatePoint(start, centre, delta) : start,
+        rotatedBinding(origin.endBinding) ? rotatePoint(end, centre, delta) : end,
+      ];
+      this.board.elements[index] = { ...origin, points };
     }
     if (delta !== 0) this.rotateChanged = true;
     this.reflowConnectors();

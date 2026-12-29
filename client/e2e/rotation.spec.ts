@@ -412,6 +412,78 @@ test('a connector bound to group targets reflows rigidly with them', async ({ pa
     .toEqual({ bindings: [left!.id, right!.id], withinTolerance: true });
 });
 
+test('a bound connector stays rigid with overlapping rotated shapes and after reload', async ({
+  page,
+}) => {
+  await page.goto('/?as=rotate-group-overlap');
+  const box = await canvasBox(page);
+  // Two overlapping 100×80 boxes: (150,300) and (230,320).
+  await drawRect(page, box, { x: 150, y: 300 }, { width: 100, height: 80 });
+  await drawRect(page, box, { x: 230, y: 320 }, { width: 100, height: 80 });
+  await expect.poll(async () => (await rects(page)).length).toBe(2);
+
+  // Auto-bound arrow centre-to-centre: (200,340) → (280,360).
+  await page.getByRole('button', { name: 'Arrow' }).click();
+  await page.mouse.move(box.x + 200, box.y + 340);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 280, box.y + 360, { steps: 8 });
+  await page.mouse.up();
+
+  const [left, right] = (await rects(page)).sort((a, b) => (a.x ?? 0) - (b.x ?? 0));
+  await expect
+    .poll(async () => {
+      const line = (await boardElements(page)).find((element) => element.type === 'line');
+      return [line?.startBinding?.elementId, line?.endBinding?.elementId];
+    })
+    .toEqual([left!.id, right!.id]);
+  const lineBefore = (await boardElements(page)).find((element) => element.type === 'line');
+  const [startBefore, endBefore] = lineBefore!.points!;
+
+  // Select both rectangles (not the arrow).
+  await page.mouse.click(box.x + 160, box.y + 310);
+  await page.keyboard.down('Shift');
+  await page.mouse.click(box.x + 310, box.y + 390);
+  await page.keyboard.up('Shift');
+
+  // Selection bounds x 150..330, y 300..400 → centre (240,350).
+  const pivot = { x: 240, y: 350 };
+  const expectedStart = rotate90(startBefore!, pivot);
+  const expectedEnd = rotate90(endBefore!, pivot);
+  // Start inside the left box (away from the arrow), swing 90° clockwise.
+  await dragWith(page, box, { x: 160, y: 310 }, { x: 280, y: 270 }, ['q', 'Shift']);
+  await expect
+    .poll(async () => (await rects(page)).map(rotationOf).sort((a, b) => a - b))
+    .toEqual([90, 90]);
+
+  const near = async () => {
+    const updated = await boardElements(page);
+    const line = updated.find((element) => element.type === 'line');
+    const [start, end] = line?.points ?? [];
+    return {
+      bindings: [line?.startBinding?.elementId, line?.endBinding?.elementId],
+      withinTolerance:
+        !!start &&
+        !!end &&
+        Math.abs(start.x - expectedStart.x) < 1 &&
+        Math.abs(start.y - expectedStart.y) < 1 &&
+        Math.abs(end.x - expectedEnd.x) < 1 &&
+        Math.abs(end.y - expectedEnd.y) < 1,
+    };
+  };
+  await expect.poll(near).toEqual({
+    bindings: [left!.id, right!.id],
+    withinTolerance: true,
+  });
+
+  // Reflow on reload must be idempotent: the endpoints do not drift.
+  await page.reload();
+  await expect.poll(async () => (await rects(page)).length).toBe(2);
+  await expect.poll(near).toEqual({
+    bindings: [left!.id, right!.id],
+    withinTolerance: true,
+  });
+});
+
 test('undo restores a multi-selection rotation', async ({ page }) => {
   await page.goto('/?as=rotate-group-undo');
   const box = await canvasBox(page);
