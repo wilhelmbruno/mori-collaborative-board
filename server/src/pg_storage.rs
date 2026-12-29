@@ -22,78 +22,20 @@ pub struct PostgresStorage {
 }
 
 impl PostgresStorage {
-    /// Connect and ensure the schema exists (idempotent).
+    /// Connect to PostgreSQL.
+    ///
+    /// Migrations are not applied here; the database must already be migrated
+    /// (`mori-server migrate`), otherwise this fails with `PendingMigrations`.
     pub async fn connect(url: &str) -> Result<Self, StorageError> {
         let pool = PgPoolOptions::new()
             .max_connections(10)
             .connect(url)
             .await?;
-        let storage = Self { pool };
-        storage.init_schema().await?;
-        Ok(storage)
-    }
-
-    async fn init_schema(&self) -> Result<(), StorageError> {
-        let statements = [
-            "CREATE TABLE IF NOT EXISTS users (
-                id           UUID PRIMARY KEY,
-                issuer       TEXT NOT NULL,
-                subject      TEXT NOT NULL,
-                display_name TEXT NOT NULL DEFAULT '',
-                created_at   TIMESTAMPTZ NOT NULL,
-                UNIQUE (issuer, subject)
-            )",
-            "CREATE TABLE IF NOT EXISTS boards (
-                id         UUID PRIMARY KEY,
-                owner_id   UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-                title      TEXT NOT NULL,
-                snapshot   JSONB NOT NULL DEFAULT '{}'::jsonb,
-                revision   BIGINT NOT NULL DEFAULT 0,
-                created_at TIMESTAMPTZ NOT NULL,
-                updated_at TIMESTAMPTZ NOT NULL
-            )",
-            "CREATE INDEX IF NOT EXISTS boards_owner_idx ON boards (owner_id)",
-            "CREATE TABLE IF NOT EXISTS board_collaborators (
-                board_id UUID NOT NULL REFERENCES boards(id) ON DELETE CASCADE,
-                user_id  UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-                role     TEXT NOT NULL,
-                added_at TIMESTAMPTZ NOT NULL,
-                PRIMARY KEY (board_id, user_id)
-            )",
-            "CREATE TABLE IF NOT EXISTS board_invite_state (
-                board_id UUID PRIMARY KEY REFERENCES boards(id) ON DELETE CASCADE,
-                epoch    BIGINT NOT NULL DEFAULT 0
-            )",
-            "CREATE TABLE IF NOT EXISTS api_tokens (
-                id           UUID PRIMARY KEY,
-                user_id      UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-                name         TEXT NOT NULL,
-                token_hash   TEXT NOT NULL UNIQUE,
-                prefix       TEXT NOT NULL,
-                board_id     UUID REFERENCES boards(id) ON DELETE CASCADE,
-                created_at   TIMESTAMPTZ NOT NULL,
-                last_used_at TIMESTAMPTZ,
-                expires_at   TIMESTAMPTZ,
-                revoked_at   TIMESTAMPTZ
-            )",
-            "CREATE INDEX IF NOT EXISTS api_tokens_user_idx ON api_tokens (user_id)",
-            "CREATE TABLE IF NOT EXISTS board_edits (
-                board_id   UUID NOT NULL REFERENCES boards(id) ON DELETE CASCADE,
-                seq        BIGINT NOT NULL,
-                user_id    UUID NOT NULL,
-                token_id   UUID,
-                origin     TEXT NOT NULL,
-                op         TEXT NOT NULL,
-                payload    JSONB NOT NULL,
-                created_at TIMESTAMPTZ NOT NULL,
-                PRIMARY KEY (board_id, seq)
-            )",
-            "CREATE INDEX IF NOT EXISTS board_edits_created_idx ON board_edits (created_at)",
-        ];
-        for sql in statements {
-            sqlx::query(sql).execute(&self.pool).await?;
+        let pending = crate::migrations::pending_postgres(&pool).await?;
+        if !pending.is_empty() {
+            return Err(StorageError::PendingMigrations(pending));
         }
-        Ok(())
+        Ok(Self { pool })
     }
 }
 
@@ -523,6 +465,7 @@ mod tests {
         let Ok(url) = std::env::var("MORI_TEST_POSTGRES_URL") else {
             return;
         };
+        crate::migrations::migrate_database(&url).await.unwrap();
         let storage = PostgresStorage::connect(&url).await.unwrap();
 
         let user = User {

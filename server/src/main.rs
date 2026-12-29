@@ -25,6 +25,29 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         )
         .init();
 
+    let database_url =
+        env::var("MORI_DATABASE_URL").unwrap_or_else(|_| "sqlite://mori.db".to_string());
+    let mut args = env::args().skip(1);
+    match args.next().as_deref() {
+        Some("migrate") => {
+            if args.next().is_some() {
+                eprintln!("usage: mori-server [migrate]");
+                std::process::exit(2);
+            }
+            mori_server::migrations::migrate_database(&database_url).await?;
+            tracing::info!(
+                database = %redact_database_url(&database_url),
+                "database migrations applied"
+            );
+            return Ok(());
+        }
+        Some(other) => {
+            eprintln!("unknown command '{other}' (supported: migrate)");
+            std::process::exit(2);
+        }
+        None => {}
+    }
+
     let auth_mode = match env::var("MORI_AUTH_MODE")
         .unwrap_or_else(|_| "dev".to_string())
         .to_ascii_lowercase()
@@ -49,8 +72,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         tracing::warn!("authentication is in DEV mode — do not use in production");
     }
 
-    let database_url =
-        env::var("MORI_DATABASE_URL").unwrap_or_else(|_| "sqlite://mori.db".to_string());
     let static_dir = env::var("MORI_STATIC_DIR").unwrap_or_else(|_| "../client/dist".to_string());
 
     // In OIDC mode, discover and validate the provider before serving.

@@ -4,6 +4,7 @@ pub mod app;
 pub mod auth;
 pub mod invite;
 pub mod limits;
+pub mod migrations;
 pub mod model;
 pub mod oidc;
 pub mod pg_storage;

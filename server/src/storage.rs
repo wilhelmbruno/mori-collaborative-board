@@ -21,6 +21,10 @@ pub enum StorageError {
     Sqlx(#[from] sqlx::Error),
     #[error(transparent)]
     Json(#[from] serde_json::Error),
+    #[error(transparent)]
+    Migrate(#[from] sqlx::migrate::MigrateError),
+    #[error("database has pending migrations: {0:?}; run `mori-server migrate` first")]
+    PendingMigrations(Vec<i64>),
 }
 
 /// A user identity, keyed by the stable `(issuer, subject)` pair from OIDC.
@@ -206,90 +210,31 @@ pub struct SqliteStorage {
 }
 
 impl SqliteStorage {
-    /// Open (creating if needed) a SQLite database at `url` and ensure the schema.
+    /// Open (creating if needed) a SQLite database at `url`.
+    ///
+    /// Migrations are not applied here; the database must already be migrated
+    /// (`mori-server migrate`), otherwise this fails with `PendingMigrations`.
     pub async fn connect(url: &str) -> Result<Self, StorageError> {
         let options = SqliteConnectOptions::from_str(url)?.create_if_missing(true);
         let pool = SqlitePoolOptions::new()
             .max_connections(5)
             .connect_with(options)
             .await?;
-        let storage = Self { pool };
-        storage.init_schema().await?;
-        Ok(storage)
+        let pending = crate::migrations::pending_sqlite(&pool).await?;
+        if !pending.is_empty() {
+            return Err(StorageError::PendingMigrations(pending));
+        }
+        Ok(Self { pool })
     }
 
-    /// An in-memory database for tests.
+    /// An in-memory database for tests (runs the embedded migrations).
     pub async fn in_memory() -> Result<Self, StorageError> {
         let pool = SqlitePoolOptions::new()
             .max_connections(1)
             .connect("sqlite::memory:")
             .await?;
-        let storage = Self { pool };
-        storage.init_schema().await?;
-        Ok(storage)
-    }
-
-    async fn init_schema(&self) -> Result<(), StorageError> {
-        let statements = [
-            "CREATE TABLE IF NOT EXISTS users (
-                id           TEXT PRIMARY KEY,
-                issuer       TEXT NOT NULL,
-                subject      TEXT NOT NULL,
-                display_name TEXT,
-                created_at   TEXT NOT NULL,
-                UNIQUE (issuer, subject)
-            )",
-            "CREATE TABLE IF NOT EXISTS boards (
-                id         TEXT PRIMARY KEY,
-                owner_id   TEXT NOT NULL,
-                title      TEXT NOT NULL,
-                snapshot   TEXT NOT NULL,
-                revision   INTEGER NOT NULL,
-                created_at TEXT NOT NULL,
-                updated_at TEXT NOT NULL
-            )",
-            "CREATE INDEX IF NOT EXISTS boards_owner_idx ON boards (owner_id)",
-            "CREATE TABLE IF NOT EXISTS board_collaborators (
-                board_id TEXT NOT NULL,
-                user_id  TEXT NOT NULL,
-                role     TEXT NOT NULL,
-                added_at TEXT NOT NULL,
-                PRIMARY KEY (board_id, user_id)
-            )",
-            "CREATE TABLE IF NOT EXISTS board_invite_state (
-                board_id TEXT PRIMARY KEY,
-                epoch    INTEGER NOT NULL DEFAULT 0
-            )",
-            "CREATE TABLE IF NOT EXISTS api_tokens (
-                id           TEXT PRIMARY KEY,
-                user_id      TEXT NOT NULL,
-                name         TEXT NOT NULL,
-                token_hash   TEXT NOT NULL UNIQUE,
-                prefix       TEXT NOT NULL,
-                board_id     TEXT,
-                created_at   TEXT NOT NULL,
-                last_used_at TEXT,
-                expires_at   TEXT,
-                revoked_at   TEXT
-            )",
-            "CREATE INDEX IF NOT EXISTS api_tokens_user_idx ON api_tokens (user_id)",
-            "CREATE TABLE IF NOT EXISTS board_edits (
-                board_id   TEXT NOT NULL,
-                seq        INTEGER NOT NULL,
-                user_id    TEXT NOT NULL,
-                token_id   TEXT,
-                origin     TEXT NOT NULL,
-                op         TEXT NOT NULL,
-                payload    TEXT NOT NULL,
-                created_at TEXT NOT NULL,
-                PRIMARY KEY (board_id, seq)
-            )",
-            "CREATE INDEX IF NOT EXISTS board_edits_created_idx ON board_edits (created_at)",
-        ];
-        for sql in statements {
-            sqlx::query(sql).execute(&self.pool).await?;
-        }
-        Ok(())
+        crate::migrations::migrate_sqlite_pool(&pool).await?;
+        Ok(Self { pool })
     }
 }
 
