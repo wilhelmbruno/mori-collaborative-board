@@ -1058,6 +1058,8 @@ export class BoardCanvas {
   private rotateCentre: Point | null = null;
   /** Pointer angle at gesture start; `null` until the pointer leaves the centre. */
   private rotateStartAngle: number | null = null;
+  /** Rotation of the clicked anchor element at gesture start (degrees). */
+  private rotateAnchorStart = 0;
   /** Whether the current rotate gesture changed anything worth persisting. */
   private rotateChanged = false;
 
@@ -2211,7 +2213,7 @@ export class BoardCanvas {
       // `Q` held: rotate the selection instead of moving it. Lines are left
       // alone, but their endpoints reflow against rotated targets.
       if (this.qHeld && this.selectedElements().some(isRotatable)) {
-        this.beginRotate(point, event.altKey);
+        this.beginRotate(point, event.altKey, hit);
       } else {
         this.mode = 'move';
         // Alt-drag duplicates instead of moving the originals; the clones are
@@ -2295,6 +2297,7 @@ export class BoardCanvas {
     this.appliedDelta = { x: 0, y: 0 };
     this.rotateCentre = null;
     this.rotateStartAngle = null;
+    this.rotateAnchorStart = 0;
     this.rotateChanged = false;
 
     this.commitCheckpoint();
@@ -2389,12 +2392,13 @@ export class BoardCanvas {
   }
 
   /** Start a `Q`+drag rotation about the selection's centre. */
-  private beginRotate(point: Point, duplicate: boolean): void {
+  private beginRotate(point: Point, duplicate: boolean, anchor: Element): void {
     const bounds = unionBounds(this.selectedElements());
     if (!bounds) return;
     const centre = { x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2 };
     this.mode = 'rotate';
     this.rotateCentre = centre;
+    this.rotateAnchorStart = anchor.rotation ?? 0;
     // Clicking the exact centre has no defined angle; defer until the pointer
     // leaves it, so the first small movement does not jump the selection.
     this.rotateStartAngle =
@@ -2426,8 +2430,9 @@ export class BoardCanvas {
       Math.cos(angle - this.rotateStartAngle),
     );
     if (constrain) {
-      const step = Math.PI / 12; // 15°
-      delta = Math.round(delta / step) * step;
+      const desired = this.rotateAnchorStart + (delta * 180) / Math.PI;
+      const snapped = Math.round(desired / 15) * 15;
+      delta = ((snapped - this.rotateAnchorStart) * Math.PI) / 180;
     }
 
     if (this.pendingDuplicate && delta !== 0) this.duplicateSelection();

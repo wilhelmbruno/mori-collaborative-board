@@ -213,6 +213,25 @@ test('undo restores the rotation', async ({ page }) => {
   await expect.poll(async () => rotationOf((await rects(page))[0]!)).toBe(0);
 });
 
+test('shift snapping pins an off-grid element to the 15° grid including 0', async ({ page }) => {
+  await page.goto('/?as=rotate-snap-offgrid');
+  const box = await canvasBox(page);
+  await drawRect(page, box, { x: 300, y: 300 });
+  await expect.poll(async () => (await rects(page)).length).toBe(1);
+  // Free-rotate ~36.9°: centre (360,340), start (360,300) = -90°,
+  // end (384,308) ≈ -53.1°.
+  await dragWith(page, box, { x: 360, y: 300 }, { x: 384, y: 308 }, ['q']);
+  const offGrid = Math.round((await rects(page))[0]!.rotation ?? 0);
+  expect(offGrid).toBeGreaterThan(0);
+  expect(offGrid % 15).not.toBe(0);
+  // Shift-drag back: start -90°, end (336,308) ≈ -126.9° → desired ≈ 0°;
+  // absolute snap must yield exactly 0° (relative snap would leave an offset).
+  await dragWith(page, box, { x: 360, y: 300 }, { x: 336, y: 308 }, ['q', 'Shift']);
+  await expect
+    .poll(async () => Math.round((await rects(page))[0]!.rotation ?? 0) % 360)
+    .toBe(0);
+});
+
 test('Q+drag rotates a multi-selection rigidly around its bounds centre', async ({ page }) => {
   await page.goto('/?as=rotate-group-rigid');
   const box = await canvasBox(page);
