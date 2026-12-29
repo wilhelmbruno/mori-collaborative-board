@@ -1,9 +1,11 @@
 // Smoke-test the built container image (the shipped artifact, not the dev build).
 //
-// Requires a built image (`make image VERSION=...`) and Docker. Starts the image
-// in the production shape (read-only root FS, tmpfs /tmp, dropped caps, dev auth,
-// SQLite in /tmp), checks health/readiness/static assets/MCP tarball, and drives
-// a REST + WebSocket round trip.
+// Requires a built image (`make image VERSION=...`) and Docker. Verifies the
+// server refuses an unmigrated database, runs the image's `migrate` subcommand,
+// then starts it in the production shape (read-only root FS, tmpfs /tmp, dropped
+// caps, dev auth, SQLite on a bind-mounted host data dir at /data), checks
+// health/readiness/static assets/MCP tarball, and drives a REST + WebSocket
+// round trip.
 //
 //   make image-smoke VERSION=smoke
 //   IMAGE=mori:smoke node scripts/image-smoke.mjs

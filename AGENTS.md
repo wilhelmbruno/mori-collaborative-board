@@ -47,7 +47,7 @@ mori/
 │   │   └── oidc.md               # OIDC/Entra ID authentication design
 │   └── decisions/                # Architecture Decision Records (ADRs)
 │       └── (adr files here)
-├── server/                   # Rust/axum/tokio backend (partially built)
+├── server/                   # Rust/axum/tokio backend
 ├── client/                   # TypeScript SPA (vanilla Canvas 2D + React/shadcn UI chrome)
 ├── mcp/                      # Node/TypeScript MCP (stdio) adapter for agents
 └── scripts/                  # Dev tooling (e2e smoke tests)
@@ -55,7 +55,7 @@ mori/
 
 ## Working conventions
 
-- **Documentation first.** This project is still in the design phase. Prefer writing down design decisions (as ADRs or docs) before large amounts of code.
+- **Documentation first.** Record design decisions (as ADRs or docs) and keep them consistent with the code as the project evolves.
 - **Keep the wire protocol tight.** The protocol is a core product constraint: it must remain small, fast, and well-versioned. See `docs/architecture/protocol.md`.
 - **Single image.** For the initial phase, server + client are shipped in one container image. Do not introduce a multi-image deployment without updating `docs/deployment/image.md`.
 - **Scale targets.** Code must not hard-limit concurrency, but initial capacity target is ~20 simultaneous sessions. Sizing guidance lives in `docs/deployment/openshift.md`.

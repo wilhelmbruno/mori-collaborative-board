@@ -52,8 +52,9 @@ docker compose up --build
 
 Open <http://localhost:3000>. This starts:
 
-- `mori` — the single image (server + client), on port `3000`;
-- `postgres` — PostgreSQL 16 with a persistent volume.
+- `postgres` — PostgreSQL 16 with a persistent volume;
+- `migrate` — a one-shot job (same image) that applies the database migrations and exits;
+- `mori` — the single image (server + client), on port `3000`, started after `migrate` succeeds.
 
 Compose defaults to **dev auth** (no identity provider). Use `?as=<name>` to simulate multiple identities while testing collaboration.
 

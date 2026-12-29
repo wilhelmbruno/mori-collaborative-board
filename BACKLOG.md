@@ -118,7 +118,7 @@ Mori does not model. A sloppy import is worse than none.
 unrepresentable fields (drop vs approximate), validation of untrusted files, and
 round-trip tests against representative drawings.
 
-**References.** `docs/architecture/data-layer.md` (§ Import/export targets),
+**References.** `docs/architecture/data-layer.md` (§ Export targets),
 `docs/architecture/board-format.md` (§ Export mapping notes).
 
 ## draw.io import
@@ -132,7 +132,7 @@ common “hand the diagram to a draw.io user” case.
 **Prerequisites.** Same as Excalidraw import, plus a decision on how much of the
 mxGraph style model to approximate.
 
-**References.** `docs/architecture/data-layer.md` (§ Import/export targets).
+**References.** `docs/architecture/data-layer.md` (§ Export targets).
 
 ## Append-only edit log (CRDT path)
 
