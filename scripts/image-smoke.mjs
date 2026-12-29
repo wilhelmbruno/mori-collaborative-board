@@ -197,47 +197,53 @@ async function roundTrip() {
 }
 
 async function main() {
-  const started = docker([
-    'run',
-    '--rm',
-    '-d',
-    '--name',
-    CONTAINER,
-    '--read-only',
-    '--tmpfs',
-    '/tmp',
-    '--cap-drop',
-    'ALL',
-    '--security-opt',
-    'no-new-privileges:true',
-    '-p',
-    `127.0.0.1:${PORT}:3000`,
-    '-e',
-    'MORI_AUTH_MODE=dev',
-    '-e',
-    'MORI_DATABASE_URL=sqlite:///tmp/mori.db',
-    '-e',
-    `MORI_PUBLIC_URL=${BASE}`,
-    IMAGE,
-  ]);
-  if (started.status !== 0) {
-    throw new Error(
-      `docker run failed for ${IMAGE}: ${(started.stderr || started.stdout || '').trim()}`,
-    );
-  }
+  let created = false;
   try {
+    // No `--rm`: an early-exiting container must still exist when the catch
+    // block reads its logs. Cleanup always happens in `finally`.
+    const started = docker([
+      'run',
+      '-d',
+      '--name',
+      CONTAINER,
+      '--read-only',
+      '--tmpfs',
+      '/tmp',
+      '--cap-drop',
+      'ALL',
+      '--security-opt',
+      'no-new-privileges:true',
+      '-p',
+      `127.0.0.1:${PORT}:3000`,
+      '-e',
+      'MORI_AUTH_MODE=dev',
+      '-e',
+      'MORI_DATABASE_URL=sqlite:///tmp/mori.db',
+      '-e',
+      `MORI_PUBLIC_URL=${BASE}`,
+      IMAGE,
+    ]);
+    if (started.status !== 0) {
+      throw new Error(
+        `docker run failed for ${IMAGE}: ${(started.stderr || started.stdout || '').trim()}`,
+      );
+    }
+    created = true;
+
     await waitForHealth();
     await checkStatic();
     await checkMcpTarball();
     await roundTrip();
   } catch (err) {
-    const logs = docker(['logs', CONTAINER]);
-    if (logs.stdout || logs.stderr) {
-      console.error('--- container logs ---');
-      if (logs.stdout) process.stderr.write(logs.stdout);
-      if (logs.stderr) process.stderr.write(logs.stderr);
-      if (!logs.stdout.endsWith('\n') && !logs.stderr.endsWith('\n')) {
-        process.stderr.write('\n');
+    if (created) {
+      const logs = docker(['logs', CONTAINER]);
+      if (logs.status === 0 && (logs.stdout || logs.stderr)) {
+        console.error('--- container logs ---');
+        if (logs.stdout) process.stderr.write(logs.stdout);
+        if (logs.stderr) process.stderr.write(logs.stderr);
+        if (!logs.stdout.endsWith('\n') && !logs.stderr.endsWith('\n')) {
+          process.stderr.write('\n');
+        }
       }
     }
     throw err;
