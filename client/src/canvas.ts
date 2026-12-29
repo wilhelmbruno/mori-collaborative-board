@@ -1826,6 +1826,10 @@ export class BoardCanvas {
     if (element.type !== 'text') return;
     const size = element.fontSize ?? 20;
     const family = element.fontFamily ?? DRAWING_FONT;
+    const rotation =
+      (element.rotation ?? 0) !== 0
+        ? { radians: rotationRad(element), origin: elementCentre(element) }
+        : undefined;
     this.startInlineEdit({
       initial: element.text,
       fontSize: size,
@@ -1835,6 +1839,7 @@ export class BoardCanvas {
       left: element.x - 2,
       top: element.y - 2,
       multiline: true,
+      rotation,
       hide: { id: element.id, label: false },
       onCommit: (value) => {
         if (value === '') {
@@ -1872,8 +1877,12 @@ export class BoardCanvas {
             x: (element.points[0].x + element.points[1].x) / 2,
             y: (element.points[0].y + element.points[1].y) / 2,
           }
-        : { x: element.x + element.width / 2, y: element.y + element.height / 2 };
+        : elementCentre(element);
     const inner = element.type === 'line' ? null : labelInnerBox(element);
+    const rotation =
+      element.type !== 'line' && (element.rotation ?? 0) !== 0
+        ? { radians: rotationRad(element), origin: elementCentre(element) }
+        : undefined;
 
     this.startInlineEdit({
       initial: element.text?.text ?? '',
@@ -1883,6 +1892,7 @@ export class BoardCanvas {
       align: 'center',
       center,
       wrap: inner ? { width: inner.width, height: inner.height } : undefined,
+      rotation,
       hide: { id: element.id, label: true },
       onCommit: (value) => {
         const updated: Element = {
@@ -1916,6 +1926,8 @@ export class BoardCanvas {
     left?: number;
     top?: number;
     center?: Point;
+    /** Rotate the editor around a board-space point to match its element. */
+    rotation?: { radians: number; origin: Point };
     /** Wrap the editor (and shrink its font) to fit this content area. */
     wrap?: { width: number; height: number };
     /** Allow explicit `\n` line breaks (standalone text and shape labels). */
@@ -1982,10 +1994,22 @@ export class BoardCanvas {
     document.body.appendChild(editor);
     this.inlineEditor = editor;
 
+    const applyRotation = () => {
+      if (!opts.rotation || Math.abs(opts.rotation.radians) < 1e-9) return;
+      const leftNow = Number.parseFloat(editor.style.left);
+      const topNow = Number.parseFloat(editor.style.top);
+      const originX = opts.rotation.origin.x + this.viewport.x;
+      const originY = opts.rotation.origin.y + this.viewport.y;
+      editor.style.transformOrigin = `${originX - leftNow}px ${originY - topNow}px`;
+      editor.style.transform = `rotate(${opts.rotation.radians}rad)`;
+    };
+    applyRotation();
+
     const recenter = () => {
       if (!opts.center) return;
       editor.style.left = `${opts.center.x + this.viewport.x - editor.offsetWidth / 2}px`;
       editor.style.top = `${opts.center.y + this.viewport.y - editor.offsetHeight / 2}px`;
+      applyRotation();
     };
 
     const resize = () => {
