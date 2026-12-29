@@ -160,12 +160,18 @@ test('an attached connector follows a rotated target', async ({ page }) => {
   await page.mouse.move(box.x + 500, box.y + 340, { steps: 8 });
   await page.mouse.up();
 
-  const before = await boardElements(page);
-  const line = before.find((element) => element.type === 'line');
-  const target = before.find(
+  const target = (await boardElements(page)).find(
     (element) => element.type === 'rectangle' && (element.x ?? 0) > 400,
   );
-  expect(line?.endBinding?.elementId).toBe(target?.id);
+  expect(target?.id).toBeDefined();
+  // Wait until the arrow is persisted and attached before capturing its endpoint.
+  await expect
+    .poll(async () => {
+      const line = (await boardElements(page)).find((element) => element.type === 'line');
+      return line?.endBinding?.elementId;
+    })
+    .toBe(target?.id);
+  const line = (await boardElements(page)).find((element) => element.type === 'line');
   const endBefore = line!.points![1]!;
 
   // Rotate the right-hand box 90° about its own centre (500,340).
