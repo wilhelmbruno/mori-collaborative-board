@@ -16,6 +16,8 @@ interface BoardElement {
   height?: number;
   rotation?: number;
   text?: string | { text: string };
+  fontSize?: number;
+  baseline?: number;
   points?: { x: number; y: number }[];
   startBinding?: { elementId: string };
   endBinding?: { elementId: string };
@@ -86,6 +88,37 @@ function rotate90(point: { x: number; y: number }, pivot: { x: number; y: number
   const dx = point.x - pivot.x;
   const dy = point.y - pivot.y;
   return { x: pivot.x - dy, y: pivot.y + dx };
+}
+
+/** The centre of a standalone text element's rendered ink bounds (board coords). */
+function textCentre(page: Page, element: BoardElement): Promise<{ x: number; y: number }> {
+  return page.evaluate((el) => {
+    const ctx = document.createElement('canvas').getContext('2d');
+    if (!ctx) throw new Error('no 2d context');
+    const size = el.fontSize ?? 20;
+    ctx.font = `${size}px "Comic Relief"`;
+    const metrics = ctx.measureText(el.text as string);
+    const ascent = metrics.actualBoundingBoxAscent ?? 0;
+    const descent = metrics.actualBoundingBoxDescent ?? 0;
+    const top = (el.y ?? 0) + (el.baseline ?? size) - ascent;
+    return {
+      x: (el.x ?? 0) + (metrics.width ?? 0) / 2,
+      y: top + (ascent + descent) / 2,
+    };
+  }, element);
+}
+
+async function exportDrawio(page: Page): Promise<string> {
+  await page.getByRole('button', { name: 'Menu' }).click();
+  await page.getByRole('menuitem', { name: 'Export' }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('button', { name: /draw\.io/ }).click();
+  const downloadPromise = page.waitForEvent('download');
+  await dialog.getByRole('button', { name: 'Export' }).click();
+  const download = await downloadPromise;
+  const path = await download.path();
+  if (!path) throw new Error('draw.io export did not produce a file');
+  return readFile(path, 'utf8');
 }
 
 test('Q+drag rotates a rectangle about its centre', async ({ page }) => {
@@ -223,6 +256,16 @@ test('a rotated shape label opens an editor rotated with the shape', async ({ pa
   expect(Math.abs(m[1]! - 1)).toBeLessThan(0.01);
   expect(Math.abs(m[2]! + 1)).toBeLessThan(0.01);
   expect(Math.abs(m[3]!)).toBeLessThan(0.01);
+  const initialBox = await editor.boundingBox();
+  expect(initialBox).not.toBeNull();
+  expect(Math.abs(initialBox!.x + initialBox!.width / 2 - (box.x + 360))).toBeLessThan(2);
+  expect(Math.abs(initialBox!.y + initialBox!.height / 2 - (box.y + 340))).toBeLessThan(2);
+  // Typing a long label resizes/recentres the editor while keeping it centred.
+  await editor.fill('A much longer rotated label that wraps across several lines');
+  const resizedBox = await editor.boundingBox();
+  expect(resizedBox).not.toBeNull();
+  expect(Math.abs(resizedBox!.x + resizedBox!.width / 2 - (box.x + 360))).toBeLessThan(2);
+  expect(Math.abs(resizedBox!.y + resizedBox!.height / 2 - (box.y + 340))).toBeLessThan(2);
   await editor.fill('Rotated label');
   await editor.press('Enter');
   await expect(editor).toHaveCount(0);
@@ -234,6 +277,77 @@ test('a rotated shape label opens an editor rotated with the shape', async ({ pa
     .toBe('Rotated label');
 });
 
+test('a rotated standalone text opens an editor rotated with the text', async ({ page }) => {
+  await page.goto('/?as=rotate-text-editor');
+  const box = await canvasBox(page);
+  await page.getByRole('button', { name: 'Text' }).click();
+  await page.mouse.click(box.x + 300, box.y + 300);
+  const editor = page.locator('textarea');
+  await expect(editor).toBeVisible();
+  await editor.fill('Hello');
+  await editor.press('Enter');
+  await expect
+    .poll(async () => (await boardElements(page)).find((el) => el.type === 'text')?.text)
+    .toBe('Hello');
+  const text = (await boardElements(page)).find((el) => el.type === 'text')!;
+  const centre = await textCentre(page, text);
+
+  // Select the text, then rotate 90° clockwise around its centre from a
+  // known-inside grab point (offset like the other text tests).
+  await page.mouse.click(box.x + 310, box.y + 315);
+  const grep = { x: 310, y: 315 };
+  const end = rotate90(grep, centre);
+  await dragWith(page, box, grep, end, ['q', 'Shift']);
+  await expect
+    .poll(async () => {
+      const rotated = (await boardElements(page)).find((el) => el.type === 'text');
+      return Math.round(rotated?.rotation ?? 0);
+    })
+    .toBe(90);
+
+  await page.mouse.dblclick(box.x + centre.x, box.y + centre.y);
+  await expect(editor).toBeVisible();
+  const transform = await editor.evaluate((el) => getComputedStyle(el).transform);
+  const m = transform.match(/matrix\(([^)]+)\)/)?.[1].split(',').map(Number) ?? [];
+  expect(m).toHaveLength(6);
+  expect(Math.abs(m[0]!)).toBeLessThan(0.01);
+  expect(Math.abs(m[1]! - 1)).toBeLessThan(0.01);
+  expect(Math.abs(m[2]! + 1)).toBeLessThan(0.01);
+  expect(Math.abs(m[3]!)).toBeLessThan(0.01);
+  const origin = await editor.evaluate((el) => {
+    const style = getComputedStyle(el);
+    const [ox, oy] = style.transformOrigin.split(' ').map(Number.parseFloat);
+    return {
+      x: Number.parseFloat(el.style.left) + (ox ?? 0),
+      y: Number.parseFloat(el.style.top) + (oy ?? 0),
+    };
+  });
+  expect(Math.abs(origin.x - (box.x + centre.x))).toBeLessThan(2);
+  expect(Math.abs(origin.y - (box.y + centre.y))).toBeLessThan(2);
+
+  await editor.fill('Hello!');
+  await editor.press('Enter');
+  await expect
+    .poll(async () => (await boardElements(page)).find((el) => el.type === 'text')?.text)
+    .toBe('Hello!');
+});
+
+test('escape cancels a rotated label edit', async ({ page }) => {
+  await page.goto('/?as=rotate-label-escape');
+  const box = await canvasBox(page);
+  await drawRect(page, box, { x: 300, y: 300 });
+  await expect.poll(async () => (await rects(page)).length).toBe(1);
+  await dragWith(page, box, { x: 360, y: 310 }, { x: 390, y: 340 }, ['q', 'Shift']);
+  await expect.poll(async () => rotationOf((await rects(page))[0]!)).toBe(90);
+  await page.mouse.dblclick(box.x + 360, box.y + 340);
+  const editor = page.locator('textarea');
+  await expect(editor).toBeVisible();
+  await editor.fill('Should not stick');
+  await editor.press('Escape');
+  await expect(editor).toHaveCount(0);
+  await expect.poll(async () => (await rects(page))[0]?.text ?? null).toBeNull();
+});
+
 test('draw.io export includes element rotation', async ({ page }) => {
   await page.goto('/?as=rotate-drawio');
   const box = await canvasBox(page);
@@ -242,17 +356,42 @@ test('draw.io export includes element rotation', async ({ page }) => {
   await dragWith(page, box, { x: 360, y: 310 }, { x: 390, y: 340 }, ['q', 'Shift']);
   await expect.poll(async () => Math.round((await rects(page))[0]!.rotation ?? 0)).toBe(90);
 
-  await page.getByRole('button', { name: 'Menu' }).click();
-  await page.getByRole('menuitem', { name: 'Export' }).click();
-  const dialog = page.getByRole('dialog');
-  await dialog.getByRole('button', { name: /draw\.io/ }).click();
-  const downloadPromise = page.waitForEvent('download');
-  await dialog.getByRole('button', { name: 'Export' }).click();
-  const download = await downloadPromise;
-  const path = await download.path();
-  expect(path).not.toBeNull();
-  const xml = await readFile(path as string, 'utf8');
-  expect(xml).toMatch(/rotation=90/);
+  expect(await exportDrawio(page)).toMatch(/rotation=90/);
+});
+
+test('draw.io export includes rotation for ellipses and text', async ({ page }) => {
+  await page.goto('/?as=rotate-drawio-ellipse-text');
+  const box = await canvasBox(page);
+  await page.getByRole('button', { name: 'Ellipse' }).click();
+  await page.mouse.move(box.x + 300, box.y + 300);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 420, box.y + 380, { steps: 5 });
+  await page.mouse.up();
+  await page.getByRole('button', { name: 'Text' }).click();
+  await page.mouse.click(box.x + 330, box.y + 330);
+  const editor = page.locator('textarea');
+  await expect(editor).toBeVisible();
+  await editor.fill('Hi');
+  await editor.press('Enter');
+  await expect
+    .poll(async () => (await boardElements(page)).length)
+    .toBe(2);
+
+  // Select both (text sits inside the ellipse bounds) and rotate 90° about
+  // the ellipse centre (360,340).
+  await dragWith(page, box, { x: 280, y: 280 }, { x: 440, y: 400 });
+  await dragWith(page, box, { x: 360, y: 310 }, { x: 390, y: 340 }, ['q', 'Shift']);
+  await expect
+    .poll(async () => {
+      const all = await boardElements(page);
+      return all
+        .map((el) => Math.round(el.rotation ?? 0))
+        .sort((a, b) => a - b);
+    })
+    .toEqual([90, 90]);
+
+  const xml = await exportDrawio(page);
+  expect((xml.match(/rotation=90/g) ?? []).length).toBeGreaterThanOrEqual(2);
 });
 
 test('undo restores the rotation', async ({ page }) => {
@@ -276,9 +415,12 @@ test('shift snapping pins an off-grid element to the 15° grid including 0', asy
   // Free-rotate ~36.9°: centre (360,340), start (360,300) = -90°,
   // end (384,308) ≈ -53.1°.
   await dragWith(page, box, { x: 360, y: 300 }, { x: 384, y: 308 }, ['q']);
-  const offGrid = Math.round((await rects(page))[0]!.rotation ?? 0);
-  expect(offGrid).toBeGreaterThan(0);
-  expect(offGrid % 15).not.toBe(0);
+  await expect
+    .poll(async () => {
+      const rotated = Math.round((await rects(page))[0]!.rotation ?? 0);
+      return rotated > 0 && rotated % 15 !== 0;
+    })
+    .toBe(true);
   // Shift-drag back: start -90°, end (336,308) ≈ -126.9° → desired ≈ 0°;
   // absolute snap must yield exactly 0° (relative snap would leave an offset).
   await dragWith(page, box, { x: 360, y: 300 }, { x: 336, y: 308 }, ['q', 'Shift']);
@@ -512,6 +654,153 @@ test('undo restores a multi-selection rotation', async ({ page }) => {
       { x: 200, y: 200, rotation: 0 },
       { x: 400, y: 300, rotation: 0 },
     ]);
+});
+
+test('redo restores a multi-selection rotation', async ({ page }) => {
+  await page.goto('/?as=rotate-group-redo');
+  const box = await canvasBox(page);
+  await drawRect(page, box, { x: 200, y: 200 }, { width: 100, height: 80 });
+  await drawRect(page, box, { x: 400, y: 300 }, { width: 100, height: 80 });
+  await expect.poll(async () => (await rects(page)).length).toBe(2);
+
+  await dragWith(page, box, { x: 180, y: 180 }, { x: 520, y: 400 });
+  await dragWith(page, box, { x: 250, y: 240 }, { x: 400, y: 190 }, ['q', 'Shift']);
+  const rotated = async () =>
+    (await rects(page))
+      .map((r) => ({
+        x: Math.round(r.x ?? 0),
+        y: Math.round(r.y ?? 0),
+        rotation: Math.round(r.rotation ?? 0),
+      }))
+      .sort((a, b) => a.x - b.x);
+  await expect.poll(rotated).toEqual([
+    { x: 250, y: 350, rotation: 90 },
+    { x: 350, y: 150, rotation: 90 },
+  ]);
+
+  await page.keyboard.press('Control+z');
+  await expect.poll(rotated).toEqual([
+    { x: 200, y: 200, rotation: 0 },
+    { x: 400, y: 300, rotation: 0 },
+  ]);
+  await page.keyboard.press('Control+Shift+z');
+  await expect.poll(rotated).toEqual([
+    { x: 250, y: 350, rotation: 90 },
+    { x: 350, y: 150, rotation: 90 },
+  ]);
+});
+
+test('alt+Q remaps cloned bound connectors to the cloned shapes', async ({ page }) => {
+  await page.goto('/?as=rotate-group-alt-bound');
+  const box = await canvasBox(page);
+  await drawRect(page, box, { x: 150, y: 300 }, { width: 100, height: 80 });
+  await drawRect(page, box, { x: 450, y: 300 }, { width: 100, height: 80 });
+  await expect.poll(async () => (await rects(page)).length).toBe(2);
+
+  await page.getByRole('button', { name: 'Arrow' }).click();
+  await page.mouse.move(box.x + 200, box.y + 340);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 500, box.y + 340, { steps: 8 });
+  await page.mouse.up();
+  const originalRects = await rects(page);
+  const [left, right] = originalRects.sort((a, b) => (a.x ?? 0) - (b.x ?? 0));
+  await expect
+    .poll(async () => {
+      const line = (await boardElements(page)).find((element) => element.type === 'line');
+      return [line?.startBinding?.elementId, line?.endBinding?.elementId];
+    })
+    .toEqual([left!.id, right!.id]);
+
+  // Marquee the shapes and their connecting arrow, then Alt+Q rotate.
+  await dragWith(page, box, { x: 130, y: 280 }, { x: 570, y: 400 });
+  await dragWith(page, box, { x: 200, y: 320 }, { x: 370, y: 190 }, ['q', 'Alt', 'Shift']);
+  await expect.poll(async () => (await boardElements(page)).length).toBe(6);
+
+  const all = await boardElements(page);
+  const allRects = all.filter((el) => el.type === 'rectangle');
+  const allLines = all.filter((el) => el.type === 'line');
+  expect(allRects).toHaveLength(4);
+  expect(allLines).toHaveLength(2);
+  const originalIds = new Set([left!.id, right!.id]);
+  const cloneRects = allRects.filter((r) => !originalIds.has(r.id));
+  expect(cloneRects).toHaveLength(2);
+  expect(
+    cloneRects
+      .map((r) => ({
+        x: Math.round(r.x ?? 0),
+        y: Math.round(r.y ?? 0),
+        rotation: Math.round(r.rotation ?? 0),
+      }))
+      .sort((a, b) => a.y - b.y),
+  ).toEqual([
+    { x: 300, y: 150, rotation: 90 },
+    { x: 300, y: 450, rotation: 90 },
+  ]);
+  const cloneIds = new Set(cloneRects.map((r) => r.id));
+  const boundTo = (line: BoardElement) => [
+    line.startBinding?.elementId,
+    line.endBinding?.elementId,
+  ];
+  const originalLine = allLines.find((line) => originalIds.has(line.startBinding?.elementId ?? ''));
+  const cloneLine = allLines.find((line) => cloneIds.has(line.startBinding?.elementId ?? ''));
+  expect(originalLine).toBeDefined();
+  expect(cloneLine).toBeDefined();
+  expect(boundTo(originalLine!).sort()).toEqual([...originalIds].sort());
+  expect(boundTo(cloneLine!).sort()).toEqual([...cloneIds].sort());
+});
+
+test('mixed ellipse/text/already-rotated selection keeps relative angles when snapped', async ({
+  page,
+}) => {
+  await page.goto('/?as=rotate-mixed-group');
+  const box = await canvasBox(page);
+  await drawRect(page, box, { x: 150, y: 300 }, { width: 100, height: 80 });
+  await page.getByRole('button', { name: 'Ellipse' }).click();
+  await page.mouse.move(box.x + 350, box.y + 300);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 450, box.y + 380, { steps: 5 });
+  await page.mouse.up();
+  await page.getByRole('button', { name: 'Text' }).click();
+  await page.mouse.click(box.x + 260, box.y + 320);
+  const editor = page.locator('textarea');
+  await expect(editor).toBeVisible();
+  await editor.fill('Hi');
+  await editor.press('Enter');
+  await expect.poll(async () => (await boardElements(page)).length).toBe(3);
+
+  // Rotate the ellipse 45° first: centre (400,340), -90° → -45°.
+  await page.mouse.click(box.x + 400, box.y + 340);
+  await dragWith(page, box, { x: 400, y: 310 }, { x: 421, y: 319 }, ['q', 'Shift']);
+  const rotationOfType = async (type: string) => {
+    const el = (await boardElements(page)).find((e) => e.type === type);
+    return Math.round(el?.rotation ?? 0);
+  };
+  await expect.poll(() => rotationOfType('ellipse')).toBe(45);
+
+  // Select all three. The 45° ellipse's world bounds expand the selection box to
+  // x 150..463.64, y 276.36..403.64 → centre ≈ (306.82, 340); anchor on the
+  // unrotated rectangle (0°) and snap +90° — ellipse keeps its 45° lead (135°),
+  // text turns to 90°.
+  await dragWith(page, box, { x: 130, y: 280 }, { x: 470, y: 400 });
+  await dragWith(page, box, { x: 200, y: 340 }, { x: 300, y: 240 }, ['q', 'Shift']);
+  await expect
+    .poll(async () => {
+      const all = await boardElements(page);
+      const rotation = (type: string) =>
+        Math.round(all.find((e) => e.type === type)?.rotation ?? 0);
+      const rect = all.find((e) => e.type === 'rectangle');
+      const ellipse = all.find((e) => e.type === 'ellipse');
+      return {
+        rotations: [rotation('rectangle'), rotation('ellipse'), rotation('text')],
+        rect: { x: Math.round(rect?.x ?? 0), y: Math.round(rect?.y ?? 0) },
+        ellipse: { x: Math.round(ellipse?.x ?? 0), y: Math.round(ellipse?.y ?? 0) },
+      };
+    })
+    .toEqual({
+      rotations: [90, 135, 90],
+      rect: { x: 257, y: 193 },
+      ellipse: { x: 257, y: 393 },
+    });
 });
 
 test('alt+Q duplicates a multi-selection and rotates the copy rigidly', async ({ page }) => {
