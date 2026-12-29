@@ -345,9 +345,6 @@ pinned by commit SHA with a version comment (Renovate updates the pins — see
 - **`image`** (`needs: verify`, job-level `packages: write`) — install `trivy` +
   `syft`, `make image VERSION=ci-<sha>`, `make scan`, `make sbom` (SBOM uploaded
   as an artifact), and `make image-smoke`. Then `scripts/publish-tags.mjs`
-  (repo maintenance: `.github/workflows/cleanup-ghcr.yml` runs weekly and on
-  demand to delete untagged GHCR package versions, keeping the 10 most recent
-  untagged versions; tagged versions are untouched.)
   computes the publish target; on pushes to `main` (tags `sha-<12>`, `main`,
   `latest`) or `v*` tags (tags `sha-<12>`, `vX.Y.Z`, `X.Y.Z`, `latest`) it logs
   in to GHCR with the built-in `GITHUB_TOKEN` via SHA-pinned
@@ -357,6 +354,10 @@ pinned by commit SHA with a version comment (Renovate updates the pins — see
   and the publish step receives them through environment variables rather than
   inline shell interpolation. Other events skip login and publish. Publishing
   is `linux/amd64` only for now.
+
+A separate scheduled workflow (`.github/workflows/cleanup-ghcr.yml`, weekly on
+Mondays plus manual dispatch) deletes untagged GHCR package versions, keeping
+the 10 most recent untagged versions; tagged versions are untouched.
 
 The promotion half (`deploy-acc`, `open-prod-pr`, signing) is not implemented
 yet, and secret scanning, SAST and manifest validation are not wired into the
