@@ -125,7 +125,7 @@ export function planPatch(current: Board, patch: Patch): StepPlan {
   return { edits, order: wanted };
 }
 
-function deepEqual(left: unknown, right: unknown): boolean {
+export function deepEqual(left: unknown, right: unknown): boolean {
   if (left === right) return true;
   if (
     typeof left !== 'object' ||
