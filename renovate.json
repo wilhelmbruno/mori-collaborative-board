@@ -1,0 +1,11 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": ["config:recommended", ":dependencyDashboard"],
+  "lockFileMaintenance": { "enabled": true, "schedule": ["before 6am on monday"] },
+  "packageRules": [
+    { "matchUpdateTypes": ["patch", "minor"], "groupName": "patch/minor", "automerge": true },
+    { "matchUpdateTypes": ["major"], "automerge": false },
+    { "matchDatasources": ["docker"], "pinDigests": true },
+    { "matchManagers": ["github-actions"], "pinDigests": true }
+  ]
+}
