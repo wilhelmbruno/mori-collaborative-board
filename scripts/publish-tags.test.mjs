@@ -45,6 +45,27 @@ test('v* tag push publishes sha-12, the tag, and the tag without v', () => {
   );
 });
 
+test('invalid, colliding, or shell-metacharacter v* tags return null', () => {
+  const cases = [
+    'refs/tags/v1.0.0+build',
+    'refs/tags/vmain',
+    'refs/tags/vsha-0123456789ab',
+    'refs/tags/v$(touch@literal)',
+    'refs/tags/v`id`',
+    'refs/tags/v1"0',
+    'refs/tags/v1;0',
+    'refs/tags/v1 0',
+    `refs/tags/v${'a'.repeat(129)}`,
+  ];
+  for (const ref of cases) {
+    assert.equal(
+      computePublishTarget({ eventName: 'push', ref, sha: SHA, repository: REPO }),
+      null,
+      ref,
+    );
+  }
+});
+
 test('non-publishable events and refs return null', () => {
   const cases = [
     { eventName: 'pull_request', ref: 'refs/heads/main' },

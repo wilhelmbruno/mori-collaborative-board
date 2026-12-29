@@ -89,4 +89,7 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
       - name: Publish image
         if: steps.publish.outputs.repo != ''
-        run: make publish VERSION=ci-${{ github.sha }} IMAGE_REPO=${{ steps.publish.outputs.repo }} TAGS="${{ steps.publish.outputs.tags }}"
+        env:
+          IMAGE_REPO: ${{ steps.publish.outputs.repo }}
+          TAGS: ${{ steps.publish.outputs.tags }}
+        run: make publish IMAGE=mori:ci-${{ github.sha }}

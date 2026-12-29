@@ -7,6 +7,7 @@
 #   make install          # install JS deps from the lockfiles (first run)
 #   make verify           # everything a PR must pass
 #   make image VERSION=…  # build the single container image
+#   make publish          # tag and push the built image (IMAGE_REPO, TAGS)
 #
 # Requires Rust 1.100 (see rust-toolchain.toml), Node 22+ (see .nvmrc), Docker
 # for `image`/`scan`/`sbom`, and `trivy`/`syft` only for those targets.
@@ -19,6 +20,7 @@ MCP_DIR := mcp
 
 VERSION ?= dev
 IMAGE ?= mori:$(VERSION)
+export IMAGE
 
 .DEFAULT_GOAL := help
 .PHONY: help install browsers fmt fmt-check lint typecheck build test e2e verify a11y audit image image-smoke publish scan sbom clean
@@ -98,9 +100,17 @@ image-smoke:
 	IMAGE=$(IMAGE) node scripts/image-smoke.mjs
 
 publish:
-	@test -n "$(IMAGE_REPO)" || { echo 'IMAGE_REPO is required (e.g. ghcr.io/owner/repo)' >&2; exit 1; }
-	@test -n "$(TAGS)" || { echo 'TAGS is required (space-separated tags)' >&2; exit 1; }
-	@set -e; for tag in $(TAGS); do docker tag $(IMAGE) $(IMAGE_REPO):$$tag; docker push $(IMAGE_REPO):$$tag; done
+	@test -n "$$IMAGE_REPO" || { echo 'IMAGE_REPO is required (e.g. ghcr.io/owner/repo)' >&2; exit 1; }
+	@test -n "$$TAGS" || { echo 'TAGS is required (space-separated tags)' >&2; exit 1; }
+	@set -eu; set -f; set -- $$TAGS; \
+	for tag in "$$@"; do \
+		case "$$tag" in \
+			''|.*|-*|*[!A-Za-z0-9._-]*) echo "invalid image tag: $$tag" >&2; exit 1 ;; \
+		esac; \
+		if [ "$${#tag}" -gt 128 ]; then echo "invalid image tag (too long): $$tag" >&2; exit 1; fi; \
+		docker tag "$$IMAGE" "$$IMAGE_REPO:$$tag"; \
+		docker push "$$IMAGE_REPO:$$tag"; \
+	done
 
 scan:
 	@command -v trivy >/dev/null 2>&1 || { echo 'trivy is not installed' >&2; exit 1; }

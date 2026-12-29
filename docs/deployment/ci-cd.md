@@ -345,8 +345,11 @@ pinned by commit SHA with a version comment (Renovate updates the pins — see
   computes the publish target; on pushes to `main` (tags `sha-<12>`, `main`) or
   `v*` tags (tags `sha-<12>`, `vX.Y.Z`, `X.Y.Z`) it logs in to GHCR with the
   built-in `GITHUB_TOKEN` via SHA-pinned `docker/login-action` and runs
-  `make publish` on that same tested image. Other events skip login and publish.
-  Publishing is `linux/amd64` only for now.
+  `make publish` on that same tested image. `scripts/publish-tags.mjs` validates
+  the repo and tag names against the OCI tag grammar (invalid or reserved
+  `vmain`/`vsha-*` tags are skipped), and the publish step receives them through
+  environment variables rather than inline shell interpolation. Other events
+  skip login and publish. Publishing is `linux/amd64` only for now.
 
 The promotion half (`deploy-acc`, `open-prod-pr`, signing) is not implemented
 yet, and secret scanning, SAST and manifest validation are not wired into the

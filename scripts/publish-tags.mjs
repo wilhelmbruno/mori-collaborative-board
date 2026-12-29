@@ -9,6 +9,17 @@ import { pathToFileURL } from 'node:url';
 
 const GHCR_REGISTRY = 'ghcr.io';
 const SHA_LENGTH = 12;
+// OCI/Docker tag grammar (up to 128 chars, must start with [A-Za-z0-9_]).
+const OCI_TAG = /^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}$/;
+const IMAGE_REPO_PART = /^[a-z0-9][a-z0-9._-]*$/;
+
+function validRepository(repository) {
+  const lowered = repository.toLowerCase();
+  const parts = lowered.split('/');
+  return (
+    parts.length === 2 && parts.every((part) => IMAGE_REPO_PART.test(part))
+  );
+}
 
 /**
  * @param {{ eventName: string, ref: string, sha: string, repository: string }} context
@@ -19,7 +30,7 @@ export function computePublishTarget({ eventName, ref, sha, repository }) {
   if (typeof ref !== 'string' || typeof sha !== 'string' || typeof repository !== 'string') {
     return null;
   }
-  if (sha.length < SHA_LENGTH || !repository.includes('/')) return null;
+  if (sha.length < SHA_LENGTH || !validRepository(repository)) return null;
 
   const repo = `${GHCR_REGISTRY}/${repository.toLowerCase()}`;
   const base = [`sha-${sha.slice(0, SHA_LENGTH)}`];
@@ -29,8 +40,19 @@ export function computePublishTarget({ eventName, ref, sha, repository }) {
   }
   if (ref.startsWith('refs/tags/v')) {
     const tag = ref.slice('refs/tags/'.length);
-    if (tag.length <= 1) return null;
-    return { repo, tags: [...base, tag, tag.slice(1)] };
+    const stripped = tag.slice(1);
+    // Only publish tags that are valid Docker tags both as-is and after
+    // stripping the leading `v`, and never let a tag shadow `main` or the
+    // immutable `sha-*` namespace.
+    if (
+      !OCI_TAG.test(tag) ||
+      !OCI_TAG.test(stripped) ||
+      stripped === 'main' ||
+      stripped.startsWith('sha-')
+    ) {
+      return null;
+    }
+    return { repo, tags: [...base, tag, stripped] };
   }
   return null;
 }

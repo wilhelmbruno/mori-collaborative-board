@@ -171,7 +171,7 @@ node scripts/e2e.mjs                    # protocol/persistence smoke test
 node scripts/mcp-e2e.mjs                # MCP adapter end-to-end
 ```
 
-The Playwright harness runs the real server in dev auth against a throwaway SQLite database (`scripts/serve-test.mjs`), so OIDC is not needed for UI tests. `make` targets are the CI contract and `.github/workflows/ci.yml` runs them on PRs, `main`, and a daily schedule; see [`docs/deployment/ci-cd.md`](docs/deployment/ci-cd.md).
+The Playwright harness runs the real server in dev auth against a throwaway SQLite database (`scripts/serve-test.mjs`), so OIDC is not needed for UI tests. `make` targets are the CI contract and `.github/workflows/ci.yml` runs them on PRs, `main`, `v*` tags, and a daily schedule; see [`docs/deployment/ci-cd.md`](docs/deployment/ci-cd.md).
 
 ## Project layout
 
