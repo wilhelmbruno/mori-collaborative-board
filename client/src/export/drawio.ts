@@ -65,6 +65,11 @@ function opacityStyles(element: Element): string[] {
   return parts;
 }
 
+function rotationStyles(element: Element): string[] {
+  const rotation = element.rotation ?? 0;
+  return rotation === 0 ? [] : [`rotation=${round(rotation)}`];
+}
+
 function labelStyles(text: TextStyle | undefined, theme: CanvasTheme): string[] {
   if (!text) return [];
   return [
@@ -89,6 +94,7 @@ function shapeStyle(
       `strokeWidth=${element.stroke?.width ?? 2}`,
       'align=center',
       'verticalAlign=middle',
+      ...rotationStyles(element),
       ...opacityStyles(element),
       ...labelStyles(element.text, theme),
     ].join(';') + ';'
@@ -189,6 +195,7 @@ function textStyle(text: Text, theme: CanvasTheme): string {
       `fontSize=${text.fontSize ?? 20}`,
       `fontFamily=${resolveDrawingFont(text.fontFamily)}`,
       `fontColor=${color}`,
+      ...rotationStyles(text),
     ].join(';') + ';'
   );
 }

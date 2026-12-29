@@ -1,4 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
+import { readFile } from 'node:fs/promises';
 
 /**
  * Element rotation: hold Q and drag to rotate the selection about its centre.
@@ -14,6 +15,7 @@ interface BoardElement {
   width?: number;
   height?: number;
   rotation?: number;
+  text?: string | { text: string };
   points?: { x: number; y: number }[];
   startBinding?: { elementId: string };
   endBinding?: { elementId: string };
@@ -198,6 +200,59 @@ test('an attached connector follows a rotated target', async ({ page }) => {
       moved: !!end && (Math.round(end.x) !== Math.round(endBefore.x) || Math.round(end.y) !== Math.round(endBefore.y)),
     };
   }).toEqual({ bound: true, moved: true });
+});
+
+test('a rotated shape label opens an editor rotated with the shape', async ({ page }) => {
+  await page.goto('/?as=rotate-label-editor');
+  const box = await canvasBox(page);
+  await drawRect(page, box, { x: 300, y: 300 });
+  await expect.poll(async () => (await rects(page)).length).toBe(1);
+  await dragWith(page, box, { x: 360, y: 310 }, { x: 390, y: 340 }, ['q', 'Shift']);
+  await expect.poll(async () => Math.round((await rects(page))[0]!.rotation ?? 0)).toBe(90);
+
+  // Centre stays (360,340) after rotation.
+  await page.mouse.dblclick(box.x + 360, box.y + 340);
+  const editor = page.locator('textarea');
+  await expect(editor).toBeVisible();
+  const transform = await editor.evaluate((el) => getComputedStyle(el).transform);
+  expect(transform).not.toBe('none');
+  // rotate(90deg): matrix(a≈0, b≈1, c≈-1, d≈0, ...).
+  const m = transform.match(/matrix\(([^)]+)\)/)?.[1].split(',').map(Number) ?? [];
+  expect(m).toHaveLength(6);
+  expect(Math.abs(m[0]!)).toBeLessThan(0.01);
+  expect(Math.abs(m[1]! - 1)).toBeLessThan(0.01);
+  expect(Math.abs(m[2]! + 1)).toBeLessThan(0.01);
+  expect(Math.abs(m[3]!)).toBeLessThan(0.01);
+  await editor.fill('Rotated label');
+  await editor.press('Enter');
+  await expect(editor).toHaveCount(0);
+  await expect
+    .poll(async () => {
+      const label = (await rects(page))[0]?.text;
+      return typeof label === 'string' ? label : label?.text;
+    })
+    .toBe('Rotated label');
+});
+
+test('draw.io export includes element rotation', async ({ page }) => {
+  await page.goto('/?as=rotate-drawio');
+  const box = await canvasBox(page);
+  await drawRect(page, box, { x: 300, y: 300 });
+  await expect.poll(async () => (await rects(page)).length).toBe(1);
+  await dragWith(page, box, { x: 360, y: 310 }, { x: 390, y: 340 }, ['q', 'Shift']);
+  await expect.poll(async () => Math.round((await rects(page))[0]!.rotation ?? 0)).toBe(90);
+
+  await page.getByRole('button', { name: 'Menu' }).click();
+  await page.getByRole('menuitem', { name: 'Export' }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('button', { name: /draw\.io/ }).click();
+  const downloadPromise = page.waitForEvent('download');
+  await dialog.getByRole('button', { name: 'Export' }).click();
+  const download = await downloadPromise;
+  const path = await download.path();
+  expect(path).not.toBeNull();
+  const xml = await readFile(path as string, 'utf8');
+  expect(xml).toMatch(/rotation=90/);
 });
 
 test('undo restores the rotation', async ({ page }) => {
