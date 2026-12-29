@@ -1029,6 +1029,8 @@ export class BoardCanvas {
   private dragOrigin = new Map<string, Element>();
   /** Alt was held when the drag started: duplicate the selection on first move. */
   private pendingDuplicate = false;
+  /** A duplicate has already been created during the current drag gesture. */
+  private duplicatedThisGesture = false;
   /** Ids a Shift-click would toggle off; applied on release only if it was a click. */
   private pendingShiftDeselect: string[] | null = null;
   /** The delta the current move actually applied, after Shift constraints. */
@@ -1110,6 +1112,7 @@ export class BoardCanvas {
       // whatever happens next.
       this.pendingCheckpoint = null;
       this.pendingDuplicate = false;
+      this.duplicatedThisGesture = false;
       this.pendingShiftDeselect = null;
       this.appliedDelta = { x: 0, y: 0 };
     }
@@ -1590,11 +1593,21 @@ export class BoardCanvas {
     ) {
       return;
     }
+    // Pressing Option/Alt mid-move turns the gesture into a duplicate-drag,
+    // restoring the originals and dragging a copy.
+    if (
+      !event.repeat &&
+      this.mode === 'move' &&
+      (event.key === 'Alt' || event.code === 'AltLeft' || event.code === 'AltRight')
+    ) {
+      this.duplicateDuringMove();
+    }
     // `Q` is a held modifier for rotating, not a shortcut on its own. Match the
     // physical key (`event.code`) because macOS Option composes letters, so
     // `Option+Q` yields `œ` and `event.key` would miss it.
     if (event.code === 'KeyQ' && !event.metaKey && !event.ctrlKey) {
       this.qHeld = true;
+      if (this.mode === 'move') this.switchMoveToRotate();
       return;
     }
     // Clipboard shortcuts (and avoid treating modified keys as tool shortcuts).
@@ -2240,6 +2253,7 @@ export class BoardCanvas {
       for (const element of this.board.elements) {
         if (this.selected.has(element.id)) this.dragOrigin.set(element.id, element);
       }
+      this.rotateAnchorStart = hit.rotation ?? 0;
       // `Q` held: rotate the selection instead of moving it. Lines are left
       // alone, but their endpoints reflow against rotated targets.
       if (this.qHeld && this.selectedElements().some(isRotatable)) {
@@ -2324,6 +2338,7 @@ export class BoardCanvas {
     }
     this.pendingShiftDeselect = null;
     this.pendingDuplicate = false;
+    this.duplicatedThisGesture = false;
     this.appliedDelta = { x: 0, y: 0 };
     this.rotateCentre = null;
     this.rotateStartAngle = null;
@@ -2385,12 +2400,62 @@ export class BoardCanvas {
     if (this.pendingDuplicate && (dx !== 0 || dy !== 0)) this.duplicateSelection();
 
     this.appliedDelta = { x: dx, y: dy };
+    this.translateDragOrigin(dx, dy);
+    // Attached connectors follow the elements being dragged.
+    this.reflowConnectors();
+  }
+
+  /** Restore the elements captured at gesture start (originals or copies). */
+  private restoreDragOriginals(): void {
+    for (const [id, origin] of this.dragOrigin) {
+      const idx = this.board.elements.findIndex((e) => e.id === id);
+      if (idx >= 0) this.board.elements[idx] = origin;
+    }
+  }
+
+  /** Position the drag set as `origin + (dx, dy)`. */
+  private translateDragOrigin(dx: number, dy: number): void {
     for (const [id, origin] of this.dragOrigin) {
       const idx = this.board.elements.findIndex((e) => e.id === id);
       if (idx >= 0) this.board.elements[idx] = translateElement(origin, dx, dy);
     }
-    // Attached connectors follow the elements being dragged.
+  }
+
+  /** Option/Alt pressed mid-drag: restore originals, drag a fresh copy. */
+  private duplicateDuringMove(): void {
+    if (this.mode !== 'move' || this.duplicatedThisGesture) return;
+    if (this.pendingDuplicate) return;
+    if (this.appliedDelta.x === 0 && this.appliedDelta.y === 0) {
+      this.pendingDuplicate = true;
+      return;
+    }
+    this.restoreDragOriginals();
+    this.duplicateSelection();
+    this.translateDragOrigin(this.appliedDelta.x, this.appliedDelta.y);
     this.reflowConnectors();
+    this.render();
+  }
+
+  /** Q pressed mid-drag: restore originals and finish the gesture as a rotation. */
+  private switchMoveToRotate(): void {
+    if (this.mode !== 'move') return;
+    if (!this.selectedElements().some(isRotatable)) return;
+    const point = this.current ?? this.start;
+    if (!point) return;
+    this.restoreDragOriginals();
+    this.reflowConnectors();
+    const bounds = unionBounds(this.selectedElements());
+    if (!bounds) return;
+    const centre = { x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2 };
+    this.mode = 'rotate';
+    this.rotateCentre = centre;
+    this.rotateStartAngle =
+      distance(point, centre) < 0.5
+        ? null
+        : Math.atan2(point.y - centre.y, point.x - centre.x);
+    this.rotateChanged = false;
+    this.captureRotateConnectorOrigins();
+    this.render();
   }
 
   /**
@@ -2400,6 +2465,7 @@ export class BoardCanvas {
    */
   private duplicateSelection(): void {
     this.pendingDuplicate = false;
+    this.duplicatedThisGesture = true;
     const sources = this.selectedElements();
     if (sources.length === 0) return;
     const clones = this.cloneElements(sources, 0, 0);
@@ -2430,6 +2496,19 @@ export class BoardCanvas {
     this.mode = 'rotate';
     this.rotateCentre = centre;
     this.rotateAnchorStart = anchor.rotation ?? 0;
+    this.captureRotateConnectorOrigins();
+    // Clicking the exact centre has no defined angle; defer until the pointer
+    // leaves it, so the first small movement does not jump the selection.
+    this.rotateStartAngle =
+      distance(point, centre) < 0.5
+        ? null
+        : Math.atan2(point.y - centre.y, point.x - centre.x);
+    this.rotateChanged = false;
+    this.pendingDuplicate = duplicate;
+  }
+
+  /** Snapshot unselected connectors attached to rotating targets at gesture start. */
+  private captureRotateConnectorOrigins(): void {
     this.rotateConnectorOrigins.clear();
     const rotatingTargets = new Set(
       this.selectedElements()
@@ -2449,14 +2528,6 @@ export class BoardCanvas {
         });
       }
     }
-    // Clicking the exact centre has no defined angle; defer until the pointer
-    // leaves it, so the first small movement does not jump the selection.
-    this.rotateStartAngle =
-      distance(point, centre) < 0.5
-        ? null
-        : Math.atan2(point.y - centre.y, point.x - centre.x);
-    this.rotateChanged = false;
-    this.pendingDuplicate = duplicate;
   }
 
   /**

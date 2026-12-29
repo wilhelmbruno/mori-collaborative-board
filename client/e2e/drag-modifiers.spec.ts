@@ -12,6 +12,7 @@ interface BoardElement {
   y?: number;
   width?: number;
   height?: number;
+  rotation?: number;
 }
 
 async function boardElements(page: Page): Promise<BoardElement[]> {
@@ -67,6 +68,19 @@ async function rectPositions(page: Page): Promise<{ x: number; y: number }[]> {
   const rects = (await boardElements(page)).filter((element) => element.type === 'rectangle');
   return rects
     .map((rect) => ({ x: Math.round(rect.x ?? 0), y: Math.round(rect.y ?? 0) }))
+    .sort((a, b) => a.x - b.x || a.y - b.y);
+}
+
+async function rectStates(
+  page: Page,
+): Promise<{ x: number; y: number; rotation: number }[]> {
+  const rects = (await boardElements(page)).filter((element) => element.type === 'rectangle');
+  return rects
+    .map((rect) => ({
+      x: Math.round(rect.x ?? 0),
+      y: Math.round(rect.y ?? 0),
+      rotation: Math.round(rect.rotation ?? 0),
+    }))
     .sort((a, b) => a.x - b.x || a.y - b.y);
 }
 
@@ -154,6 +168,109 @@ test('shift-click still toggles the element out of the selection', async ({ page
   await page.mouse.click(box.x + 260, box.y + 240);
   await page.keyboard.press('Delete');
   await expect.poll(async () => (await rectPositions(page)).length).toBe(0);
+});
+
+test('pressing Alt during a drag leaves the original and drags a copy', async ({ page }) => {
+  await page.goto('/?as=drag-alt-mid');
+  const box = await canvasBox(page);
+  await drawRect(page, box, { x: 200, y: 200 });
+  await expect.poll(async () => (await rectPositions(page)).length).toBe(1);
+
+  await page.mouse.move(box.x + 260, box.y + 240);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 340, box.y + 280, { steps: 5 }); // +80, +40
+  await page.keyboard.down('Alt');
+  await page.mouse.move(box.x + 380, box.y + 300, { steps: 5 }); // +120, +60 total
+  await page.mouse.up();
+  await page.keyboard.up('Alt');
+
+  await expect.poll(() => rectPositions(page)).toEqual([
+    { x: 200, y: 200 },
+    { x: 320, y: 260 },
+  ]);
+});
+
+test('pressing Alt mid-drag duplicates a multi-selection and restores the originals', async ({
+  page,
+}) => {
+  await page.goto('/?as=drag-alt-mid-group');
+  const box = await canvasBox(page);
+  await drawRect(page, box, { x: 200, y: 200 });
+  await drawRect(page, box, { x: 400, y: 300 });
+  await expect.poll(async () => (await rectPositions(page)).length).toBe(2);
+
+  // Marquee both rectangles, then drag the selection.
+  await page.mouse.move(box.x + 180, box.y + 180);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 540, box.y + 400, { steps: 5 });
+  await page.mouse.up();
+
+  await page.mouse.move(box.x + 260, box.y + 240);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 310, box.y + 270, { steps: 5 }); // +50, +30
+  await page.keyboard.down('Alt');
+  await page.mouse.move(box.x + 360, box.y + 300, { steps: 5 }); // +100, +60 total
+  await page.mouse.up();
+  await page.keyboard.up('Alt');
+
+  await expect.poll(() => rectPositions(page)).toEqual([
+    { x: 200, y: 200 },
+    { x: 300, y: 260 },
+    { x: 400, y: 300 },
+    { x: 500, y: 360 },
+  ]);
+});
+
+test('pressing Q during a drag rotates from the original position', async ({ page }) => {
+  await page.goto('/?as=drag-q-mid');
+  const box = await canvasBox(page);
+  await drawRect(page, box, { x: 300, y: 300 });
+  await expect.poll(async () => (await rectPositions(page)).length).toBe(1);
+
+  // Start dragging from above the centre, move the shape (+70, +30), then press
+  // Shift+Q while still holding the pointer: it returns to the original spot
+  // and rotates; the pointer ends 90° clockwise around the original centre.
+  await page.mouse.move(box.x + 360, box.y + 310);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 430, box.y + 340, { steps: 5 });
+  await page.keyboard.down('Shift');
+  await page.keyboard.press('q');
+  await page.mouse.move(box.x + 360, box.y + 410, { steps: 8 });
+  await page.mouse.up();
+  await page.keyboard.up('Shift');
+
+  await expect.poll(() => rectStates(page)).toEqual([{ x: 300, y: 300, rotation: 90 }]);
+});
+
+test('pressing Q mid-drag rotates a multi-selection rigidly from original positions', async ({
+  page,
+}) => {
+  await page.goto('/?as=drag-q-mid-group');
+  const box = await canvasBox(page);
+  await drawRect(page, box, { x: 200, y: 200 });
+  await drawRect(page, box, { x: 400, y: 300 });
+  await expect.poll(async () => (await rectPositions(page)).length).toBe(2);
+
+  // Marquee both rectangles; bounds x 200..520, y 200..380 → centre (360,290).
+  await page.mouse.move(box.x + 180, box.y + 180);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 540, box.y + 400, { steps: 5 });
+  await page.mouse.up();
+
+  await page.mouse.move(box.x + 260, box.y + 240);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 300, box.y + 270, { steps: 5 }); // moved before switching
+  await page.keyboard.down('Shift');
+  await page.keyboard.press('q');
+  // Pointer was at (300,270): vector (-60,-20); +90° → (20,-60) → (380,230).
+  await page.mouse.move(box.x + 380, box.y + 230, { steps: 8 });
+  await page.mouse.up();
+  await page.keyboard.up('Shift');
+
+  await expect.poll(() => rectStates(page)).toEqual([
+    { x: 250, y: 350, rotation: 90 },
+    { x: 350, y: 150, rotation: 90 },
+  ]);
 });
 
 test('undo takes back a duplicated drag in one step', async ({ page }) => {

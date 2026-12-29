@@ -17,6 +17,14 @@ features a minor bump, and fixes a patch release.
   delete untagged GHCR package versions, keeping the 10 most recent untagged
   versions; all tagged versions are untouched.
 
+### Changed
+
+- **Mid-drag Option and Q modifiers.** Pressing **Alt/Option** while dragging a
+  selection (or group) now restores the originals at their start position and
+  continues dragging a fresh copy; pressing **Q** mid-drag restores the
+  selection to its original position and switches the gesture into a rotation.
+  Shift constraints and snapping continue to apply during the drag/rotation.
+
 ## [1.0.0] — 2026-12-29
 
 ### Added
