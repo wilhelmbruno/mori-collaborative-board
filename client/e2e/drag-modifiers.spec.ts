@@ -84,6 +84,10 @@ async function rectStates(
     .sort((a, b) => a.x - b.x || a.y - b.y);
 }
 
+async function cursor(page: Page): Promise<string> {
+  return page.locator('canvas').evaluate((el) => getComputedStyle(el).cursor);
+}
+
 test('shift-drag constrains the move to the nearest axis', async ({ page }) => {
   await page.goto('/?as=drag-shift-axis');
   const box = await canvasBox(page);
@@ -271,6 +275,116 @@ test('pressing Q mid-drag rotates a multi-selection rigidly from original positi
     { x: 250, y: 350, rotation: 90 },
     { x: 350, y: 150, rotation: 90 },
   ]);
+});
+
+test('hovering an element with Q held shows the rotation cursor immediately', async ({ page }) => {
+  await page.goto('/?as=cursor-rotate');
+  const box = await canvasBox(page);
+  await drawRect(page, box, { x: 200, y: 200 });
+  await expect.poll(async () => (await rectPositions(page)).length).toBe(1);
+
+  await page.mouse.move(box.x + 260, box.y + 240);
+  expect(await cursor(page)).toBe('default');
+  await page.keyboard.down('q');
+  const rotate = await cursor(page);
+  expect(rotate).toContain('url(');
+  expect(rotate).toContain('grab');
+  await page.keyboard.up('q');
+  expect(await cursor(page)).toBe('default');
+});
+
+test('Option shows the copy cursor over an element but not over empty canvas', async ({ page }) => {
+  await page.goto('/?as=cursor-copy');
+  const box = await canvasBox(page);
+  await drawRect(page, box, { x: 200, y: 200 });
+  await expect.poll(async () => (await rectPositions(page)).length).toBe(1);
+
+  await page.mouse.move(box.x + 260, box.y + 240);
+  await page.keyboard.down('Alt');
+  expect(await cursor(page)).toBe('copy');
+  await page.mouse.move(box.x + 700, box.y + 600);
+  expect(await cursor(page)).toBe('default');
+  await page.mouse.move(box.x + 260, box.y + 240);
+  expect(await cursor(page)).toBe('copy');
+  await page.keyboard.up('Alt');
+  expect(await cursor(page)).toBe('default');
+});
+
+test('Q takes cursor precedence over Option and Shift alone has no cursor effect', async ({
+  page,
+}) => {
+  await page.goto('/?as=cursor-precedence');
+  const box = await canvasBox(page);
+  await drawRect(page, box, { x: 200, y: 200 });
+  await expect.poll(async () => (await rectPositions(page)).length).toBe(1);
+
+  await page.mouse.move(box.x + 260, box.y + 240);
+  await page.keyboard.down('Shift');
+  expect(await cursor(page)).toBe('default');
+  await page.keyboard.down('Alt');
+  expect(await cursor(page)).toBe('copy');
+  await page.keyboard.down('q');
+  expect(await cursor(page)).toContain('url(');
+  await page.keyboard.up('q');
+  expect(await cursor(page)).toBe('copy');
+  await page.keyboard.up('Alt');
+  await page.keyboard.up('Shift');
+  expect(await cursor(page)).toBe('default');
+});
+
+test('pressing Q mid-drag shows the rotation cursor until mouseup', async ({ page }) => {
+  await page.goto('/?as=cursor-mid-q');
+  const box = await canvasBox(page);
+  await drawRect(page, box, { x: 200, y: 200 });
+  await expect.poll(async () => (await rectPositions(page)).length).toBe(1);
+
+  await page.mouse.move(box.x + 260, box.y + 240);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 300, box.y + 260, { steps: 3 });
+  await page.keyboard.press('q');
+  expect(await cursor(page)).toContain('url(');
+  await page.mouse.move(box.x + 300, box.y + 320, { steps: 3 });
+  expect(await cursor(page)).toContain('url(');
+  await page.mouse.up();
+  expect(await cursor(page)).toBe('default');
+});
+
+test('pressing Option mid-drag shows the copy cursor until mouseup', async ({ page }) => {
+  await page.goto('/?as=cursor-mid-alt');
+  const box = await canvasBox(page);
+  await drawRect(page, box, { x: 200, y: 200 });
+  await expect.poll(async () => (await rectPositions(page)).length).toBe(1);
+
+  await page.mouse.move(box.x + 260, box.y + 240);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 300, box.y + 260, { steps: 3 });
+  await page.keyboard.down('Alt');
+  expect(await cursor(page)).toBe('copy');
+  await page.mouse.move(box.x + 330, box.y + 280, { steps: 3 });
+  await page.keyboard.up('Alt');
+  expect(await cursor(page)).toBe('copy');
+  await page.mouse.up();
+  expect(await cursor(page)).toBe('default');
+});
+
+test('hovering a resize handle keeps the resize cursor while Q or Option is held', async ({
+  page,
+}) => {
+  await page.goto('/?as=cursor-handle');
+  const box = await canvasBox(page);
+  await drawRect(page, box, { x: 200, y: 200 });
+  await expect.poll(async () => (await rectPositions(page)).length).toBe(1);
+
+  await page.mouse.click(box.x + 260, box.y + 240);
+  await page.mouse.move(box.x + 320, box.y + 280);
+  const handleCursor = await cursor(page);
+  expect(handleCursor).not.toBe('default');
+  await page.keyboard.down('q');
+  expect(await cursor(page)).toBe(handleCursor);
+  await page.keyboard.up('q');
+  await page.keyboard.down('Alt');
+  expect(await cursor(page)).toBe(handleCursor);
+  await page.keyboard.up('Alt');
 });
 
 test('undo takes back a duplicated drag in one step', async ({ page }) => {

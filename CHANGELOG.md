@@ -24,6 +24,10 @@ features a minor bump, and fixes a patch release.
   continues dragging a fresh copy; pressing **Q** mid-drag restores the
   selection to its original position and switches the gesture into a rotation.
   Shift constraints and snapping continue to apply during the drag/rotation.
+- **Modifier cursors.** Holding **Q** over a rotatable element shows a rotation
+  cursor (taking precedence over Option), and holding **Alt/Option** over any
+  element shows the copy cursor. The cursor updates immediately on key press
+  and follows the active gesture during a drag; resize handles win over both.
 
 ## [1.0.0] — 2026-12-29
 

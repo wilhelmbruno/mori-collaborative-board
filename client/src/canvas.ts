@@ -1009,6 +1009,16 @@ const CURSORS: Record<BuiltInTool, string> = {
   eraser: 'not-allowed',
 };
 
+/** Circular-arrow cursor shown while Q (rotation) is active. */
+const ROTATE_CURSOR_SVG =
+  '<svg xmlns="http://www.w3.org/2000/svg" width="28" height="28" viewBox="0 0 24 24" fill="none" stroke-linecap="round" stroke-linejoin="round">' +
+  '<path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8" stroke="#fff" stroke-width="5"/>' +
+  '<path d="M21 3v5h-5" stroke="#fff" stroke-width="5"/>' +
+  '<path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8" stroke="#111" stroke-width="2.5"/>' +
+  '<path d="M21 3v5h-5" stroke="#111" stroke-width="2.5"/>' +
+  '</svg>';
+const ROTATE_CURSOR = `url("data:image/svg+xml,${encodeURIComponent(ROTATE_CURSOR_SVG)}") 12 12, grab`;
+
 export class BoardCanvas {
   private canvas: HTMLCanvasElement;
   private ctx: CanvasRenderingContext2D;
@@ -1059,6 +1069,10 @@ export class BoardCanvas {
 
   /** `Q` is held: dragging rotates the selection instead of moving it. */
   private qHeld = false;
+  /** Alt/Option is held: dragging duplicates the selection. */
+  private altHeld = false;
+  /** Last pointer position over the canvas, used to refresh the cursor on key changes. */
+  private hoverPoint: Point | null = null;
   /** The point the rotate gesture measures angles about (selection centre). */
   private rotateCentre: Point | null = null;
   /** Pointer angle at gesture start; `null` until the pointer leaves the centre. */
@@ -1083,6 +1097,7 @@ export class BoardCanvas {
     this.resize();
     window.addEventListener('resize', () => this.resize());
     this.canvas.addEventListener('mousedown', this.onDown);
+    this.canvas.addEventListener('mouseleave', this.onLeave);
     this.canvas.addEventListener('wheel', this.onWheel, { passive: false });
     window.addEventListener('mousemove', this.onMove);
     window.addEventListener('mouseup', this.onUp);
@@ -1099,7 +1114,6 @@ export class BoardCanvas {
     this.customTool = isBuiltInTool(tool) ? null : getToolExtension(tool) ?? null;
     this.anchorTargetId = null;
     this.anchorPreview = null;
-    this.canvas.style.cursor = this.cursorFor(tool);
     // Keep the selection when returning to Select, but always end a pan or
     // custom-tool gesture.
     if (tool !== 'select' || this.mode === 'pan' || this.mode === 'custom') {
@@ -1116,6 +1130,7 @@ export class BoardCanvas {
       this.pendingShiftDeselect = null;
       this.appliedDelta = { x: 0, y: 0 };
     }
+    this.refreshCursor();
     this.render();
     this.settle();
   }
@@ -1150,7 +1165,7 @@ export class BoardCanvas {
     this.start = null;
     this.current = null;
     this.panStart = null;
-    this.canvas.style.cursor = this.cursorFor(this.tool);
+    this.refreshCursor();
 
     const bounds = unionBounds(this.board.elements);
     this.viewport = bounds
@@ -1595,12 +1610,11 @@ export class BoardCanvas {
     }
     // Pressing Option/Alt mid-move turns the gesture into a duplicate-drag,
     // restoring the originals and dragging a copy.
-    if (
-      !event.repeat &&
-      this.mode === 'move' &&
-      (event.key === 'Alt' || event.code === 'AltLeft' || event.code === 'AltRight')
-    ) {
-      this.duplicateDuringMove();
+    if (event.key === 'Alt' || event.code === 'AltLeft' || event.code === 'AltRight') {
+      this.altHeld = true;
+      if (!event.repeat && this.mode === 'move') this.duplicateDuringMove();
+      this.refreshCursor();
+      return;
     }
     // `Q` is a held modifier for rotating, not a shortcut on its own. Match the
     // physical key (`event.code`) because macOS Option composes letters, so
@@ -1608,6 +1622,7 @@ export class BoardCanvas {
     if (event.code === 'KeyQ' && !event.metaKey && !event.ctrlKey) {
       this.qHeld = true;
       if (this.mode === 'move') this.switchMoveToRotate();
+      this.refreshCursor();
       return;
     }
     // Clipboard shortcuts (and avoid treating modified keys as tool shortcuts).
@@ -1689,10 +1704,21 @@ export class BoardCanvas {
 
   private onKeyUp = (event: KeyboardEvent): void => {
     if (event.code === 'KeyQ') this.qHeld = false;
+    if (event.key === 'Alt' || event.code === 'AltLeft' || event.code === 'AltRight') {
+      this.altHeld = false;
+    }
+    this.refreshCursor();
   };
 
   private onBlur = (): void => {
     this.qHeld = false;
+    this.altHeld = false;
+    this.refreshCursor();
+  };
+
+  private onLeave = (): void => {
+    this.hoverPoint = null;
+    if (this.mode === 'idle') this.refreshCursor();
   };
 
   private toggleGroup(): void {
@@ -2274,6 +2300,7 @@ export class BoardCanvas {
       if (event.buttons === 0 || !this.panStart) {
         this.mode = 'idle';
         this.finishPan();
+        this.refreshCursor();
         return;
       }
       this.viewport = {
@@ -2285,14 +2312,19 @@ export class BoardCanvas {
       return;
     }
     const point = this.toPoint(event);
-    if (event.target === this.canvas) this.handlers.onCursorMove?.(point);
+    if (event.target === this.canvas) {
+      this.hoverPoint = point;
+      this.handlers.onCursorMove?.(point);
+    } else if (this.mode === 'idle') {
+      this.hoverPoint = null;
+    }
     if (this.mode === 'custom') {
       this.customTool?.onPointerMove?.(this.toolContext(), this.toolEvent(event, point));
       this.render();
       return;
     }
     if (this.mode === 'idle') {
-      if (this.tool === 'select') this.updateCursor(point);
+      if (this.tool === 'select') this.refreshCursor();
       return;
     }
     if (this.mode === 'draw' && this.start) {
@@ -2359,6 +2391,7 @@ export class BoardCanvas {
     this.resizeOrigin = null;
     this.resizeLineId = null;
     this.resizeLineIndex = null;
+    this.refreshCursor();
     this.render();
     this.settle();
   };
@@ -2680,7 +2713,7 @@ export class BoardCanvas {
 
   private finishPan(): void {
     this.panStart = null;
-    this.canvas.style.cursor = this.cursorFor(this.tool);
+    this.refreshCursor();
   }
 
   /** Stable surface handed to extension tools. */
@@ -2762,18 +2795,58 @@ export class BoardCanvas {
     return null;
   }
 
-  private updateCursor(point: Point): void {
+  /**
+   * Pick the cursor for the active gesture, or for what a drag would do at the
+   * hovered point. Called on hover and whenever a modifier or mode changes so
+   * the cursor reacts without waiting for the next mouse move.
+   */
+  private refreshCursor(): void {
+    if (this.mode === 'rotate') {
+      this.canvas.style.cursor = ROTATE_CURSOR;
+      return;
+    }
+    if (this.mode === 'move') {
+      if (this.duplicatedThisGesture || this.pendingDuplicate) {
+        this.canvas.style.cursor = 'copy';
+      }
+      return;
+    }
+    if (this.mode !== 'idle') return;
+    if (this.tool !== 'select') {
+      this.canvas.style.cursor = this.cursorFor(this.tool);
+      return;
+    }
+    const point = this.hoverPoint;
+    if (!point) {
+      this.canvas.style.cursor = this.cursorFor(this.tool);
+      return;
+    }
     const handle = this.hitHandle(point);
     if (handle) {
       this.canvas.style.cursor = handle.cursor;
       return;
     }
-    // `Q` turns the next drag on an element into a rotation.
-    if (this.qHeld && this.hitTest(point)) {
-      this.canvas.style.cursor = 'grab';
-      return;
+    const hit = this.hitTest(point);
+    if (hit) {
+      // `Q` turns the next drag on an element into a rotation; it takes
+      // precedence over Option's duplicate cursor.
+      if (this.qHeld && this.canRotateHit(hit)) {
+        this.canvas.style.cursor = ROTATE_CURSOR;
+        return;
+      }
+      if (this.altHeld) {
+        this.canvas.style.cursor = 'copy';
+        return;
+      }
     }
     this.canvas.style.cursor = this.cursorFor(this.tool);
+  }
+
+  /** Whether a drag starting on this element would rotate it (or its group). */
+  private canRotateHit(element: Element): boolean {
+    if (isRotatable(element)) return true;
+    const ids = new Set(this.groupOf(element));
+    return this.board.elements.some((e) => ids.has(e.id) && isRotatable(e));
   }
 
   private groupOf(element: Element): string[] {
