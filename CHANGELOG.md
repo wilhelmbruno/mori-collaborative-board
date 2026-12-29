@@ -10,12 +10,32 @@ patch releases are additive or fixes.
 
 ## [Unreleased]
 
+### Added
+
+- **Rigid group rotation.** `Q`+drag on a multi-selection now rotates the
+  selection as a rigid group about the centre of its bounds: rectangles,
+  ellipses and text orbit the pivot keeping their relative positions and
+  angles, free connectors rotate their points with the group, and bound
+  connectors reflow and stay attached. Single-element rotation is unchanged,
+  and Alt-duplicate/undo act on the whole group.
+
 ### Changed
 
+- **Absolute 15° rotation snapping.** Holding Shift while rotating now snaps
+  the clicked element's resulting angle to the nearest 15° step (including 0°),
+  so an off-grid element can be straightened and its resize handles return,
+  while relative angles within a group are kept.
 - **`latest` container tag.** Publishing to GHCR now also moves a `latest` tag
   on every publish (`main` pushes and `v*` tags), alongside the immutable
   `sha-<12>` tag. `scripts/publish-tags.mjs` reserves `latest` (so a `vlatest`
   tag is skipped) and the workflow tests cover the new tag.
+
+### Fixed
+
+- **Rotation in draw.io export and rotated inline editors.** draw.io output now
+  carries each shape/text element's rotation; double-click editing a rotated
+  shape label or standalone text shows the editor rotated around the element's
+  centre.
 
 ## [0.7.0] — 2026-12-29
 

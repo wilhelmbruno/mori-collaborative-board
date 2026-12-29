@@ -60,7 +60,11 @@ All elements share a base shape:
   connector bound to a rotated shape resolves its endpoint against the rotated
   outline, so the attached end stays on the shape. Rotation is presentation over
   local geometry: `x`/`y`/`width`/`height` remain the unrotated box, which keeps
-  resizing and labels working in the element's own frame.
+  resizing and labels working in the element's own frame. Multi-selection
+  rotation is applied by the client as a rigid transform: each element's centre
+  orbits the selection's bounds centre and its `x`/`y` (or line `points`) move
+  while `rotation` accumulates the same delta, so the stored format needs no
+  group transform.
 - `stroke`, `fill` — style objects above.
 - `text` — optional embedded label (see Text below) or `null`.
 - `groupId` — optional group membership (see Grouping and z-order).
