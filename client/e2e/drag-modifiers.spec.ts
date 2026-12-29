@@ -387,6 +387,81 @@ test('hovering a resize handle keeps the resize cursor while Q or Option is held
   await page.keyboard.up('Alt');
 });
 
+test('pressing Option after Q mid-drag leaves the original and rotates a copy', async ({
+  page,
+}) => {
+  await page.goto('/?as=drag-q-then-alt-mid');
+  const box = await canvasBox(page);
+  await drawRect(page, box, { x: 300, y: 300 });
+  await expect.poll(async () => (await rectPositions(page)).length).toBe(1);
+
+  // Rect centre is (360,340). Start a move, switch to rotation at angle 0°,
+  // rotate to 90°, then press Option: the original must stay unrotated and the
+  // copy must keep rotating with the pointer.
+  await page.mouse.move(box.x + 360, box.y + 310);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 430, box.y + 340, { steps: 5 });
+  await page.keyboard.down('q');
+  await page.mouse.move(box.x + 360, box.y + 410, { steps: 8 }); // 90°
+  await page.keyboard.down('Alt');
+  await page.keyboard.up('Alt');
+  await page.mouse.move(box.x + 290, box.y + 340, { steps: 8 }); // 180°
+  await page.mouse.up();
+  await page.keyboard.up('q');
+
+  await expect.poll(() => rectStates(page)).toEqual([
+    { x: 300, y: 300, rotation: 0 },
+    { x: 300, y: 300, rotation: 180 },
+  ]);
+});
+
+test('pressing Option then Q mid-drag rotates a copy from the original position', async ({
+  page,
+}) => {
+  await page.goto('/?as=drag-alt-then-q-mid');
+  const box = await canvasBox(page);
+  await drawRect(page, box, { x: 300, y: 300 });
+  await expect.poll(async () => (await rectPositions(page)).length).toBe(1);
+
+  await page.mouse.move(box.x + 360, box.y + 310);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 430, box.y + 340, { steps: 5 });
+  await page.keyboard.down('Alt');
+  await page.keyboard.down('q');
+  await page.mouse.move(box.x + 360, box.y + 410, { steps: 8 });
+  await page.mouse.up();
+  await page.keyboard.up('q');
+  await page.keyboard.up('Alt');
+
+  await expect.poll(() => rectStates(page)).toEqual([
+    { x: 300, y: 300, rotation: 0 },
+    { x: 300, y: 300, rotation: 90 },
+  ]);
+});
+
+test('holding Q then Option before dragging rotates a copy', async ({ page }) => {
+  await page.goto('/?as=drag-q-then-alt-start');
+  const box = await canvasBox(page);
+  await drawRect(page, box, { x: 300, y: 300 });
+  await expect.poll(async () => (await rectPositions(page)).length).toBe(1);
+
+  // Rect centre is (360,340); press Q then Option, then drag from above the
+  // centre to 90° clockwise around it.
+  await page.mouse.move(box.x + 360, box.y + 310);
+  await page.keyboard.down('q');
+  await page.keyboard.down('Alt');
+  await page.mouse.down();
+  await page.mouse.move(box.x + 430, box.y + 340, { steps: 8 });
+  await page.mouse.up();
+  await page.keyboard.up('Alt');
+  await page.keyboard.up('q');
+
+  await expect.poll(() => rectStates(page)).toEqual([
+    { x: 300, y: 300, rotation: 0 },
+    { x: 300, y: 300, rotation: 90 },
+  ]);
+});
+
 test('undo takes back a duplicated drag in one step', async ({ page }) => {
   await page.goto('/?as=drag-alt-undo');
   const box = await canvasBox(page);

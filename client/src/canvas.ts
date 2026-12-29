@@ -1612,7 +1612,10 @@ export class BoardCanvas {
     // restoring the originals and dragging a copy.
     if (event.key === 'Alt' || event.code === 'AltLeft' || event.code === 'AltRight') {
       this.altHeld = true;
-      if (!event.repeat && this.mode === 'move') this.duplicateDuringMove();
+      if (!event.repeat) {
+        if (this.mode === 'move') this.duplicateDuringMove();
+        else if (this.mode === 'rotate') this.duplicateDuringRotate(event.shiftKey);
+      }
       this.refreshCursor();
       return;
     }
@@ -2465,6 +2468,26 @@ export class BoardCanvas {
     this.restoreDragOriginals();
     this.duplicateSelection();
     this.translateDragOrigin(this.appliedDelta.x, this.appliedDelta.y);
+    this.reflowConnectors();
+    this.render();
+  }
+
+  /**
+   * Option/Alt pressed mid-rotation: leave the originals unrotated at their
+   * start position and rotate a fresh copy by the angle already applied.
+   */
+  private duplicateDuringRotate(constrain: boolean): void {
+    if (this.mode !== 'rotate' || this.duplicatedThisGesture || this.pendingDuplicate) return;
+    if (!this.rotateChanged) {
+      // No rotation has been applied yet; duplicate on the first move, as an
+      // Alt-held rotation does.
+      this.pendingDuplicate = true;
+      return;
+    }
+    this.restoreDragOriginals();
+    this.duplicateSelection();
+    const point = this.current ?? this.start;
+    if (point) this.applyRotate(point, constrain);
     this.reflowConnectors();
     this.render();
   }
