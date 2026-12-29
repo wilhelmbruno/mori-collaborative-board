@@ -65,6 +65,7 @@ thin adapter around it. CI installs the pinned toolchains (`rust-toolchain.toml`
 | `make browsers` | Install Playwright Chromium (cache this) | implemented |
 | `make fmt-check` / `make lint` | `cargo fmt --check`; `cargo clippy -D warnings` + TS typecheck | implemented |
 | `make test` | `cargo test` + MCP tests | implemented |
+| `make migrate` | Apply database migrations (`MORI_DATABASE_URL`) | implemented |
 | `make build` | Server, `client/dist`, `mcp/dist` | implemented |
 | `make e2e` | Build, then `e2e.mjs`, `oidc-e2e.mjs`, `mcp-e2e.mjs`, Playwright | implemented |
 | `make verify` | Validation gates: fmt, clippy, typecheck, unit tests, e2e + UI (incl. a11y) | implemented |
@@ -213,6 +214,7 @@ See [`environments.md`](environments.md) for the repo layout and ArgoCD apps.
 | Layer | What it covers | Where | Needs IdP? |
 |---|---|---|---|
 | Unit / integration (Rust) | Domain/model, protocol framing + serde, storage adapter, `apply_edit` (group/reorder), auth param parsing | `server/src/**` `#[cfg(test)]` | No |
+| Migrations | Fresh DB pending check → migrate → idempotent; legacy-schema adoption preserves data; Postgres when configured | `server/tests/migrations.rs` | No / local Postgres |
 | Postgres adapter | SQL/JSONB round trips, collaborators, tokens, invite epoch | `server/src/pg_storage.rs` (set `MORI_TEST_POSTGRES_URL`) | No (local Postgres) |
 | Identity boundary | `Principal` resolved by `CurrentUser` extractor; domain/storage depend only on user id | `server/src/auth.rs` | No |
 | E2E smoke | Full wire flow + persistence + identity isolation + invites + presence/cursors + API tokens + deletion + readiness, security headers, cache policy | `scripts/e2e.mjs` | No (dev auth) |
@@ -292,6 +294,7 @@ optional accelerator, and the pipeline works without it.
 | `cd mcp && npm pack` | Produce `mori-mcp-<version>.tgz` |
 | `cd client && npx playwright install chromium` | Install the browser (cache this) |
 | `cd client && npm run e2e` | Playwright UI tests |
+| `make migrate` | Apply pending database migrations |
 | `make image VERSION=…` | Build the single image |
 | `make scan` / `make sbom` | Trivy scan / CycloneDX SBOM |
 | `make audit` | Dependency advisories + license allowlist |
@@ -380,25 +383,23 @@ so the pipeline can be built incrementally without losing them.
    adapter (`.github/workflows/ci.yml`); the design stays host-neutral through
    the `Makefile`. Promotion jobs and the fork-PR policy remain open.
 2. **Deploy repo vs in-repo `deploy/`** — see [`environments.md`](environments.md).
-3. **Migration tool** — startup schema creation must become explicit,
-   expand/contract migrations before the first rolling prod update.
-4. **Signing backend** — cosign keyless vs a managed key; wire signature
+3. **Signing backend** — cosign keyless vs a managed key; wire signature
    verification into ArgoCD.
-5. **Backup check** — a prod promotion that includes a migration should confirm a
+4. **Backup check** — a prod promotion that includes a migration should confirm a
    recent backup exists (see [`backup.md`](backup.md)).
-6. **Load/performance gate** — a single-pod capacity check near the ~20-session
+5. **Load/performance gate** — a single-pod capacity check near the ~20-session
    target; not a PR gate yet.
-7. **DAST** — an authenticated scan against acc before prod promotion.
-8. **Flaky-test policy** — quarantine with an owner and an expiry; never silently
+6. **DAST** — an authenticated scan against acc before prod promotion.
+7. **Flaky-test policy** — quarantine with an owner and an expiry; never silently
    retry security gates.
-9. **Notification channel** — where the owner gets "acc is ready to test" and
+8. **Notification channel** — where the owner gets "acc is ready to test" and
    "prod rollback happened" (chat/email/dashboard).
-10. **LLM-assisted owner summary** — whether and when to add a self-hosted model
-    (for example on GitLab runners) to draft the summary. The guardrails above
-    are the condition for adopting it; the deterministic template stays the
-    fallback.
-11. **Preview environments** — optional per-PR environments; deferred.
-12. **Multi-arch images** — the registry currently publishes `linux/amd64` only;
+9. **LLM-assisted owner summary** — whether and when to add a self-hosted model
+   (for example on GitLab runners) to draft the summary. The guardrails above
+   are the condition for adopting it; the deterministic template stays the
+   fallback.
+10. **Preview environments** — optional per-PR environments; deferred.
+11. **Multi-arch images** — the registry currently publishes `linux/amd64` only;
     add Buildx/QEMU or a native arm64 runner with a manifest merge when a
     deployment needs it.
 

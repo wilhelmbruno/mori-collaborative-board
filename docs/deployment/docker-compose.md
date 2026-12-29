@@ -118,8 +118,13 @@ docker compose exec postgres psql -U mori -d mori
 
 or from the host with `psql postgres://mori:mori@localhost:5432/mori`.
 
-The server creates the schema idempotently on startup. For production, move
-schema changes to explicit migrations (a later step).
+Compose runs a one-shot `migrate` service (the same image, `command: ["migrate"]`)
+before starting `mori`; the server refuses to start while migrations are
+pending. To apply migrations manually (for example after resetting the volume):
+
+```sh
+docker compose run --rm migrate
+```
 
 ## Useful overrides
 

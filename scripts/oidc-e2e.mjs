@@ -14,6 +14,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { createServer } from 'node:http';
 import crypto from 'node:crypto';
+import { runMigrations } from './lib/migrate.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const repoRoot = join(here, '..');
@@ -170,23 +171,21 @@ function cookieValue(setCookies, name) {
 async function main() {
   const workDir = mkdtempSync(join(tmpdir(), 'mori-oidc-'));
   const idp = await startIdp();
-  const server = spawn(binary, [], {
-    cwd: workDir,
-    env: {
-      ...process.env,
-      MORI_AUTH_MODE: 'oidc',
-      MORI_OIDC_ISSUER_URL: ISSUER,
-      MORI_OIDC_CLIENT_ID: CLIENT_ID,
-      MORI_OIDC_CLIENT_SECRET: CLIENT_SECRET,
-      MORI_PUBLIC_URL: MORI,
-      MORI_SESSION_SECRET: 'test-session-secret-please-change',
-      MORI_BIND: `127.0.0.1:${MORI_PORT}`,
-      MORI_DATABASE_URL: 'sqlite://mori.db',
-      MORI_STATIC_DIR: staticDir,
-      RUST_LOG: 'warn',
-    },
-    stdio: 'inherit',
-  });
+  const env = {
+    ...process.env,
+    MORI_AUTH_MODE: 'oidc',
+    MORI_OIDC_ISSUER_URL: ISSUER,
+    MORI_OIDC_CLIENT_ID: CLIENT_ID,
+    MORI_OIDC_CLIENT_SECRET: CLIENT_SECRET,
+    MORI_PUBLIC_URL: MORI,
+    MORI_SESSION_SECRET: 'test-session-secret-please-change',
+    MORI_BIND: `127.0.0.1:${MORI_PORT}`,
+    MORI_DATABASE_URL: 'sqlite://mori.db',
+    MORI_STATIC_DIR: staticDir,
+    RUST_LOG: 'warn',
+  };
+  runMigrations(binary, { cwd: workDir, env });
+  const server = spawn(binary, [], { cwd: workDir, env, stdio: 'inherit' });
 
   try {
     await waitFor(`${MORI}/healthz`);

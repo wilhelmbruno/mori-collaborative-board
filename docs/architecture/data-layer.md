@@ -31,7 +31,7 @@ The trait exposes coarse operations such as:
 ### Implemented adapters
 
 - **`SqliteStorage`** — a single file (or `:memory:` in tests); zero external services; suitable for local dev and small deployments. SQLite serializes writers globally.
-- **`PostgresStorage`** — UUID/TIMESTAMPTZ types, `JSONB` snapshots, foreign keys and `ON CONFLICT` upserts; suitable for production and the Compose stack. It creates the schema idempotently at startup.
+- **`PostgresStorage`** — UUID/TIMESTAMPTZ types, `JSONB` snapshots, foreign keys and `ON CONFLICT` upserts; suitable for production and the Compose stack. Its schema is managed by explicit migrations (see **Migrations** below).
 - The server selects the adapter from `MORI_DATABASE_URL`: `postgres://`/`postgresql://` → Postgres, otherwise SQLite. Both implement the same `Storage` trait; each keeps its own SQL dialect (placeholders/types), and the domain layer is unchanged.
 
 See `../deployment/docker-compose.md` for the local single-image + Postgres stack.
@@ -129,6 +129,30 @@ CREATE INDEX board_edits_created_idx ON board_edits (created_at);
 > `users.issuer` + `users.subject` is the stable external identity that survives email/name changes (see `../auth/oidc.md`).
 
 **Audit log.** `board_edits` is append-only and is written atomically with the snapshot, so every durable edit is attributable. `token_id` is recorded rather than foreign-keyed, so a row survives token revocation (and deleting a token never rewrites history). A batched agent tool call is one row (`op = 'batch'`) with the whole edit as `payload`. Retention is controlled by `MORI_AUDIT_RETENTION_DAYS` (default 90); expired rows are pruned on startup and every six hours. Set it to `0` to keep rows forever.
+
+## Migrations
+
+Schema changes are explicit and versioned. The SQL files live in
+`server/migrations/sqlite/` and `server/migrations/postgres/`, embedded into the
+server binary with `sqlx::migrate!`, and applied with `mori-server migrate`
+(or `make migrate` locally).
+
+- **Baseline adoption:** `0001_initial.sql` is the initial schema written with
+  `CREATE ... IF NOT EXISTS`, so databases created by the old startup schema
+  setup adopt it without losing data.
+- **Explicit only:** the server never applies migrations at startup. It checks
+  that every embedded version is applied and refuses to start with a clear
+  pending-migrations error otherwise.
+- **Expand → migrate → contract:** add new columns/tables in an expand
+  migration, deploy code that writes both shapes, and remove the old shape in a
+  later contract migration. Migrations are forward-only; roll back with a
+  forward fix, restoring from backup only for disaster recovery.
+- **Ops:** run `mori-server migrate` as a pre-deploy Job. Compose runs a
+  one-shot `migrate` service before `mori`; the deployment docs describe the
+  OpenShift Job.
+- **Tests:** `server/tests/migrations.rs` covers fresh databases, legacy-schema
+  adoption, idempotent re-runs and pending detection; the Postgres checks run
+  when `MORI_TEST_POSTGRES_URL` is set.
 
 ## JSON data format
 

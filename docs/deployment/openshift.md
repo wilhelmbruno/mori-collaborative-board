@@ -86,6 +86,14 @@ Runtime configuration should come from environment variables (natural fit for Ku
 | `MORI_AGENT_EDITS_PER_SEC` / `MORI_AGENT_EDIT_BURST` | Per-token agent edit throttle (default `20`/`40`; `0` disables) |
 | `MORI_AUDIT_RETENTION_DAYS` | Audit-log retention in days (default `90`; `0` keeps forever) |
 
+## Database migrations
+
+Run `/app/mori migrate` in a pre-deploy Job (or an init step) before rolling a new
+Deployment; application pods only verify that migrations are applied and refuse
+to start otherwise. Use expand → migrate → contract migrations so old and new
+pods can coexist during a rollout, and confirm a fresh backup before a
+schema-changing release (see [`backup.md`](backup.md)).
+
 ## Health and readiness
 
 - **Liveness:** `/healthz` confirms the process is up.
@@ -101,17 +109,14 @@ Runtime configuration should come from environment variables (natural fit for Ku
 
 ## Before production
 
-- Move schema creation to explicit migrations (the adapters currently create
-  tables idempotently at startup).
 - Consider retrying OIDC discovery at startup; a transient IdP outage currently
   crashloops the pod.
 - Confirm the Route/Ingress timeout accommodates the WebSocket keepalive.
-- Decide on backups/retention for PostgreSQL.
-- Add audit/rate-limiting for API tokens if agents are enabled broadly.
+- Configure backups and retention using [`backup.md`](backup.md).
 
 Implemented already: client reconnect/backoff, queued offline edits, graceful
-shutdown, dependency-aware `/readyz`, security headers, static cache policy, and
-API 404s.
+shutdown, dependency-aware `/readyz`, security headers, static cache policy,
+API 404s, explicit migrations, audit logging and API-token rate limiting.
 
 ## Observability
 

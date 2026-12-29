@@ -149,18 +149,21 @@ path, and CI's mock-IdP test already proves the flow automatically.
 
 ## Database migrations and rollout
 
-Today the adapters create their schema idempotently at startup. That is fine for
-a single replica but not for a rolling update that changes schema. Before prod:
+Schema changes are explicit, versioned SQL migrations embedded in the image
+(`server/migrations/`) and applied with `/app/mori migrate`. Run that as a
+**pre-deploy Job** before rolling the Deployment; application pods verify the
+schema and refuse to start while migrations are pending.
 
-- introduce explicit, versioned migrations run by a **pre-deploy Job** (not by
-  every pod);
 - adopt **expand → migrate → contract** so old and new pods can run side by
   side during a rollout;
 - keep the server-before-client ordering within a release (see the wire-protocol
-  versioning rules).
+  versioning rules);
+- confirm a fresh backup before a schema-changing release (see
+  [`backup.md`](backup.md)).
 
-The pipeline should run migrations against a disposable database in CI and fail
-if they are not backward compatible.
+The pipeline should run migrations against disposable SQLite/Postgres databases
+in CI and fail if they are not compatible with the previous application
+version.
 
 ## Rollback
 

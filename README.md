@@ -66,10 +66,11 @@ To use OIDC instead, see [`docs/deployment/docker-compose.md`](docs/deployment/d
 
 ## Local development
 
-**Server** (SQLite at `server/mori.db`, listens on `:3000`):
+**Server** (SQLite at `server/mori.db`, listens on `:3000`; apply migrations first):
 
 ```sh
 cd server
+cargo run -- migrate
 cargo run
 ```
 

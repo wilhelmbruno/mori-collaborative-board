@@ -113,10 +113,22 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let storage: Arc<dyn Storage> = if is_postgres(&database_url) {
         tracing::info!(database = %redact_database_url(&database_url), "using PostgreSQL storage");
-        Arc::new(PostgresStorage::connect(&database_url).await?)
+        match PostgresStorage::connect(&database_url).await {
+            Ok(storage) => Arc::new(storage),
+            Err(err) => {
+                eprintln!("{err}");
+                return Err(err.into());
+            }
+        }
     } else {
         tracing::info!(database = %database_url, "using SQLite storage");
-        Arc::new(SqliteStorage::connect(&database_url).await?)
+        match SqliteStorage::connect(&database_url).await {
+            Ok(storage) => Arc::new(storage),
+            Err(err) => {
+                eprintln!("{err}");
+                return Err(err.into());
+            }
+        }
     };
 
     // Agent throttling: edits per second per API token, with a burst. 0 disables.

@@ -120,10 +120,13 @@ Static serving notes:
 The image supports both storage adapters, selected by `MORI_DATABASE_URL`:
 
 - `sqlite:///...` — local/dev, zero external dependency (single writer);
-- `postgres://...` or `postgresql://...` — Compose/production, schema created
-  idempotently on startup (explicit migrations are a later step).
+- `postgres://...` or `postgresql://...` — Compose/production, schema managed by
+  the migrations embedded in the image.
 
-`PostgresStorage` and `SqliteStorage` implement the same `Storage` trait.
+Migrations are never applied automatically on server startup; run the image's
+`migrate` subcommand first (`/app/mori migrate`). Compose does this in a
+one-shot `migrate` service before starting `mori`. `PostgresStorage` and
+`SqliteStorage` implement the same `Storage` trait.
 
 ## OpenShift / security notes
 

@@ -9,6 +9,7 @@ import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { rmSync } from 'node:fs';
+import { runMigrations } from './lib/migrate.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const serverDir = join(here, '..', 'server');
@@ -56,18 +57,16 @@ async function waitForHealth() {
 
 async function main() {
   rmSync(dbPath, { force: true });
-  const server = spawn(binary, [], {
-    cwd: serverDir,
-    env: {
-      ...process.env,
-      MORI_DATABASE_URL: 'sqlite://e2e-test.db',
-      MORI_STATIC_DIR: '../client/dist',
-      MORI_BIND: '127.0.0.1:3999',
-      MORI_PUBLIC_URL: 'http://127.0.0.1:3999',
-      RUST_LOG: 'warn',
-    },
-    stdio: 'inherit',
-  });
+  const env = {
+    ...process.env,
+    MORI_DATABASE_URL: 'sqlite://e2e-test.db',
+    MORI_STATIC_DIR: '../client/dist',
+    MORI_BIND: '127.0.0.1:3999',
+    MORI_PUBLIC_URL: 'http://127.0.0.1:3999',
+    RUST_LOG: 'warn',
+  };
+  runMigrations(binary, { cwd: serverDir, env });
+  const server = spawn(binary, [], { cwd: serverDir, env, stdio: 'inherit' });
 
   try {
     await waitForHealth();

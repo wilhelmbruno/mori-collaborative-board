@@ -5,6 +5,7 @@
 # + `sh` so any runner can execute them.
 #
 #   make install          # install JS deps from the lockfiles (first run)
+#   make migrate          # apply database migrations (MORI_DATABASE_URL)
 #   make verify           # everything a PR must pass
 #   make image VERSION=…  # build the single container image
 #   make publish          # tag and push the built image (IMAGE_REPO, TAGS)
@@ -23,7 +24,7 @@ IMAGE ?= mori:$(VERSION)
 export IMAGE
 
 .DEFAULT_GOAL := help
-.PHONY: help install browsers fmt fmt-check lint typecheck build test e2e verify a11y audit image image-smoke publish scan sbom clean
+.PHONY: help install browsers fmt fmt-check lint typecheck build test migrate e2e verify a11y audit image image-smoke publish scan sbom clean
 
 help:
 	@printf '%s\n' \
@@ -35,6 +36,7 @@ help:
 	  'make typecheck      TypeScript typecheck only' \
 	  'make build          Build server, client bundle and MCP adapter' \
 	  'make test           Rust unit tests + MCP tests' \
+	  'make migrate        Apply database migrations (MORI_DATABASE_URL)' \
 	  'make e2e            Build, then run every end-to-end suite' \
 	  'make a11y           Accessibility checks (axe + keyboard/contrast; builds first)' \
 	  'make verify         fmt-check + lint + test + e2e (the PR gate)' \
@@ -77,6 +79,9 @@ test:
 	cd $(SERVER_DIR) && cargo test
 	cd $(MCP_DIR) && npm test
 	node --test scripts/check-licenses.test.mjs scripts/lib/frames.test.mjs scripts/publish-tags.test.mjs scripts/publish.test.mjs
+
+migrate:
+	cd $(SERVER_DIR) && cargo run -- migrate
 
 e2e: build
 	node scripts/e2e.mjs

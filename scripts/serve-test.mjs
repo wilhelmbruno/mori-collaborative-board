@@ -12,24 +12,34 @@ import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
+import { runMigrations } from './lib/migrate.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const repoRoot = join(here, '..');
 const binary = join(repoRoot, 'server', 'target', 'debug', 'mori-server');
 const staticDir = join(repoRoot, 'client', 'dist');
 const workDir = mkdtempSync(join(tmpdir(), 'mori-pw-'));
+const env = {
+  ...process.env,
+  MORI_AUTH_MODE: 'dev',
+  MORI_BIND: '127.0.0.1:3100',
+  MORI_PUBLIC_URL: 'http://127.0.0.1:3100',
+  MORI_DATABASE_URL: 'sqlite://mori.db',
+  MORI_STATIC_DIR: staticDir,
+  RUST_LOG: 'warn',
+};
+
+try {
+  runMigrations(binary, { cwd: workDir, env });
+} catch (err) {
+  console.error(err instanceof Error ? err.message : String(err));
+  rmSync(workDir, { recursive: true, force: true });
+  process.exit(1);
+}
 
 const child = spawn(binary, [], {
   cwd: workDir,
-  env: {
-    ...process.env,
-    MORI_AUTH_MODE: 'dev',
-    MORI_BIND: '127.0.0.1:3100',
-    MORI_PUBLIC_URL: 'http://127.0.0.1:3100',
-    MORI_DATABASE_URL: 'sqlite://mori.db',
-    MORI_STATIC_DIR: staticDir,
-    RUST_LOG: 'warn',
-  },
+  env,
   stdio: 'inherit',
 });
 

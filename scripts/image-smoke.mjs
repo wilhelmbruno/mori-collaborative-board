@@ -9,7 +9,14 @@
 //   IMAGE=mori:smoke node scripts/image-smoke.mjs
 
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -197,15 +204,11 @@ async function roundTrip() {
 }
 
 async function main() {
+  const dataDir = mkdtempSync(join(tmpdir(), 'mori-smoke-data-'));
+  chmodSync(dataDir, 0o777);
   let created = false;
   try {
-    // No `--rm`: an early-exiting container must still exist when the catch
-    // block reads its logs. Cleanup always happens in `finally`.
-    const started = docker([
-      'run',
-      '-d',
-      '--name',
-      CONTAINER,
+    const containerFlags = [
       '--read-only',
       '--tmpfs',
       '/tmp',
@@ -213,12 +216,46 @@ async function main() {
       'ALL',
       '--security-opt',
       'no-new-privileges:true',
-      '-p',
-      `127.0.0.1:${PORT}:3000`,
+      '-v',
+      `${dataDir}:/data`,
       '-e',
       'MORI_AUTH_MODE=dev',
       '-e',
-      'MORI_DATABASE_URL=sqlite:///tmp/mori.db',
+      'MORI_DATABASE_URL=sqlite:///data/mori.db',
+    ];
+
+    // The server must refuse to boot against an unmigrated database.
+    const unmigrated = docker([
+      'run',
+      '--rm',
+      ...containerFlags,
+      '-e',
+      `MORI_PUBLIC_URL=${BASE}`,
+      IMAGE,
+    ]);
+    assert(unmigrated.status !== 0, 'server refuses an unmigrated database');
+    assert(
+      /pending migrations/i.test(`${unmigrated.stdout || ''}${unmigrated.stderr || ''}`),
+      'unmigrated startup reports pending migrations',
+    );
+
+    // The shipped image applies migrations through its `migrate` subcommand.
+    const migrated = docker(['run', '--rm', ...containerFlags, IMAGE, 'migrate']);
+    assert(
+      migrated.status === 0,
+      `image migration succeeds (${(migrated.stderr || migrated.stdout || '').trim()})`,
+    );
+
+    // No `--rm`: an early-exiting container must still exist when the catch
+    // block reads its logs. Cleanup always happens in `finally`.
+    const started = docker([
+      'run',
+      '-d',
+      '--name',
+      CONTAINER,
+      ...containerFlags,
+      '-p',
+      `127.0.0.1:${PORT}:3000`,
       '-e',
       `MORI_PUBLIC_URL=${BASE}`,
       IMAGE,
@@ -249,6 +286,7 @@ async function main() {
     throw err;
   } finally {
     docker(['rm', '-f', CONTAINER]);
+    rmSync(dataDir, { recursive: true, force: true });
   }
   console.log(`Image smoke OK: ${IMAGE}`);
 }
