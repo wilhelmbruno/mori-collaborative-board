@@ -65,7 +65,7 @@ mori/
 
 ## Development commands
 
-- **One-shot verification (host-neutral):** `make verify` — formatting, clippy, typecheck, Rust/MCP tests, and every end-to-end suite. Run `make help` for the full target list; CI should call these targets rather than re-implementing them.
+- **One-shot verification (host-neutral):** `make verify` — formatting, clippy, typecheck, Rust/MCP tests, and every end-to-end/UI suite (including accessibility). Run `make help` for the full target list; `.github/workflows/ci.yml` is a thin adapter that calls these targets (plus `make audit`, `make image-smoke`, and scan/sbom) rather than re-implementing them. Other targets: `make audit` (advisories + license allowlist), `make a11y` (focused accessibility spec), `make image-smoke` (built-image smoke test).
 - **Install dependencies:** `make install` (client + MCP, lockfile-exact), then `make browsers` once for Playwright.
 - **Local deployment (recommended for trying the image):** `docker compose up --build` (single image + PostgreSQL, serves on `:3000`). Use `docker compose down -v` to wipe the database. See `docs/deployment/docker-compose.md`.
 - **Run the server:** `cd server && cargo run` (listens on `:3000`, SQLite at `server/mori.db`). Env: `MORI_AUTH_MODE` (`dev`/`oidc`), `MORI_ENV` (`production` guards dev auth), `MORI_DATABASE_URL` (`sqlite://…` or `postgres://…`), `MORI_BIND`, `MORI_STATIC_DIR`, `MORI_DEV_USER_ID`, `MORI_DEV_USER_NAME`.

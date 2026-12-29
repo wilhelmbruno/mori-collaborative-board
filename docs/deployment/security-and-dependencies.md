@@ -1,6 +1,9 @@
 # Security, Dependencies, and Supply Chain
 
-Status: **design** — policies become binding when the pipeline is implemented
+Status: **partially implemented** — the PR gates (`make verify`, `make audit`,
+`make image-smoke`, `make scan`, `make sbom`, `make a11y`) run in
+[`.github/workflows/ci.yml`](../../.github/workflows/ci.yml). Signing,
+promotion and the owner-summary automation remain design
 ([ADR-0013](../decisions/adr-0013-delivery-model.md)).
 
 This document defines what the pipeline treats as **dangerous**, how
@@ -224,13 +227,16 @@ summary from the commit log, the changelog, the test titles and the
 
 ## Open questions
 
-- Runner host and whether forked-PR builds are allowed at all.
+- Whether forked-PR builds are allowed at all (the PR pipeline currently runs on
+  GitHub Actions; the runner host is otherwise host-neutral).
 - Signing backend (cosign keyless via the runner's OIDC identity vs a managed
   key).
 - Whether to add DAST (a running-instance scan) on acc before prod promotion.
-- License allowlist contents (to be recorded in `cargo-deny` config).
 - Whether to use a self-hosted LLM (e.g. on GitLab runners) to draft the
   owner-facing summary; see the guardrails above.
+
+Resolved: the license allowlist is recorded in `scripts/check-licenses.mjs`
+(`make audit`).
 
 See [`ci-cd.md`](ci-cd.md) for where each gate runs, and
 [`environments.md`](environments.md) for how a passing artifact is promoted.

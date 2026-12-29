@@ -18,7 +18,7 @@ Design decisions are logged here as lightweight ADRs, each in its own file. New 
 | 0010 | [Client-Side, Per-User Undo and Redo History](adr-0010-undo-history.md) | Accepted |
 | 0011 | [Connector Anchoring](adr-0011-connector-anchoring.md) | Accepted |
 | 0012 | [Atomic Edit Batches, Attribution, and Agent Throttling](adr-0012-batched-edits-audit-throttling.md) | Accepted |
-| 0013 | [CI/CD and GitOps Delivery Model](adr-0013-delivery-model.md) | Proposed |
+| 0013 | [CI/CD and GitOps Delivery Model](adr-0013-delivery-model.md) | Accepted |
 
 ## Format
 

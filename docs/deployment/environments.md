@@ -1,7 +1,9 @@
 # Environments and GitOps Promotion
 
-Status: **design** — the CI runner host is still open; the environment and
-promotion model is decided in
+Status: **design** — the PR pipeline is implemented in
+[`.github/workflows/ci.yml`](../../.github/workflows/ci.yml) (GitHub Actions is
+the first adapter); acc/prod promotion and its overlays are still to build. The
+environment and promotion model is decided in
 [ADR-0013](../decisions/adr-0013-delivery-model.md).
 
 This document describes how a validated image moves from a commit to the

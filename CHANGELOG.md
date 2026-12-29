@@ -12,15 +12,38 @@ patch releases are additive or fixes.
 
 ### Added
 
-- **CI/CD delivery documentation.** A proposed delivery model (ADR-0013) and
+- **CI pipeline (PR gates).** `.github/workflows/ci.yml` runs the documented
+  gates on PRs, pushes to `main`, a daily schedule and manual dispatch — with
+  all actions pinned by commit SHA — calling Makefile targets only:
+  - `make audit` (`scripts/audit.sh`): `cargo audit`, `npm audit
+    --audit-level=high` for the client and MCP, and a self-contained license
+    allowlist check (`scripts/check-licenses.mjs`, unit-tested in `make test`).
+  - `make image-smoke` (`scripts/image-smoke.mjs`): starts the built image in
+    the production shape (read-only FS, tmpfs `/tmp`, dropped caps, dev auth),
+    checks `/healthz`, `/readyz`, static assets/headers, the served MCP tarball
+    version, and a REST + WebSocket round trip; reports container logs and
+    cleans up on failure.
+  - `make a11y` (`client/e2e/a11y.spec.ts`): axe scans (WCAG 2.2 AA tags) on the
+    board in light/dark themes, the menu, and every dialog; a keyboard-only
+    menu/dialog journey (focus trap, Esc, focus return, visible focus); and
+    canvas text contrast checks. Also runs inside `make e2e` / `make verify`.
+  - Accessibility fixes uncovered by the new suite: the menu is non-modal so it
+    does not hide `#app` from assistive tech, the light `--muted-foreground`
+    token is darkened to pass AA on secondary backgrounds, the shortcuts list
+    is a focusable labelled region, and dialogs return focus to the Menu button
+    when their opener item has unmounted.
+  - `renovate.json` for grouped patch/minor updates, separate majors, digest
+    pinning and weekly lockfile maintenance.
+- **CI/CD delivery documentation.** A proposed delivery model (ADR-0013, now
+  accepted — GitHub Actions is the first runner adapter) and
   two new deployment docs: `docs/deployment/environments.md` (acc/prod,
   digest-based ArgoCD promotion, rollback, per-environment secrets/OIDC) and
   `docs/deployment/security-and-dependencies.md` (blocking security gates,
   vulnerability severity/SLA and exceptions, Renovate policy, and a
   plain-language template for the product owner). `docs/deployment/ci-cd.md` was
   expanded to cover container smoke tests, accessibility/WCAG checks, the
-  acc-deploy and prod-PR steps, and the open decisions. The CI runner host
-  remains undecided; the pipeline stays host-neutral through the `Makefile`.
+  acc-deploy and prod-PR steps, and the open decisions. The pipeline stays
+  host-neutral through the `Makefile`.
 - **Optional LLM-assisted owner summaries.** Documented in
   `docs/deployment/ci-cd.md` and `docs/deployment/security-and-dependencies.md`:
   a self-hosted model (e.g. available to GitLab runners) may draft the

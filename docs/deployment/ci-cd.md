@@ -67,17 +67,19 @@ thin adapter around it. CI installs the pinned toolchains (`rust-toolchain.toml`
 | `make test` | `cargo test` + MCP tests | implemented |
 | `make build` | Server, `client/dist`, `mcp/dist` | implemented |
 | `make e2e` | Build, then `e2e.mjs`, `oidc-e2e.mjs`, `mcp-e2e.mjs`, Playwright | implemented |
-| `make verify` | All PR gates in one command | implemented |
+| `make verify` | Validation gates: fmt, clippy, typecheck, unit tests, e2e + UI (incl. a11y) | implemented |
 | `make image VERSION=…` | Build the single image | implemented |
 | `make scan` / `make sbom` | Trivy / CycloneDX SBOM (tool-dependent) | implemented |
-| `make image-smoke` | Start the built image, check health + a REST/WS round trip | **planned** |
-| `make a11y` | `axe` + keyboard/contrast checks via Playwright | **planned** |
-| `make audit` | `cargo audit` + OSV/npm audit + license check | **planned** |
+| `make image-smoke` | Start the built image, check health + a REST/WS round trip (`scripts/image-smoke.mjs`) | implemented |
+| `make a11y` | `axe` + keyboard/contrast checks via Playwright (`client/e2e/a11y.spec.ts`) | implemented |
+| `make audit` | `cargo audit` + `npm audit --audit-level=high` + license allowlist (`scripts/audit.sh`) | implemented |
 | `make sign` | cosign sign + attest the image | **planned** |
 | `make deploy-acc` | Update the acc overlay digest and commit | **planned** |
 
-Planned targets are added to the Makefile when the CI host is chosen; the stages
-below are the contract regardless of how the runner invokes them.
+The PR gates run in `.github/workflows/ci.yml` (GitHub Actions is the first
+runner adapter; the `Makefile` stays the contract, so another runner only
+changes the adapter). `make sign` and `make deploy-acc` are still planned; the
+stages below are the contract regardless of how the runner invokes them.
 
 ## Stages
 
@@ -209,8 +211,8 @@ See [`environments.md`](environments.md) for the repo layout and ArgoCD apps.
 | UI (Playwright) | Page loads, toolbar/menu, board management, presence badges, invite dialog + cross-user join, remote cursors, exports, undo/redo, connectors | `client/e2e/*.spec.ts` + `scripts/serve-test.mjs` | No (dev auth) |
 | Auth flow (OIDC) | Real redirect/callback/session + id_token/JWKS verification, `/api/me`, logout | `scripts/oidc-e2e.mjs` vs a **local mock OIDC provider** | Local mock |
 | MCP adapter | stdio JSON-RPC, tool/resource surface, bearer token on REST + WebSocket, persisted edits | `scripts/mcp-e2e.mjs` + `mcp/dist` | No (dev auth) |
-| Container smoke | The built image starts, serves the client, stores and returns a board, exposes the MCP tarball | `make image-smoke` (planned) | No (dev auth) |
-| Accessibility | axe on chrome/dialogs, keyboard-only paths, contrast in both themes | `make a11y` (planned), Playwright + axe | No |
+| Container smoke | The built image starts, serves the client, stores and returns a board, exposes the MCP tarball | `make image-smoke` (`scripts/image-smoke.mjs`) — implemented | No (dev auth) |
+| Accessibility | axe on chrome/dialogs, keyboard-only paths, contrast in both themes | `make a11y` (`client/e2e/a11y.spec.ts`), Playwright + axe — implemented | No |
 | Usability journey | The owner's acceptance path, scripted | Playwright | No |
 | Load / capacity (planned) | Single-pod capacity, p95 edit latency | dedicated harness | No |
 
@@ -307,79 +309,29 @@ optional accelerator, and the pipeline works without it.
 | **Prod merge** | Signature verified, post-sync check, git-revert rollback available |
 | **Scheduled (daily)** | Re-scan the deployed digest + lockfiles; open/refresh remediation PRs and notify the owner |
 
-## Example workflow (GitHub Actions)
+## Workflow (GitHub Actions)
 
-Adapt to GitLab CI or OpenShift Pipelines as needed; the stages above are the
-contract. This is illustrative, not committed (the host is still open).
+The PR gates are implemented in [`.github/workflows/ci.yml`](../../.github/workflows/ci.yml).
+It is a thin adapter: every step calls a `make` target, and every action is
+pinned by commit SHA with a version comment (Renovate updates the pins — see
+[`renovate.json`](../../renovate.json)). It runs on `pull_request`, pushes to
+`main`, a daily schedule, and manual dispatch, with `contents: read` and
+concurrent PR runs cancelled.
 
-```yaml
-name: ci
-on:
-  push: { branches: [main] }
-  pull_request:
-  schedule: [{ cron: '0 5 * * *' }]   # daily dependency/CVE rescan
+- **`verify`** — checkout (full history), Node from `.nvmrc` with npm cache,
+  Rust cache + `rustup show` to install the toolchain from `rust-toolchain.toml`,
+  `make install`, `make browsers`, `make verify` (includes the a11y Playwright
+  spec), install `cargo-audit` via `taiki-e/install-action` and run `make audit`;
+  uploads Playwright artifacts on failure.
+- **`image`** (`needs: verify`) — install `trivy` + `syft`, `make image
+  VERSION=ci-<sha>`, `make scan`, `make sbom` (SBOM uploaded as an artifact),
+  and `make image-smoke`.
 
-permissions:
-  contents: read
-
-jobs:
-  verify:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-        with: { fetch-depth: 0 }       # secret scanning needs history
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-        with: { workspaces: server }
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-          cache-dependency-path: |
-            client/package-lock.json
-            mcp/package-lock.json
-      - run: make install
-      - run: make fmt-check
-      - run: make lint
-      - run: make test
-      - run: make browsers
-      - run: make verify
-      # security (blocking)
-      - run: make audit                  # planned
-      - run: make image VERSION=ci-${{ github.sha }}
-      - run: make scan
-      - run: make sbom
-      - run: make image-smoke            # planned
-      - run: make a11y                   # planned
-      - uses: actions/upload-artifact@v4
-        if: failure()
-        with:
-          name: playwright
-          path: |
-            client/test-results
-            client/playwright-report
-
-  deploy-acc:
-    needs: verify
-    if: github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
-    environment: acc
-    permissions:
-      contents: write        # update the deploy overlay
-      id-token: write        # registry OIDC + signing
-    steps:
-      - uses: actions/checkout@v4
-      - run: ./ci/publish-and-update-acc.sh   # push digest, edit overlay, commit
-      # ArgoCD reconciles acc; post-sync check alerts on failure
-
-  open-prod-pr:
-    needs: deploy-acc
-    if: github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
-    permissions: { contents: read, pull-requests: write }
-    steps:
-      - run: ./ci/open-prod-pr.sh             # same digest + plain-language summary
-```
+The promotion half (`deploy-acc`, `open-prod-pr`, signing) is not implemented
+yet, and secret scanning, SAST and manifest validation are not wired into the
+workflow; see the open decisions below. The same stage contract applies to
+GitLab CI or OpenShift Pipelines if the adapter moves — call the Makefile
+targets, never re-implement the steps.
 
 > **Never** use `pull_request_target` to build or test untrusted PR code, and
 > never expose deploy credentials to fork PRs. Deploy jobs run only after merge.
@@ -399,8 +351,9 @@ jobs:
 These are the parts that still need a decision or implementation. They are listed
 so the pipeline can be built incrementally without losing them.
 
-1. **Runner host** — public GitHub vs private vs in-cluster Tekton. The design is
-   host-neutral; this only changes the adapter.
+1. **Runner host** — resolved for the PR gates: GitHub Actions is the first
+   adapter (`.github/workflows/ci.yml`); the design stays host-neutral through
+   the `Makefile`. Promotion jobs and the fork-PR policy remain open.
 2. **Deploy repo vs in-repo `deploy/`** — see [`environments.md`](environments.md).
 3. **Migration tool** — startup schema creation must become explicit,
    expand/contract migrations before the first rolling prod update.

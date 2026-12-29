@@ -152,7 +152,10 @@ workflow.
 ## Testing
 
 ```sh
-make verify                             # everything a PR must pass
+make verify                             # validation gates: fmt, lint, tests, e2e + a11y
+make audit                              # dependency advisories + license allowlist
+make image VERSION=smoke && make image-smoke VERSION=smoke   # container smoke test
+make a11y                               # accessibility suite (axe + keyboard/contrast)
 ```
 
 The individual commands, if you need them:
@@ -162,13 +165,13 @@ cd server && cargo test                 # Rust unit/integration tests
 cd client && npm run typecheck          # TypeScript type-check
 cd client && npm run build              # production bundle
 cd client && npx playwright install chromium   # once
-cd client && npm run e2e                # Playwright UI tests
+cd client && npm run e2e                # Playwright UI tests (includes a11y)
 
 node scripts/e2e.mjs                    # protocol/persistence smoke test
 node scripts/mcp-e2e.mjs                # MCP adapter end-to-end
 ```
 
-The Playwright harness runs the real server in dev auth against a throwaway SQLite database (`scripts/serve-test.mjs`), so OIDC is not needed for UI tests. `make` targets are the CI contract; see [`docs/deployment/ci-cd.md`](docs/deployment/ci-cd.md).
+The Playwright harness runs the real server in dev auth against a throwaway SQLite database (`scripts/serve-test.mjs`), so OIDC is not needed for UI tests. `make` targets are the CI contract and `.github/workflows/ci.yml` runs them on PRs, `main`, and a daily schedule; see [`docs/deployment/ci-cd.md`](docs/deployment/ci-cd.md).
 
 ## Project layout
 

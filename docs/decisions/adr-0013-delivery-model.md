@@ -1,6 +1,6 @@
 # ADR-0013: CI/CD and GitOps Delivery Model
 
-- **Status:** Proposed (the CI **runner host** is still open; the pipeline shape below is the decision)
+- **Status:** Accepted (2026-12-29; GitHub Actions is the first runner adapter — the Makefile remains the contract)
 - **Date:** 2026-12-13
 
 ## Context
@@ -18,10 +18,12 @@ pipeline that:
   production with confidence, without reading CVE databases;
 - leaves a reversible audit trail.
 
-The CI host has not been chosen (public GitHub today, but possibly private or
-in-cluster). The design therefore stays **host-neutral**: the [`Makefile`](../../Makefile)
+The CI host was open when this ADR was written (public GitHub, possibly private
+or in-cluster). The design stays **host-neutral**: the [`Makefile`](../../Makefile)
 is the contract and any runner (GitHub Actions, GitLab CI, OpenShift Pipelines)
-is a thin adapter.
+is a thin adapter. GitHub Actions is the first adapter
+([`.github/workflows/ci.yml`](../../.github/workflows/ci.yml)); the PR gates
+are implemented, while the promotion half remains in progress.
 
 ## Decision
 
@@ -63,11 +65,11 @@ is a thin adapter.
 - **Explicitly deferred:** per-PR preview environments, canary/blue-green
   rollouts (Argo Rollouts), and in-cluster Tekton pipelines. They can be added
   without changing the decisions above.
-- **Open questions** (tracked in `../deployment/ci-cd.md`): runner host, deploy
-  repo vs in-repo `deploy/`, signing backend (cosign keyless vs managed), the
-  migration tool, and whether to use a self-hosted LLM (e.g. on GitLab runners)
-  to draft the owner summary. The summary generator is optional and
-  non-authoritative; see
+- **Open questions** (tracked in `../deployment/ci-cd.md`): deploy repo vs
+  in-repo `deploy/`, signing backend (cosign keyless vs managed), the migration
+  tool, and whether to use a self-hosted LLM (e.g. on GitLab runners) to draft
+  the owner summary. The summary generator is optional and non-authoritative;
+  see
   [`../deployment/security-and-dependencies.md`](../deployment/security-and-dependencies.md).
 
 See `../deployment/ci-cd.md` (pipeline), `../deployment/environments.md`
