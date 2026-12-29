@@ -4,7 +4,7 @@
 
 Boards are **personal by default**: only the owner sees a drawing until they explicitly share it with an invitation link. Collaboration is live (edits, presence, and cursors), and owners can attach an **AI agent** to a board through an MCP adapter.
 
-> **Status:** early-stage but functional. The core editing, collaboration, auth, storage, deployment, and MCP paths are implemented and covered by tests. Expect the design to keep evolving; see the docs for the current decisions.
+> **Status:** 1.0.0 — the 1.0 surface (editing, collaboration, OIDC, storage and migrations, GHCR image publishing, and the MCP adapter) is implemented and covered by tests. See the docs for current decisions and [`CHANGELOG.md`](CHANGELOG.md) for release history.
 
 ## Highlights
 
@@ -210,9 +210,9 @@ Start with [`docs/architecture/overview.md`](docs/architecture/overview.md), the
 
 ## Versioning
 
-Releases follow [semantic versioning](https://semver.org/spec/v2.0.0.html) for the **product** — the git tag (`v0.7.0`), the container image, and the MCP package, which move together. See [`CHANGELOG.md`](CHANGELOG.md); the current release is **0.7.0**.
+Releases follow [semantic versioning](https://semver.org/spec/v2.0.0.html) for the **product** — the git tag (`v1.0.0`), the container image, and the MCP package, which move together. See [`CHANGELOG.md`](CHANGELOG.md); the current release is **1.0.0**.
 
-While the product is `0.x`, a minor bump may include breaking changes; patch releases are additive or fixes.
+From `1.0.0` onward, breaking changes need a major bump, new features a minor bump, and fixes a patch release.
 
 These carry their own versions and do **not** track the product version:
 

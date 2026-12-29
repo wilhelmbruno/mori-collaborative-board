@@ -5,19 +5,33 @@ All notable changes to Mori are documented here.
 Releases follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html) for the
 **product** (the git tag, container image, and MCP package). The board format,
 wire protocol, and extension API carry their own versions — see **Versioning** in
-`README.md`. While the product is `0.x`, minor releases may break compatibility;
-patch releases are additive or fixes.
+`README.md`. From `1.0.0` onward, breaking changes need a major bump, new
+features a minor bump, and fixes a patch release.
 
 ## [Unreleased]
 
+## [1.0.0] — 2026-12-29
+
 ### Added
 
+- **Explicit database migrations.** Schema changes now live in embedded
+  per-dialect SQL migrations (`server/migrations/sqlite/`,
+  `server/migrations/postgres/`) applied with `mori-server migrate`
+  (`make migrate`, a Compose one-shot `migrate` service, and the image's
+  `migrate` subcommand). The baseline adopts existing databases without data
+  loss; the server refuses to start with pending migrations. Includes fresh,
+  legacy-adoption, idempotency, pending-detection and Postgres tests.
 - **Rigid group rotation.** `Q`+drag on a multi-selection now rotates the
   selection as a rigid group about the centre of its bounds: rectangles,
   ellipses and text orbit the pivot keeping their relative positions and
   angles, free connectors rotate their points with the group, and bound
   connectors reflow and stay attached. Single-element rotation is unchanged,
   and Alt-duplicate/undo act on the whole group.
+- **More regression coverage.** Rotation tests cover redo, Alt-duplicate bound
+  connector remapping, mixed ellipse/text/already-rotated selections, draw.io
+  text/ellipse rotation, and rotated inline editors; accessibility tests check
+  focus-ring changes and dark-theme state; the license checker fails closed on
+  missing `node_modules`/malformed manifests.
 
 ### Changed
 
@@ -29,6 +43,10 @@ patch releases are additive or fixes.
   on every publish (`main` pushes and `v*` tags), alongside the immutable
   `sha-<12>` tag. `scripts/publish-tags.mjs` reserves `latest` (so a `vlatest`
   tag is skipped) and the workflow tests cover the new tag.
+- **Documentation and backlog cleanup.** Excalidraw export is deferred to the
+  post-1.0 backlog; the append-only edit log is recorded there as the preferred
+  path to a CRDT; stale open questions and deployment/architecture docs were
+  reconciled with the implemented code.
 
 ### Fixed
 
