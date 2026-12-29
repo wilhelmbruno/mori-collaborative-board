@@ -10,6 +10,8 @@ features a minor bump, and fixes a patch release.
 
 ## [Unreleased]
 
+## [1.1.0] — 2026-12-29
+
 ### Added
 
 - **Weekly GHCR cleanup.** `.github/workflows/cleanup-ghcr.yml` runs every
