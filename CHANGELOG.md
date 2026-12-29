@@ -10,6 +10,16 @@ features a minor bump, and fixes a patch release.
 
 ## [Unreleased]
 
+### Fixed
+
+- **Live drag modifiers.** Q and Alt/Option now behave like held modifiers for
+  the whole drag rather than latching: releasing Q returns to moving from the
+  original position (pressing it again resumes rotation), and releasing
+  Alt/Option removes the live copy and resumes moving the original. Shift
+  already worked this way, and now also re-applies immediately when pressed or
+  released without further pointer movement. The active-gesture cursor follows
+  the held modifiers (releasing Q or Option clears the rotation/copy cursor).
+
 ## [1.1.0] — 2026-12-29
 
 ### Added

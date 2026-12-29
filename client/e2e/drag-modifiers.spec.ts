@@ -238,9 +238,10 @@ test('pressing Q during a drag rotates from the original position', async ({ pag
   await page.mouse.down();
   await page.mouse.move(box.x + 430, box.y + 340, { steps: 5 });
   await page.keyboard.down('Shift');
-  await page.keyboard.press('q');
+  await page.keyboard.down('q');
   await page.mouse.move(box.x + 360, box.y + 410, { steps: 8 });
   await page.mouse.up();
+  await page.keyboard.up('q');
   await page.keyboard.up('Shift');
 
   await expect.poll(() => rectStates(page)).toEqual([{ x: 300, y: 300, rotation: 90 }]);
@@ -265,10 +266,11 @@ test('pressing Q mid-drag rotates a multi-selection rigidly from original positi
   await page.mouse.down();
   await page.mouse.move(box.x + 300, box.y + 270, { steps: 5 }); // moved before switching
   await page.keyboard.down('Shift');
-  await page.keyboard.press('q');
+  await page.keyboard.down('q');
   // Pointer was at (300,270): vector (-60,-20); +90° → (20,-60) → (380,230).
   await page.mouse.move(box.x + 380, box.y + 230, { steps: 8 });
   await page.mouse.up();
+  await page.keyboard.up('q');
   await page.keyboard.up('Shift');
 
   await expect.poll(() => rectStates(page)).toEqual([
@@ -332,7 +334,7 @@ test('Q takes cursor precedence over Option and Shift alone has no cursor effect
   expect(await cursor(page)).toBe('default');
 });
 
-test('pressing Q mid-drag shows the rotation cursor until mouseup', async ({ page }) => {
+test('pressing and releasing Q mid-drag toggles the rotation cursor', async ({ page }) => {
   await page.goto('/?as=cursor-mid-q');
   const box = await canvasBox(page);
   await drawRect(page, box, { x: 200, y: 200 });
@@ -341,15 +343,21 @@ test('pressing Q mid-drag shows the rotation cursor until mouseup', async ({ pag
   await page.mouse.move(box.x + 260, box.y + 240);
   await page.mouse.down();
   await page.mouse.move(box.x + 300, box.y + 260, { steps: 3 });
-  await page.keyboard.press('q');
+  await page.keyboard.down('q');
   expect(await cursor(page)).toContain('url(');
   await page.mouse.move(box.x + 300, box.y + 320, { steps: 3 });
   expect(await cursor(page)).toContain('url(');
+  await page.keyboard.up('q');
+  expect(await cursor(page)).toBe('default');
+  await page.keyboard.down('q');
+  expect(await cursor(page)).toContain('url(');
+  await page.keyboard.up('q');
+  expect(await cursor(page)).toBe('default');
   await page.mouse.up();
   expect(await cursor(page)).toBe('default');
 });
 
-test('pressing Option mid-drag shows the copy cursor until mouseup', async ({ page }) => {
+test('pressing and releasing Option mid-drag toggles the copy cursor', async ({ page }) => {
   await page.goto('/?as=cursor-mid-alt');
   const box = await canvasBox(page);
   await drawRect(page, box, { x: 200, y: 200 });
@@ -362,7 +370,13 @@ test('pressing Option mid-drag shows the copy cursor until mouseup', async ({ pa
   expect(await cursor(page)).toBe('copy');
   await page.mouse.move(box.x + 330, box.y + 280, { steps: 3 });
   await page.keyboard.up('Alt');
+  expect(await cursor(page)).toBe('default');
+  await page.mouse.move(box.x + 350, box.y + 290, { steps: 3 });
+  expect(await cursor(page)).toBe('default');
+  await page.keyboard.down('Alt');
   expect(await cursor(page)).toBe('copy');
+  await page.keyboard.up('Alt');
+  expect(await cursor(page)).toBe('default');
   await page.mouse.up();
   expect(await cursor(page)).toBe('default');
 });
@@ -404,9 +418,9 @@ test('pressing Option after Q mid-drag leaves the original and rotates a copy', 
   await page.keyboard.down('q');
   await page.mouse.move(box.x + 360, box.y + 410, { steps: 8 }); // 90°
   await page.keyboard.down('Alt');
-  await page.keyboard.up('Alt');
   await page.mouse.move(box.x + 290, box.y + 340, { steps: 8 }); // 180°
   await page.mouse.up();
+  await page.keyboard.up('Alt');
   await page.keyboard.up('q');
 
   await expect.poll(() => rectStates(page)).toEqual([
@@ -460,6 +474,110 @@ test('holding Q then Option before dragging rotates a copy', async ({ page }) =>
     { x: 300, y: 300, rotation: 0 },
     { x: 300, y: 300, rotation: 90 },
   ]);
+});
+
+test('releasing Q mid-drag stops rotating and moves from the original position', async ({
+  page,
+}) => {
+  await page.goto('/?as=drag-q-release');
+  const box = await canvasBox(page);
+  await drawRect(page, box, { x: 300, y: 300 });
+  await expect.poll(async () => (await rectPositions(page)).length).toBe(1);
+
+  // Start at (360,310), switch to rotation at angle 0°, rotate to 90° at
+  // (360,410), then release Q: it stops rotating and moves with the pointer
+  // delta from the gesture start (+40, +130 overall).
+  await page.mouse.move(box.x + 360, box.y + 310);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 430, box.y + 340, { steps: 5 });
+  await page.keyboard.down('q');
+  await page.mouse.move(box.x + 360, box.y + 410, { steps: 8 });
+  await page.keyboard.up('q');
+  await page.mouse.move(box.x + 400, box.y + 440, { steps: 5 });
+  await page.mouse.up();
+
+  await expect.poll(() => rectStates(page)).toEqual([{ x: 340, y: 430, rotation: 0 }]);
+});
+
+test('pressing Q again after releasing it resumes rotation from the original position', async ({
+  page,
+}) => {
+  await page.goto('/?as=drag-q-retoggle');
+  const box = await canvasBox(page);
+  await drawRect(page, box, { x: 300, y: 300 });
+  await expect.poll(async () => (await rectPositions(page)).length).toBe(1);
+
+  await page.mouse.move(box.x + 360, box.y + 310);
+  await page.mouse.down();
+  await page.keyboard.down('q');
+  await page.mouse.move(box.x + 430, box.y + 340, { steps: 5 }); // 90°
+  await page.keyboard.up('q');
+  await page.mouse.move(box.x + 430, box.y + 360, { steps: 3 }); // now moving
+  await page.keyboard.down('q');
+  // Rotation restarts from the current pointer direction (70,20); +90° lands
+  // at (-20,70) → (340,410).
+  await page.mouse.move(box.x + 340, box.y + 410, { steps: 8 });
+  await page.mouse.up();
+  await page.keyboard.up('q');
+
+  await expect.poll(() => rectStates(page)).toEqual([{ x: 300, y: 300, rotation: 90 }]);
+});
+
+test('releasing Option mid-drag cancels the copy and moves the original', async ({ page }) => {
+  await page.goto('/?as=drag-alt-release');
+  const box = await canvasBox(page);
+  await drawRect(page, box, { x: 200, y: 200 });
+  await expect.poll(async () => (await rectPositions(page)).length).toBe(1);
+
+  await page.mouse.move(box.x + 260, box.y + 240);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 340, box.y + 280, { steps: 5 }); // +80, +40
+  await page.keyboard.down('Alt');
+  await page.mouse.move(box.x + 350, box.y + 285, { steps: 3 });
+  await page.keyboard.up('Alt');
+  await page.mouse.move(box.x + 380, box.y + 300, { steps: 5 }); // +120, +60 total
+  await page.mouse.up();
+
+  await expect.poll(() => rectPositions(page)).toEqual([{ x: 320, y: 260 }]);
+});
+
+test('releasing Option during a rotation cancels the copy and keeps rotating the original', async ({
+  page,
+}) => {
+  await page.goto('/?as=drag-q-alt-release');
+  const box = await canvasBox(page);
+  await drawRect(page, box, { x: 300, y: 300 });
+  await expect.poll(async () => (await rectPositions(page)).length).toBe(1);
+
+  await page.mouse.move(box.x + 360, box.y + 310);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 430, box.y + 340, { steps: 5 });
+  await page.keyboard.down('q');
+  await page.mouse.move(box.x + 360, box.y + 410, { steps: 8 }); // 90°
+  await page.keyboard.down('Alt');
+  await page.keyboard.up('Alt');
+  await page.mouse.up();
+  await page.keyboard.up('q');
+
+  await expect.poll(() => rectStates(page)).toEqual([{ x: 300, y: 300, rotation: 90 }]);
+});
+
+test('releasing Shift mid-drag immediately removes the move constraint', async ({ page }) => {
+  await page.goto('/?as=drag-shift-release');
+  const box = await canvasBox(page);
+  await drawRect(page, box, { x: 200, y: 200 });
+  await expect.poll(async () => (await rectPositions(page)).length).toBe(1);
+
+  // (+100, +20) snaps to (+100, 0) while Shift is held; releasing Shift
+  // without moving the pointer immediately restores the free (+100, +20).
+  await page.mouse.move(box.x + 260, box.y + 240);
+  await page.mouse.down();
+  await page.keyboard.down('Shift');
+  await page.mouse.move(box.x + 360, box.y + 260, { steps: 5 });
+  await page.keyboard.up('Shift');
+  await page.mouse.up();
+
+  await expect.poll(() => rectPositions(page)).toEqual([{ x: 300, y: 220 }]);
 });
 
 test('undo takes back a duplicated drag in one step', async ({ page }) => {

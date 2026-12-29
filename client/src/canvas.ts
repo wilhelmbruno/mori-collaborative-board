@@ -1036,11 +1036,16 @@ export class BoardCanvas {
   private current: Point | null = null;
   private additive = false;
   private selected = new Set<string>();
+  /** Active drag set snapshots (the original selection, or the live copy). */
   private dragOrigin = new Map<string, Element>();
-  /** Alt was held when the drag started: duplicate the selection on first move. */
+  /** Gesture-start snapshots of the original selection (never the live copy). */
+  private dragBase = new Map<string, Element>();
+  /** Ids of the live duplicate copy created while Option/Alt is held. */
+  private dragCloneIds: string[] = [];
+  /** Shift is held during the current move/rotate gesture (applied live). */
+  private dragShift = false;
+  /** Option/Alt is held before any movement: duplicate on the first real move. */
   private pendingDuplicate = false;
-  /** A duplicate has already been created during the current drag gesture. */
-  private duplicatedThisGesture = false;
   /** Ids a Shift-click would toggle off; applied on release only if it was a click. */
   private pendingShiftDeselect: string[] | null = null;
   /** The delta the current move actually applied, after Shift constraints. */
@@ -1126,7 +1131,9 @@ export class BoardCanvas {
       // whatever happens next.
       this.pendingCheckpoint = null;
       this.pendingDuplicate = false;
-      this.duplicatedThisGesture = false;
+      this.dragBase.clear();
+      this.dragCloneIds = [];
+      this.dragShift = false;
       this.pendingShiftDeselect = null;
       this.appliedDelta = { x: 0, y: 0 };
     }
@@ -1608,13 +1615,25 @@ export class BoardCanvas {
     ) {
       return;
     }
-    // Pressing Option/Alt mid-move turns the gesture into a duplicate-drag,
-    // restoring the originals and dragging a copy.
+    // Shift constrains the active move/rotation live, including when pressed
+    // after the pointer has already moved.
+    if (event.key === 'Shift') {
+      if (this.mode === 'move' || this.mode === 'rotate') {
+        this.dragShift = true;
+        if (!event.repeat) {
+          this.reapplyDragTransform(true);
+          this.refreshCursor();
+        }
+      }
+      return;
+    }
+    // Option/Alt is a live modifier: while held, dragging moves a copy and
+    // leaves the originals at their start position.
     if (event.key === 'Alt' || event.code === 'AltLeft' || event.code === 'AltRight') {
       this.altHeld = true;
-      if (!event.repeat) {
-        if (this.mode === 'move') this.duplicateDuringMove();
-        else if (this.mode === 'rotate') this.duplicateDuringRotate(event.shiftKey);
+      if (!event.repeat && (this.mode === 'move' || this.mode === 'rotate')) {
+        this.dragShift = event.shiftKey;
+        this.activateDuplicate(event.shiftKey);
       }
       this.refreshCursor();
       return;
@@ -1624,7 +1643,7 @@ export class BoardCanvas {
     // `Option+Q` yields `œ` and `event.key` would miss it.
     if (event.code === 'KeyQ' && !event.metaKey && !event.ctrlKey) {
       this.qHeld = true;
-      if (this.mode === 'move') this.switchMoveToRotate();
+      if (!event.repeat && this.mode === 'move') this.switchMoveToRotate();
       this.refreshCursor();
       return;
     }
@@ -1706,9 +1725,21 @@ export class BoardCanvas {
   };
 
   private onKeyUp = (event: KeyboardEvent): void => {
-    if (event.code === 'KeyQ') this.qHeld = false;
+    if (event.key === 'Shift') {
+      if (this.mode === 'move' || this.mode === 'rotate') {
+        this.dragShift = false;
+        this.reapplyDragTransform(false);
+        this.refreshCursor();
+      }
+      return;
+    }
+    if (event.code === 'KeyQ') {
+      this.qHeld = false;
+      if (this.mode === 'rotate') this.switchRotateToMove();
+    }
     if (event.key === 'Alt' || event.code === 'AltLeft' || event.code === 'AltRight') {
       this.altHeld = false;
+      if (this.mode === 'move' || this.mode === 'rotate') this.deactivateDuplicate();
     }
     this.refreshCursor();
   };
@@ -1716,6 +1747,8 @@ export class BoardCanvas {
   private onBlur = (): void => {
     this.qHeld = false;
     this.altHeld = false;
+    if (this.mode === 'rotate') this.switchRotateToMove();
+    if (this.mode === 'move' || this.mode === 'rotate') this.deactivateDuplicate();
     this.refreshCursor();
   };
 
@@ -2278,9 +2311,16 @@ export class BoardCanvas {
       this.start = point;
       this.current = point;
       this.appliedDelta = { x: 0, y: 0 };
+      this.dragShift = event.shiftKey;
       this.dragOrigin.clear();
+      this.dragBase.clear();
+      this.dragCloneIds = [];
+      this.pendingDuplicate = false;
       for (const element of this.board.elements) {
-        if (this.selected.has(element.id)) this.dragOrigin.set(element.id, element);
+        if (this.selected.has(element.id)) {
+          this.dragOrigin.set(element.id, element);
+          this.dragBase.set(element.id, element);
+        }
       }
       this.rotateAnchorStart = hit.rotation ?? 0;
       // `Q` held: rotate the selection instead of moving it. Lines are left
@@ -2335,6 +2375,7 @@ export class BoardCanvas {
     } else {
       this.current = point;
     }
+    if (this.mode === 'move' || this.mode === 'rotate') this.dragShift = event.shiftKey;
     if (this.mode === 'draw' && (this.tool === 'line' || this.tool === 'arrow') && this.start) {
       // Show the anchor handles of whatever the free end is currently over, plus
       // a preview ring where the endpoint would attach.
@@ -2373,7 +2414,9 @@ export class BoardCanvas {
     }
     this.pendingShiftDeselect = null;
     this.pendingDuplicate = false;
-    this.duplicatedThisGesture = false;
+    this.dragBase.clear();
+    this.dragCloneIds = [];
+    this.dragShift = false;
     this.appliedDelta = { x: 0, y: 0 };
     this.rotateCentre = null;
     this.rotateStartAngle = null;
@@ -2431,9 +2474,9 @@ export class BoardCanvas {
     let dy = point.y - this.start.y;
     if (constrain) ({ dx, dy } = constrainToDirections(dx, dy));
 
-    // Alt-drag: clone the selection (in place) on the first real movement and
-    // drag the clones from then on. The originals never move.
-    if (this.pendingDuplicate && (dx !== 0 || dy !== 0)) this.duplicateSelection();
+    // Option held: clone the selection from its start state on the first real
+    // movement and drag the clones from then on. The originals never move.
+    if (this.pendingDuplicate && (dx !== 0 || dy !== 0)) this.createDuplicateCopy();
 
     this.appliedDelta = { x: dx, y: dy };
     this.translateDragOrigin(dx, dy);
@@ -2441,12 +2484,17 @@ export class BoardCanvas {
     this.reflowConnectors();
   }
 
-  /** Restore the elements captured at gesture start (originals or copies). */
-  private restoreDragOriginals(): void {
-    for (const [id, origin] of this.dragOrigin) {
+  /** Restore an id→origin map's elements into the board. */
+  private restoreElements(origins: Map<string, Element>): void {
+    for (const [id, origin] of origins) {
       const idx = this.board.elements.findIndex((e) => e.id === id);
       if (idx >= 0) this.board.elements[idx] = origin;
     }
+  }
+
+  /** Restore the active drag set (originals or copies) to its start state. */
+  private restoreDragOriginals(): void {
+    this.restoreElements(this.dragOrigin);
   }
 
   /** Position the drag set as `origin + (dx, dy)`. */
@@ -2457,37 +2505,75 @@ export class BoardCanvas {
     }
   }
 
-  /** Option/Alt pressed mid-drag: restore originals, drag a fresh copy. */
-  private duplicateDuringMove(): void {
-    if (this.mode !== 'move' || this.duplicatedThisGesture) return;
-    if (this.pendingDuplicate) return;
-    if (this.appliedDelta.x === 0 && this.appliedDelta.y === 0) {
+  /**
+   * Option/Alt pressed during a move/rotation: start dragging a copy while the
+   * originals stay at their start position. Before any movement, defer the
+   * copy until the pointer actually moves (so an Alt-click is still a click).
+   */
+  private activateDuplicate(constrain: boolean): void {
+    if (this.mode !== 'move' && this.mode !== 'rotate') return;
+    if (this.dragCloneIds.length > 0 || this.pendingDuplicate) return;
+    const hasTransform =
+      this.mode === 'move'
+        ? this.appliedDelta.x !== 0 || this.appliedDelta.y !== 0
+        : this.rotateChanged;
+    if (!hasTransform) {
       this.pendingDuplicate = true;
       return;
     }
-    this.restoreDragOriginals();
-    this.duplicateSelection();
-    this.translateDragOrigin(this.appliedDelta.x, this.appliedDelta.y);
-    this.reflowConnectors();
-    this.render();
+    this.createDuplicateCopy();
+    this.reapplyDragTransform(constrain);
   }
 
   /**
-   * Option/Alt pressed mid-rotation: leave the originals unrotated at their
-   * start position and rotate a fresh copy by the angle already applied.
+   * Option/Alt released while dragging: remove the live copy and resume moving
+   * or rotating the original selection from its start position.
    */
-  private duplicateDuringRotate(constrain: boolean): void {
-    if (this.mode !== 'rotate' || this.duplicatedThisGesture || this.pendingDuplicate) return;
-    if (!this.rotateChanged) {
-      // No rotation has been applied yet; duplicate on the first move, as an
-      // Alt-held rotation does.
-      this.pendingDuplicate = true;
+  private deactivateDuplicate(): void {
+    if (this.dragCloneIds.length === 0) {
+      this.pendingDuplicate = false;
       return;
     }
-    this.restoreDragOriginals();
-    this.duplicateSelection();
+    const cloneIds = new Set(this.dragCloneIds);
+    this.board.elements = this.board.elements.filter((element) => !cloneIds.has(element.id));
+    this.dragCloneIds = [];
+    this.syncGroups();
+    this.dragOrigin.clear();
+    for (const [id, origin] of this.dragBase) {
+      this.dragOrigin.set(id, origin);
+      const index = this.board.elements.findIndex((e) => e.id === id);
+      if (index >= 0) this.board.elements[index] = origin;
+    }
+    this.selected = new Set(this.dragBase.keys());
+    this.pendingDuplicate = false;
+    this.reflowConnectors();
+    this.reapplyDragTransform();
+  }
+
+  /**
+   * Create the live copy from the gesture-start originals, leaving those
+   * originals resting at their start position. The active drag set becomes the
+   * copy. The caller's checkpoint makes the copy and move one undo step.
+   */
+  private createDuplicateCopy(): void {
+    this.pendingDuplicate = false;
+    this.restoreElements(this.dragBase);
+    const clones = this.cloneElements([...this.dragBase.values()], 0, 0);
+    if (clones.length === 0) return;
+    this.board.elements.push(...clones);
+    this.selected = new Set(clones.map((element) => element.id));
+    this.dragCloneIds = clones.map((element) => element.id);
+    this.dragOrigin.clear();
+    for (const element of clones) this.dragOrigin.set(element.id, element);
+    this.reflowConnectors();
+  }
+
+  /** Re-apply the current transform after a live modifier or key-state change. */
+  private reapplyDragTransform(constrain = this.dragShift): void {
     const point = this.current ?? this.start;
-    if (point) this.applyRotate(point, constrain);
+    if (!point) return;
+    if (this.mode === 'move') this.applyMove(point, constrain);
+    else if (this.mode === 'rotate') this.applyRotate(point, constrain);
     this.reflowConnectors();
     this.render();
   }
@@ -2514,22 +2600,19 @@ export class BoardCanvas {
     this.render();
   }
 
-  /**
-   * Alt-drag: replace the drag set with fresh clones of the selection, leaving
-   * the originals where they are. The caller's checkpoint makes this part of the
-   * same undo step as the move.
-   */
-  private duplicateSelection(): void {
-    this.pendingDuplicate = false;
-    this.duplicatedThisGesture = true;
-    const sources = this.selectedElements();
-    if (sources.length === 0) return;
-    const clones = this.cloneElements(sources, 0, 0);
-    this.board.elements.push(...clones);
-    this.selected = new Set(clones.map((element) => element.id));
-    this.dragOrigin.clear();
-    for (const element of clones) this.dragOrigin.set(element.id, element);
+  /** Q released mid-rotation: stop rotating and resume moving from the origin. */
+  private switchRotateToMove(): void {
+    if (this.mode !== 'rotate') return;
+    const point = this.current ?? this.start;
+    if (!point) return;
+    this.restoreDragOriginals();
+    this.mode = 'move';
+    this.rotateCentre = null;
+    this.rotateStartAngle = null;
+    this.rotateChanged = false;
+    this.rotateConnectorOrigins.clear();
     this.reflowConnectors();
+    this.applyMove(point, this.dragShift);
     this.render();
   }
 
@@ -2566,13 +2649,19 @@ export class BoardCanvas {
   /** Snapshot unselected connectors attached to rotating targets at gesture start. */
   private captureRotateConnectorOrigins(): void {
     this.rotateConnectorOrigins.clear();
+    const sources =
+      this.dragBase.size > 0 ? [...this.dragBase.values()] : this.selectedElements();
     const rotatingTargets = new Set(
-      this.selectedElements()
-        .filter(isRotatable)
-        .map((element) => element.id),
+      sources.filter(isRotatable).map((element) => element.id),
     );
     for (const element of this.board.elements) {
-      if (element.type !== 'line' || this.selected.has(element.id)) continue;
+      if (
+        element.type !== 'line' ||
+        this.dragBase.has(element.id) ||
+        this.selected.has(element.id)
+      ) {
+        continue;
+      }
       const bound =
         (element.startBinding !== undefined &&
           rotatingTargets.has(element.startBinding.elementId)) ||
@@ -2612,7 +2701,7 @@ export class BoardCanvas {
       delta = ((snapped - this.rotateAnchorStart) * Math.PI) / 180;
     }
 
-    if (this.pendingDuplicate && delta !== 0) this.duplicateSelection();
+    if (this.pendingDuplicate && delta !== 0) this.createDuplicateCopy();
 
     const rotatingIds = new Set(this.dragOrigin.keys());
     for (const [id, origin] of this.dragOrigin) {
@@ -2636,7 +2725,7 @@ export class BoardCanvas {
       ];
       this.board.elements[index] = { ...origin, points };
     }
-    if (delta !== 0) this.rotateChanged = true;
+    this.rotateChanged = delta !== 0;
     this.reflowConnectors();
   }
 
@@ -2829,9 +2918,10 @@ export class BoardCanvas {
       return;
     }
     if (this.mode === 'move') {
-      if (this.duplicatedThisGesture || this.pendingDuplicate) {
-        this.canvas.style.cursor = 'copy';
-      }
+      this.canvas.style.cursor =
+        this.altHeld || this.pendingDuplicate || this.dragCloneIds.length > 0
+          ? 'copy'
+          : this.cursorFor(this.tool);
       return;
     }
     if (this.mode !== 'idle') return;
