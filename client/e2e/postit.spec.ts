@@ -147,10 +147,12 @@ test('the note draws a folded corner and keeps it across a reload', async ({ pag
   await page.reload();
   await page.getByRole('button', { name: 'Post-it note' }).waitFor();
 
-  const reloadedBody = await pixelAt(page, { x: box.x + 230, y: box.y + 330 });
-  const reloadedCorner = await pixelAt(page, { x: box.x + 392, y: box.y + 208 });
-  expect(reloadedBody).toBe('#fff3bf');
-  expect(reloadedCorner).toBe('#ffffff');
+  // The toolbar mounts from the bootstrapped board, but the canvas fills in
+  // from the WebSocket WELCOME snapshot; wait for the note to be painted.
+  await expect
+    .poll(() => pixelAt(page, { x: box.x + 230, y: box.y + 330 }))
+    .toBe('#fff3bf');
+  expect(await pixelAt(page, { x: box.x + 392, y: box.y + 208 })).toBe('#ffffff');
 });
 
 test('shift keeps the note square', async ({ page }) => {
