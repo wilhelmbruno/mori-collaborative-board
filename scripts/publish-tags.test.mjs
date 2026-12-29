@@ -12,7 +12,7 @@ const SHA = '0123456789abcdef0123456789abcdef01234567';
 const REPO = 'WilhelmBruno/Mori-Collaborative-Board';
 const IMAGE_REPO = 'ghcr.io/wilhelmbruno/mori-collaborative-board';
 
-test('main push publishes sha-12 and main with a lowercased repo', () => {
+test('main push publishes sha-12, main and latest with a lowercased repo', () => {
   assert.deepEqual(
     computePublishTarget({
       eventName: 'push',
@@ -20,11 +20,11 @@ test('main push publishes sha-12 and main with a lowercased repo', () => {
       sha: SHA,
       repository: REPO,
     }),
-    { repo: IMAGE_REPO, tags: ['sha-0123456789ab', 'main'] },
+    { repo: IMAGE_REPO, tags: ['sha-0123456789ab', 'main', 'latest'] },
   );
 });
 
-test('v* tag push publishes sha-12, the tag, and the tag without v', () => {
+test('v* tag push publishes sha-12, the tag, the tag without v, and latest', () => {
   assert.deepEqual(
     computePublishTarget({
       eventName: 'push',
@@ -32,7 +32,7 @@ test('v* tag push publishes sha-12, the tag, and the tag without v', () => {
       sha: SHA,
       repository: REPO,
     }),
-    { repo: IMAGE_REPO, tags: ['sha-0123456789ab', 'v0.6.3', '0.6.3'] },
+    { repo: IMAGE_REPO, tags: ['sha-0123456789ab', 'v0.6.3', '0.6.3', 'latest'] },
   );
   assert.deepEqual(
     computePublishTarget({
@@ -41,7 +41,10 @@ test('v* tag push publishes sha-12, the tag, and the tag without v', () => {
       sha: SHA,
       repository: REPO,
     }),
-    { repo: IMAGE_REPO, tags: ['sha-0123456789ab', 'v1.0.0-rc.1', '1.0.0-rc.1'] },
+    {
+      repo: IMAGE_REPO,
+      tags: ['sha-0123456789ab', 'v1.0.0-rc.1', '1.0.0-rc.1', 'latest'],
+    },
   );
 });
 
@@ -49,6 +52,7 @@ test('invalid, colliding, or shell-metacharacter v* tags return null', () => {
   const cases = [
     'refs/tags/v1.0.0+build',
     'refs/tags/vmain',
+    'refs/tags/vlatest',
     'refs/tags/vsha-0123456789ab',
     'refs/tags/v$(touch@literal)',
     'refs/tags/v`id`',
@@ -108,7 +112,7 @@ test('CLI writes repo and tags to GITHUB_OUTPUT', () => {
   assert.equal(main.result.status, 0, main.result.stderr);
   assert.equal(
     main.content,
-    `repo=${IMAGE_REPO}\ntags=sha-0123456789ab main\n`,
+    `repo=${IMAGE_REPO}\ntags=sha-0123456789ab main latest\n`,
   );
 
   const pr = run({ eventName: 'pull_request', ref: 'refs/heads/main' });

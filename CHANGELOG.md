@@ -10,6 +10,13 @@ patch releases are additive or fixes.
 
 ## [Unreleased]
 
+### Changed
+
+- **`latest` container tag.** Publishing to GHCR now also moves a `latest` tag
+  on every publish (`main` pushes and `v*` tags), alongside the immutable
+  `sha-<12>` tag. `scripts/publish-tags.mjs` reserves `latest` (so a `vlatest`
+  tag is skipped) and the workflow tests cover the new tag.
+
 ## [0.7.0] — 2026-12-29
 
 ### Added

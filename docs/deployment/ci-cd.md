@@ -175,10 +175,10 @@ accessible path; see [`../architecture/client-technology.md`](../architecture/cl
 ### 8. Publish artifact
 
 - **Current (registry only):** after the gates pass, pushes to `main` publish
-  `ghcr.io/wilhelmbruno/mori-collaborative-board` with tags `sha-<12>` and
-  `main`; pushes of `v*` tags publish it with tags `sha-<12>`, `vX.Y.Z` and
-  `X.Y.Z`. The image is `linux/amd64` only for now and the workflow's
-  `GITHUB_TOKEN` authenticates the push (see `image.md` → Registry).
+  `ghcr.io/wilhelmbruno/mori-collaborative-board` with tags `sha-<12>`, `main`
+  and `latest`; pushes of `v*` tags publish it with tags `sha-<12>`, `vX.Y.Z`,
+  `X.Y.Z` and `latest`. The image is `linux/amd64` only for now and the
+  workflow's `GITHUB_TOKEN` authenticates the push (see `image.md` → Registry).
 - Keep the SBOM and test reports as workflow artifacts; the MCP tarball is
   inside the image.
 - **Planned:** sign/attest the image (cosign/SLSA), attach the SBOM and
@@ -316,8 +316,8 @@ optional accelerator, and the pipeline works without it.
 | Trigger | Must pass |
 |---|---|
 | **PR / commit** | fmt, lint, typecheck, unit/integration, secrets, SAST, dependency advisories, license, build, all e2e suites, Playwright, accessibility, image build + scan + smoke |
-| **Merge to main** | Everything above, then: publish image to GHCR (`sha-<12>`, `main`) |
-| **Tag push `v*`** | Everything above, then: publish image to GHCR (`sha-<12>`, `vX.Y.Z`, `X.Y.Z`) |
+| **Merge to main** | Everything above, then: publish image to GHCR (`sha-<12>`, `main`, `latest`) |
+| **Tag push `v*`** | Everything above, then: publish image to GHCR (`sha-<12>`, `vX.Y.Z`, `X.Y.Z`, `latest`) |
 | **Owner acceptance** | Owner tests acc; CI opens the prod PR with the summary |
 | **Prod merge** | Signature verified, post-sync check, git-revert rollback available |
 | **Scheduled (daily)** | Re-scan the deployed digest + lockfiles; open/refresh remediation PRs and notify the owner |
@@ -342,14 +342,15 @@ pinned by commit SHA with a version comment (Renovate updates the pins — see
 - **`image`** (`needs: verify`, job-level `packages: write`) — install `trivy` +
   `syft`, `make image VERSION=ci-<sha>`, `make scan`, `make sbom` (SBOM uploaded
   as an artifact), and `make image-smoke`. Then `scripts/publish-tags.mjs`
-  computes the publish target; on pushes to `main` (tags `sha-<12>`, `main`) or
-  `v*` tags (tags `sha-<12>`, `vX.Y.Z`, `X.Y.Z`) it logs in to GHCR with the
-  built-in `GITHUB_TOKEN` via SHA-pinned `docker/login-action` and runs
-  `make publish` on that same tested image. `scripts/publish-tags.mjs` validates
-  the repo and tag names against the OCI tag grammar (invalid or reserved
-  `vmain`/`vsha-*` tags are skipped), and the publish step receives them through
-  environment variables rather than inline shell interpolation. Other events
-  skip login and publish. Publishing is `linux/amd64` only for now.
+  computes the publish target; on pushes to `main` (tags `sha-<12>`, `main`,
+  `latest`) or `v*` tags (tags `sha-<12>`, `vX.Y.Z`, `X.Y.Z`, `latest`) it logs
+  in to GHCR with the built-in `GITHUB_TOKEN` via SHA-pinned
+  `docker/login-action` and runs `make publish` on that same tested image.
+  `scripts/publish-tags.mjs` validates the repo and tag names against the OCI
+  tag grammar (invalid or reserved `vmain`/`vlatest`/`vsha-*` tags are skipped),
+  and the publish step receives them through environment variables rather than
+  inline shell interpolation. Other events skip login and publish. Publishing
+  is `linux/amd64` only for now.
 
 The promotion half (`deploy-acc`, `open-prod-pr`, signing) is not implemented
 yet, and secret scanning, SAST and manifest validation are not wired into the

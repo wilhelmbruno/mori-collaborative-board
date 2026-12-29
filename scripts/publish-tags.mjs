@@ -36,23 +36,24 @@ export function computePublishTarget({ eventName, ref, sha, repository }) {
   const base = [`sha-${sha.slice(0, SHA_LENGTH)}`];
 
   if (ref === 'refs/heads/main') {
-    return { repo, tags: [...base, 'main'] };
+    return { repo, tags: [...base, 'main', 'latest'] };
   }
   if (ref.startsWith('refs/tags/v')) {
     const tag = ref.slice('refs/tags/'.length);
     const stripped = tag.slice(1);
     // Only publish tags that are valid Docker tags both as-is and after
-    // stripping the leading `v`, and never let a tag shadow `main` or the
-    // immutable `sha-*` namespace.
+    // stripping the leading `v`, and never let a tag shadow the moving tags or
+    // the immutable `sha-*` namespace.
     if (
       !OCI_TAG.test(tag) ||
       !OCI_TAG.test(stripped) ||
       stripped === 'main' ||
+      stripped === 'latest' ||
       stripped.startsWith('sha-')
     ) {
       return null;
     }
-    return { repo, tags: [...base, tag, stripped] };
+    return { repo, tags: [...base, tag, stripped, 'latest'] };
   }
   return null;
 }
