@@ -1318,6 +1318,19 @@ async function boardOfType(page: Page, type: string) {
   return (await boardElements(page)).find((el) => el.type === type);
 }
 
+/** Wait until the drawn rectangle is persisted, then return its id. */
+async function persistedRectId(page: Page): Promise<string> {
+  let id: string | undefined;
+  await expect
+    .poll(async () => {
+      id = (await boardOfType(page, 'rectangle'))?.id;
+      return id;
+    })
+    .toBeDefined();
+  if (!id) throw new Error('rectangle was not persisted');
+  return id;
+}
+
 test('an arrow endpoint attaches to a shape and follows it', async ({ page }) => {
   await page.goto('/?as=attach-follow');
   const box = await canvasBox(page);
@@ -1331,7 +1344,7 @@ test('an arrow endpoint attaches to a shape and follows it', async ({ page }) =>
   await page.mouse.move(box.x + 300, box.y + 240, { steps: 5 });
   await page.mouse.up();
 
-  const rectId = (await boardOfType(page, 'rectangle'))?.id;
+  const rectId = await persistedRectId(page);
   await expect.poll(async () => (await boardOfType(page, 'line'))?.startBinding?.elementId).toBe(
     rectId,
   );
@@ -1419,7 +1432,7 @@ test('deleting a bound shape detaches the arrow and undo restores the binding', 
   await page.mouse.move(box.x + 300, box.y + 240, { steps: 5 });
   await page.mouse.up();
 
-  const rectId = (await boardOfType(page, 'rectangle'))?.id;
+  const rectId = await persistedRectId(page);
   await expect.poll(async () => (await boardOfType(page, 'line'))?.startBinding?.elementId).toBe(
     rectId,
   );
@@ -1449,7 +1462,7 @@ test('drawing an arrow from a shape attaches its start end', async ({ page }) =>
   await page.mouse.move(box.x + 500, box.y + 400, { steps: 5 });
   await page.mouse.up();
 
-  const rectId = (await boardOfType(page, 'rectangle'))?.id;
+  const rectId = await persistedRectId(page);
   await expect.poll(async () => (await boardOfType(page, 'line'))?.startBinding?.elementId).toBe(
     rectId,
   );
@@ -1480,7 +1493,7 @@ test('drawing an arrow onto a shape attaches its end', async ({ page }) => {
   await page.mouse.move(box.x + 230, box.y + 215, { steps: 5 });
   await page.mouse.up();
 
-  const rectId = (await boardOfType(page, 'rectangle'))?.id;
+  const rectId = await persistedRectId(page);
   await expect.poll(async () => (await boardOfType(page, 'line'))?.endBinding?.elementId).toBe(
     rectId,
   );
@@ -1528,7 +1541,7 @@ test('releasing on an anchor handle pins that edge midpoint', async ({ page }) =
   await page.mouse.move(box.x + 280, box.y + 200, { steps: 6 });
   await page.mouse.up();
 
-  const rectId = (await boardOfType(page, 'rectangle'))?.id;
+  const rectId = await persistedRectId(page);
   await expect
     .poll(async () => (await boardOfType(page, 'line'))?.startBinding)
     .toEqual({ elementId: rectId, side: 'top' });
@@ -1562,7 +1575,7 @@ test('releasing inside the shape keeps auto anchoring on the outline', async ({ 
   await page.mouse.move(box.x + 280, box.y + 240, { steps: 6 });
   await page.mouse.up();
 
-  const rectId = (await boardOfType(page, 'rectangle'))?.id;
+  const rectId = await persistedRectId(page);
   await expect
     .poll(async () => (await boardOfType(page, 'line'))?.startBinding)
     .toEqual({ elementId: rectId });
@@ -1585,7 +1598,7 @@ test('drawing from an anchor handle pins that side on creation', async ({ page }
   await page.mouse.move(box.x + 600, box.y + 240, { steps: 5 });
   await page.mouse.up();
 
-  const rectId = (await boardOfType(page, 'rectangle'))?.id;
+  const rectId = await persistedRectId(page);
   await expect
     .poll(async () => (await boardOfType(page, 'line'))?.startBinding)
     .toEqual({ elementId: rectId, side: 'right' });
@@ -1606,7 +1619,7 @@ test('releasing near an edge pins a continuous anchor', async ({ page }) => {
   await page.mouse.move(box.x + 203, box.y + 225, { steps: 6 });
   await page.mouse.up();
 
-  const rectId = (await boardOfType(page, 'rectangle'))?.id;
+  const rectId = await persistedRectId(page);
   await expect
     .poll(async () => (await boardOfType(page, 'line'))?.startBinding)
     .toEqual({ elementId: rectId, side: 'left', anchor: { x: 0, y: 0.3125 } });
@@ -1640,7 +1653,7 @@ test('draw.io export links attached connectors to their shapes', async ({ page }
   await page.mouse.move(box.x + 600, box.y + 240, { steps: 5 });
   await page.mouse.up();
 
-  const rectId = (await boardOfType(page, 'rectangle'))?.id;
+  const rectId = await persistedRectId(page);
   await expect.poll(async () => (await boardOfType(page, 'line'))?.startBinding?.side).toBe(
     'right',
   );
