@@ -10,6 +10,8 @@ patch releases are additive or fixes.
 
 ## [Unreleased]
 
+## [0.7.0] — 2026-12-29
+
 ### Added
 
 - **Published images to GitHub Container Registry.** `.github/workflows/ci.yml`
