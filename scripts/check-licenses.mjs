@@ -7,8 +7,8 @@
 // expression cannot resolve to an allowlisted license.
 
 import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync, readdirSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { existsSync, readFileSync, readdirSync, realpathSync } from 'node:fs';
+import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 export const ALLOWED_LICENSES = new Set([
@@ -152,13 +152,18 @@ function readNpmPackage(dir) {
   if (!existsSync(manifest)) return null;
   try {
     const pkg = JSON.parse(readFileSync(manifest, 'utf8'));
+    if (!pkg || typeof pkg !== 'object') {
+      throw new Error('package.json is not an object');
+    }
     return {
       name: pkg.name ?? dir,
       version: pkg.version ?? '',
       license: licenseFromPackageJson(pkg),
     };
-  } catch {
-    return null;
+  } catch (err) {
+    throw new Error(
+      `Could not read ${manifest}: ${err instanceof Error ? err.message : String(err)}`,
+    );
   }
 }
 
@@ -197,8 +202,25 @@ export function npmLicenses(baseDir) {
   return results;
 }
 
+/** Return human-readable failures for packages without an allowed license. */
+export function licenseFailures(packages) {
+  const failures = [];
+  for (const pkg of packages) {
+    if (!pkg.license || !licenseAllowed(pkg.license)) {
+      failures.push(`${pkg.name}@${pkg.version}: ${pkg.license || 'missing license'}`);
+    }
+  }
+  return failures;
+}
+
 function runCli() {
   const root = fileURLToPath(new URL('..', import.meta.url));
+  for (const workspace of ['client', 'mcp']) {
+    if (!existsSync(join(root, workspace, 'node_modules'))) {
+      console.error(`Missing ${workspace}/node_modules; run \`make install\` first.`);
+      process.exit(1);
+    }
+  }
   const metadata = JSON.parse(
     execFileSync(
       'cargo',
@@ -216,12 +238,7 @@ function runCli() {
   const rust = cargoLicenses(metadata);
   const npm = [...npmLicenses(join(root, 'client')), ...npmLicenses(join(root, 'mcp'))];
 
-  const failures = [];
-  for (const pkg of [...rust, ...npm]) {
-    if (!pkg.license || !licenseAllowed(pkg.license)) {
-      failures.push(`${pkg.name}@${pkg.version}: ${pkg.license || 'missing license'}`);
-    }
-  }
+  const failures = licenseFailures([...rust, ...npm]);
 
   if (failures.length > 0) {
     console.error('License check failed:');
@@ -231,6 +248,9 @@ function runCli() {
   console.log(`Licenses OK: ${rust.length} Rust packages, ${npm.length} npm packages.`);
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (
+  process.argv[1] &&
+  import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href
+) {
   runCli();
 }

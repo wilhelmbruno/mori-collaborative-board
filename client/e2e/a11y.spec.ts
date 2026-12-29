@@ -36,6 +36,8 @@ test('board load has no WCAG A/AA violations in light and dark themes', async ({
   await page.emulateMedia({ colorScheme: 'dark' });
   await page.reload();
   await expect(page.getByRole('button', { name: 'Rectangle' })).toBeVisible();
+  await expect(page.locator('html')).toHaveClass(/dark/);
+  await expect(page.locator('canvas')).toHaveAttribute('data-canvas-theme', 'dark');
   await expectNoAxeViolations(page, 'board (dark)');
 });
 
@@ -109,15 +111,19 @@ test('keyboard-only journey opens a menu and dialog, traps focus, and restores f
   await page.goto('/?as=a11y-keyboard');
   await expect(page.getByRole('button', { name: 'Rectangle' })).toBeVisible();
 
-  // Tab reaches the Menu button and shows a visible focus indicator.
-  await page.keyboard.press('Tab');
+  // Tab reaches the Menu button and changes its computed style for a visible focus ring.
   const menuButton = page.getByRole('button', { name: 'Menu' });
+  const focusStyle = () =>
+    menuButton.evaluate((el) => {
+      const style = getComputedStyle(el);
+      return { outline: style.outlineStyle, shadow: style.boxShadow };
+    });
+  const unfocused = await focusStyle();
+  await page.keyboard.press('Tab');
   await expect(menuButton).toBeFocused();
-  const focusStyle = await menuButton.evaluate((el) => {
-    const style = getComputedStyle(el);
-    return { outline: style.outlineStyle, shadow: style.boxShadow };
-  });
-  expect(focusStyle.outline !== 'none' || focusStyle.shadow !== 'none').toBe(true);
+  const focused = await focusStyle();
+  expect(focused).not.toEqual(unfocused);
+  expect(focused.outline !== 'none' || focused.shadow !== 'none').toBe(true);
 
   await page.keyboard.press('Enter');
   await expect(page.getByRole('menu')).toBeVisible();

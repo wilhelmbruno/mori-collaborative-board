@@ -1,12 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { copyFileSync, mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 import {
   ALLOWED_LICENSES as ALLOWED,
   licenseAllowed,
+  licenseFailures,
   cargoLicenses,
   npmLicenses,
 } from './check-licenses.mjs';
@@ -29,6 +32,12 @@ test('OR needs one allowed branch; AND needs all; parentheses and legacy slash',
   assert.equal(licenseAllowed('', ALLOWED), false);
 });
 
+test('AND binds tighter than OR without parentheses; unknown WITH is rejected', () => {
+  assert.equal(licenseAllowed('MIT OR Apache-2.0 AND GPL-3.0', ALLOWED), true);
+  assert.equal(licenseAllowed('GPL-3.0 AND MIT OR Apache-2.0', ALLOWED), true);
+  assert.equal(licenseAllowed('Apache-2.0 WITH Foo', ALLOWED), false);
+});
+
 test('cargoLicenses skips the local workspace crate and keeps other packages', () => {
   const metadata = {
     packages: [
@@ -44,6 +53,22 @@ test('cargoLicenses skips the local workspace crate and keeps other packages', (
   assert.deepEqual(cargoLicenses(metadata), [
     { name: 'serde', version: '1.0.0', license: 'MIT OR Apache-2.0' },
   ]);
+});
+
+test('licenseFailures rejects a non-local package with a missing license', () => {
+  const packages = cargoLicenses({
+    packages: [
+      {
+        name: 'no-license',
+        version: '1.0.0',
+        license: null,
+        source: 'registry+https://github.com/rust-lang/crates.io-index',
+      },
+    ],
+  });
+  assert.deepEqual(packages, [{ name: 'no-license', version: '1.0.0', license: '' }]);
+  assert.deepEqual(licenseFailures(packages), ['no-license@1.0.0: missing license']);
+  assert.deepEqual(licenseFailures([{ name: 'ok', version: '1', license: 'MIT' }]), []);
 });
 
 test('npmLicenses walks plain, scoped and nested packages', () => {
@@ -71,4 +96,26 @@ test('npmLicenses walks plain, scoped and nested packages', () => {
     { name: 'nested', version: '3.0.0', license: 'ISC' },
   ]);
   assert.deepEqual(npmLicenses(join(root, 'missing')), []);
+});
+
+test('npmLicenses reports a malformed package manifest instead of skipping it', () => {
+  const root = mkdtempSync(join(tmpdir(), 'mori-licenses-bad-'));
+  const dir = join(root, 'node_modules', 'broken');
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, 'package.json'), '{ not json');
+  assert.throws(() => npmLicenses(root), /Could not read/);
+});
+
+test('CLI fails closed when workspace node_modules is missing', () => {
+  const root = mkdtempSync(join(tmpdir(), 'mori-licenses-cli-'));
+  mkdirSync(join(root, 'scripts'), { recursive: true });
+  copyFileSync(
+    fileURLToPath(new URL('./check-licenses.mjs', import.meta.url)),
+    join(root, 'scripts', 'check-licenses.mjs'),
+  );
+  const result = spawnSync(process.execPath, [join(root, 'scripts', 'check-licenses.mjs')], {
+    encoding: 'utf8',
+  });
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /Missing .*node_modules/);
 });
