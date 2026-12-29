@@ -3,6 +3,7 @@ name: ci
 on:
   push:
     branches: [main]
+    tags: ['v*']
   pull_request:
   schedule:
     - cron: '0 5 * * *'
@@ -55,6 +56,9 @@ jobs:
   image:
     needs: verify
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -73,3 +77,16 @@ jobs:
           name: sbom-${{ github.sha }}
           path: mori-ci-${{ github.sha }}-sbom.cdx.json
       - run: make image-smoke VERSION=ci-${{ github.sha }}
+      - name: Compute publish target
+        id: publish
+        run: node scripts/publish-tags.mjs
+      - name: Log in to GitHub Container Registry
+        if: steps.publish.outputs.repo != ''
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Publish image
+        if: steps.publish.outputs.repo != ''
+        run: make publish VERSION=ci-${{ github.sha }} IMAGE_REPO=${{ steps.publish.outputs.repo }} TAGS="${{ steps.publish.outputs.tags }}"

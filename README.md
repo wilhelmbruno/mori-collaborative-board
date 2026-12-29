@@ -229,6 +229,8 @@ Mori targets Kubernetes/OpenShift with one container image containing both serve
 - `/healthz` — liveness
 - `/readyz` — storage readiness
 
+CI publishes the tested image to GitHub Container Registry (`ghcr.io/wilhelmbruno/mori-collaborative-board`) on pushes to `main` and `v*` tags — see [`docs/deployment/image.md`](docs/deployment/image.md#registry).
+
 See [`docs/deployment/openshift.md`](docs/deployment/openshift.md) and [`docs/deployment/image.md`](docs/deployment/image.md).
 
 ## Security notes

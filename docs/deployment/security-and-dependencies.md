@@ -2,8 +2,10 @@
 
 Status: **partially implemented** — the PR gates (`make verify`, `make audit`,
 `make image-smoke`, `make scan`, `make sbom`, `make a11y`) run in
-[`.github/workflows/ci.yml`](../../.github/workflows/ci.yml). Signing,
-promotion and the owner-summary automation remain design
+[`.github/workflows/ci.yml`](../../.github/workflows/ci.yml), which also
+publishes the image to GHCR on pushes to `main` and `v*` tags using the
+workflow's `GITHUB_TOKEN` (`packages: write` scoped to the `image` job).
+Signing, promotion and the owner-summary automation remain design
 ([ADR-0013](../decisions/adr-0013-delivery-model.md)).
 
 This document defines what the pipeline treats as **dangerous**, how
