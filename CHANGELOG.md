@@ -10,6 +10,13 @@ features a minor bump, and fixes a patch release.
 
 ## [Unreleased]
 
+### Added
+
+- **Weekly GHCR cleanup.** `.github/workflows/cleanup-ghcr.yml` runs every
+  Monday (and on manual dispatch) with `actions/delete-package-versions` to
+  delete untagged GHCR package versions, keeping the 10 most recent untagged
+  versions; all tagged versions are untouched.
+
 ## [1.0.0] — 2026-12-29
 
 ### Added

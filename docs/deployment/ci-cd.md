@@ -345,6 +345,9 @@ pinned by commit SHA with a version comment (Renovate updates the pins — see
 - **`image`** (`needs: verify`, job-level `packages: write`) — install `trivy` +
   `syft`, `make image VERSION=ci-<sha>`, `make scan`, `make sbom` (SBOM uploaded
   as an artifact), and `make image-smoke`. Then `scripts/publish-tags.mjs`
+  (repo maintenance: `.github/workflows/cleanup-ghcr.yml` runs weekly and on
+  demand to delete untagged GHCR package versions, keeping the 10 most recent
+  untagged versions; tagged versions are untouched.)
   computes the publish target; on pushes to `main` (tags `sha-<12>`, `main`,
   `latest`) or `v*` tags (tags `sha-<12>`, `vX.Y.Z`, `X.Y.Z`, `latest`) it logs
   in to GHCR with the built-in `GITHUB_TOKEN` via SHA-pinned

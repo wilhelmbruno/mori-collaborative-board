@@ -77,6 +77,10 @@ CI publishes the image to GitHub Container Registry after every gate passes
   to the `image` job, via SHA-pinned `docker/login-action`.
 - The first push creates the GHCR package linked to the repository; its
   visibility (public/private) is a one-time setting in GitHub package settings.
+- **Cleanup:** the weekly scheduled `cleanup-ghcr` workflow
+  (`.github/workflows/cleanup-ghcr.yml`, also manually dispatchable) deletes
+  untagged package versions, keeping the 10 most recent untagged versions;
+  tagged versions (`latest`, `main`, `v*`, `x.y.z`, `sha-*`) are never touched.
 - Signing and provenance attestation are not implemented yet (see
   [`ci-cd.md`](ci-cd.md) open decisions).
 
