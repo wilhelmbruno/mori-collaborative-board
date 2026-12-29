@@ -171,7 +171,7 @@ node scripts/e2e.mjs                    # protocol/persistence smoke test
 node scripts/mcp-e2e.mjs                # MCP adapter end-to-end
 ```
 
-The Playwright harness runs the real server in dev auth against a throwaway SQLite database (`scripts/serve-test.mjs`), so OIDC is not needed for UI tests. `make` targets are the CI contract and `.github/workflows/ci.yml` runs them on PRs, `main`, and a daily schedule; see [`docs/deployment/ci-cd.md`](docs/deployment/ci-cd.md).
+The Playwright harness runs the real server in dev auth against a throwaway SQLite database (`scripts/serve-test.mjs`), so OIDC is not needed for UI tests. `make` targets are the CI contract and `.github/workflows/ci.yml` runs them on PRs, `main`, `v*` tags, and a daily schedule; see [`docs/deployment/ci-cd.md`](docs/deployment/ci-cd.md).
 
 ## Project layout
 
@@ -228,6 +228,8 @@ Mori targets Kubernetes/OpenShift with one container image containing both serve
 
 - `/healthz` — liveness
 - `/readyz` — storage readiness
+
+CI publishes the tested image to GitHub Container Registry (`ghcr.io/wilhelmbruno/mori-collaborative-board`) on pushes to `main` and `v*` tags — see [`docs/deployment/image.md`](docs/deployment/image.md#registry).
 
 See [`docs/deployment/openshift.md`](docs/deployment/openshift.md) and [`docs/deployment/image.md`](docs/deployment/image.md).
 

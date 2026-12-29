@@ -63,6 +63,22 @@ Key details:
 - The image runs as `nonroot`, with `read_only` root FS and a `tmpfs` at `/tmp`
   in Compose.
 
+## Registry
+
+CI publishes the image to GitHub Container Registry after every gate passes
+(`make scan`, `make sbom`, `make image-smoke`):
+
+- **Image:** `ghcr.io/wilhelmbruno/mori-collaborative-board`
+- **Tags:** `sha-<12>` on every publish; `main` on pushes to `main`; `vX.Y.Z`
+  and `X.Y.Z` on `v*` tag pushes (the same tested image, no rebuild).
+- **Platform:** `linux/amd64` only for now (multi-arch is deferred).
+- **Auth:** the workflow's built-in `GITHUB_TOKEN` with `packages: write` scoped
+  to the `image` job, via SHA-pinned `docker/login-action`.
+- The first push creates the GHCR package linked to the repository; its
+  visibility (public/private) is a one-time setting in GitHub package settings.
+- Signing and provenance attestation are not implemented yet (see
+  [`ci-cd.md`](ci-cd.md) open decisions).
+
 ## Serving client assets
 
 Two viable approaches:

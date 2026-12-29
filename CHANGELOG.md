@@ -12,6 +12,16 @@ patch releases are additive or fixes.
 
 ### Added
 
+- **Published images to GitHub Container Registry.** `.github/workflows/ci.yml`
+  now triggers on `v*` tags as well as `main`; after the gates pass, the same
+  scanned/smoke-tested image is pushed to
+  `ghcr.io/wilhelmbruno/mori-collaborative-board` — on `main` pushes tagged
+  `sha-<12>` and `main`, and on `v*` tag pushes tagged `sha-<12>`, `vX.Y.Z` and
+  `X.Y.Z` (`linux/amd64` only for now). Authentication uses the workflow's
+  built-in `GITHUB_TOKEN` (`packages: write` scoped to the `image` job) via the
+  SHA-pinned `docker/login-action`. New `make publish` target
+  (`IMAGE_REPO`/`TAGS`) and tested tag computation in
+  `scripts/publish-tags.mjs`.
 - **CI pipeline (PR gates).** `.github/workflows/ci.yml` runs the documented
   gates on PRs, pushes to `main`, a daily schedule and manual dispatch — with
   all actions pinned by commit SHA — calling Makefile targets only:

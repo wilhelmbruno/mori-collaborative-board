@@ -73,13 +73,15 @@ thin adapter around it. CI installs the pinned toolchains (`rust-toolchain.toml`
 | `make image-smoke` | Start the built image, check health + a REST/WS round trip (`scripts/image-smoke.mjs`) | implemented |
 | `make a11y` | `axe` + keyboard/contrast checks via Playwright (`client/e2e/a11y.spec.ts`) | implemented |
 | `make audit` | `cargo audit` + `npm audit --audit-level=high` + license allowlist (`scripts/audit.sh`) | implemented |
+| `make publish` | Tag and push `IMAGE` to `IMAGE_REPO` for each tag in `TAGS` (`scripts/publish-tags.mjs`) | implemented |
 | `make sign` | cosign sign + attest the image | **planned** |
 | `make deploy-acc` | Update the acc overlay digest and commit | **planned** |
 
-The PR gates run in `.github/workflows/ci.yml` (GitHub Actions is the first
-runner adapter; the `Makefile` stays the contract, so another runner only
-changes the adapter). `make sign` and `make deploy-acc` are still planned; the
-stages below are the contract regardless of how the runner invokes them.
+The PR gates and GHCR publishing run in `.github/workflows/ci.yml` (GitHub
+Actions is the first runner adapter; the `Makefile` stays the contract, so
+another runner only changes the adapter). `make sign` and `make deploy-acc` are
+still planned; the stages below are the contract regardless of how the runner
+invokes them.
 
 ## Stages
 
@@ -172,10 +174,16 @@ accessible path; see [`../architecture/client-technology.md`](../architecture/cl
 
 ### 8. Publish artifact
 
-- Push the image by digest to the registry; attach SBOM and provenance.
-- Verify the signature before any deploy.
-- Keep the MCP tarball as a build artifact (and inside the image).
-- Record digest, SBOM, scan report, and test reports for the release.
+- **Current (registry only):** after the gates pass, pushes to `main` publish
+  `ghcr.io/wilhelmbruno/mori-collaborative-board` with tags `sha-<12>` and
+  `main`; pushes of `v*` tags publish it with tags `sha-<12>`, `vX.Y.Z` and
+  `X.Y.Z`. The image is `linux/amd64` only for now and the workflow's
+  `GITHUB_TOKEN` authenticates the push (see `image.md` → Registry).
+- Keep the SBOM and test reports as workflow artifacts; the MCP tarball is
+  inside the image.
+- **Planned:** sign/attest the image (cosign/SLSA), attach the SBOM and
+  provenance to the registry digest, verify the signature before any deploy,
+  and record the digest for promotion.
 
 ### 9. Deploy acceptance
 
@@ -286,6 +294,10 @@ optional accelerator, and the pipeline works without it.
 | `cd client && npm run e2e` | Playwright UI tests |
 | `make image VERSION=…` | Build the single image |
 | `make scan` / `make sbom` | Trivy scan / CycloneDX SBOM |
+| `make audit` | Dependency advisories + license allowlist |
+| `make a11y` | Accessibility suite (axe + keyboard/contrast) |
+| `make image-smoke VERSION=…` | Smoke-test the built image |
+| `make publish IMAGE_REPO=… TAGS="…"` | Tag and push the built image to the registry |
 
 ## Caching and artifacts
 
@@ -304,10 +316,14 @@ optional accelerator, and the pipeline works without it.
 | Trigger | Must pass |
 |---|---|
 | **PR / commit** | fmt, lint, typecheck, unit/integration, secrets, SAST, dependency advisories, license, build, all e2e suites, Playwright, accessibility, image build + scan + smoke |
-| **Merge to main** | Everything above, then: publish signed digest, update `overlays/acc`, post-sync check |
+| **Merge to main** | Everything above, then: publish image to GHCR (`sha-<12>`, `main`) |
+| **Tag push `v*`** | Everything above, then: publish image to GHCR (`sha-<12>`, `vX.Y.Z`, `X.Y.Z`) |
 | **Owner acceptance** | Owner tests acc; CI opens the prod PR with the summary |
 | **Prod merge** | Signature verified, post-sync check, git-revert rollback available |
 | **Scheduled (daily)** | Re-scan the deployed digest + lockfiles; open/refresh remediation PRs and notify the owner |
+
+Publishing to GHCR is implemented; signing, deploy overlays, acc/prod promotion
+and the owner workflow are still design.
 
 ## Workflow (GitHub Actions)
 
@@ -315,17 +331,25 @@ The PR gates are implemented in [`.github/workflows/ci.yml`](../../.github/workf
 It is a thin adapter: every step calls a `make` target, and every action is
 pinned by commit SHA with a version comment (Renovate updates the pins — see
 [`renovate.json`](../../renovate.json)). It runs on `pull_request`, pushes to
-`main`, a daily schedule, and manual dispatch, with `contents: read` and
-concurrent PR runs cancelled.
+`main` and `v*` tags, a daily schedule, and manual dispatch, with top-level
+`contents: read` and concurrent PR runs cancelled.
 
 - **`verify`** — checkout (full history), Node from `.nvmrc` with npm cache,
   Rust cache + `rustup show` to install the toolchain from `rust-toolchain.toml`,
   `make install`, `make browsers`, `make verify` (includes the a11y Playwright
   spec), install `cargo-audit` via `taiki-e/install-action` and run `make audit`;
   uploads Playwright artifacts on failure.
-- **`image`** (`needs: verify`) — install `trivy` + `syft`, `make image
-  VERSION=ci-<sha>`, `make scan`, `make sbom` (SBOM uploaded as an artifact),
-  and `make image-smoke`.
+- **`image`** (`needs: verify`, job-level `packages: write`) — install `trivy` +
+  `syft`, `make image VERSION=ci-<sha>`, `make scan`, `make sbom` (SBOM uploaded
+  as an artifact), and `make image-smoke`. Then `scripts/publish-tags.mjs`
+  computes the publish target; on pushes to `main` (tags `sha-<12>`, `main`) or
+  `v*` tags (tags `sha-<12>`, `vX.Y.Z`, `X.Y.Z`) it logs in to GHCR with the
+  built-in `GITHUB_TOKEN` via SHA-pinned `docker/login-action` and runs
+  `make publish` on that same tested image. `scripts/publish-tags.mjs` validates
+  the repo and tag names against the OCI tag grammar (invalid or reserved
+  `vmain`/`vsha-*` tags are skipped), and the publish step receives them through
+  environment variables rather than inline shell interpolation. Other events
+  skip login and publish. Publishing is `linux/amd64` only for now.
 
 The promotion half (`deploy-acc`, `open-prod-pr`, signing) is not implemented
 yet, and secret scanning, SAST and manifest validation are not wired into the
@@ -373,6 +397,9 @@ so the pipeline can be built incrementally without losing them.
     are the condition for adopting it; the deterministic template stays the
     fallback.
 11. **Preview environments** — optional per-PR environments; deferred.
+12. **Multi-arch images** — the registry currently publishes `linux/amd64` only;
+    add Buildx/QEMU or a native arm64 runner with a manifest merge when a
+    deployment needs it.
 
 ## Extending this document
 
