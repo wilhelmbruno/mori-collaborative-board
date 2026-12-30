@@ -477,7 +477,8 @@ impl RedisBoardHub {
                                 false,
                             )
                             .await;
-                            hub.remove_presence_key(task_room.board_id).await;
+                            // Pod-local resync: leave removes this pod's presence
+                            // entries; never delete the shared roster.
                             return;
                         }
                     }
@@ -625,7 +626,7 @@ impl RedisBoardHub {
                         tracing::warn!(board_id = %room.board_id, revision, last, "reconcile: revision mismatch; reconnecting");
                         self.close_room(room.board_id, &room, CloseReason::Reconnect, true)
                             .await;
-                        self.remove_presence_key(room.board_id).await;
+                        // Pod-local resync: leave owns per-connection presence cleanup.
                     }
                 }
                 Err(err) => {
@@ -653,6 +654,11 @@ impl BoardHub for RedisBoardHub {
             let Some(stored) = self.storage.get_board(board_id, user_id).await? else {
                 return Ok(None);
             };
+            if !self.is_healthy() || !self.rooms.lock().await.contains_key(&board_id) {
+                return Err(HubError::Unavailable(
+                    "fanout state changed during join".into(),
+                ));
+            }
             let mut state = room.state.lock().await;
             if stored.revision != state.tracker.last_seq() {
                 let _ = room.close.send(Some(CloseReason::Reconnect));
@@ -829,16 +835,21 @@ impl BoardHub for RedisBoardHub {
         if !self.is_healthy() {
             return Err(HubError::Unavailable("fanout is unhealthy".into()));
         }
-        let mut cmd = redis::cmd("PING");
-        if let Err(err) = self
+        let cmd = redis::cmd("PING");
+        match self
             .command::<String>(&cmd, self.config.command_timeout)
             .await
         {
-            self.fail_closed("readiness PING failed").await;
-            return Err(err);
+            Ok(pong) if pong.eq_ignore_ascii_case("PONG") => Ok(()),
+            Ok(_) => {
+                self.fail_closed("readiness PING returned no PONG").await;
+                Err(HubError::Unavailable("Redis PING returned no PONG".into()))
+            }
+            Err(err) => {
+                self.fail_closed("readiness PING failed").await;
+                Err(err)
+            }
         }
-        let _ = &mut cmd;
-        Ok(())
     }
 }
 
