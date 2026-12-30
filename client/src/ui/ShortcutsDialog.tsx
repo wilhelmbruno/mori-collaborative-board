@@ -104,7 +104,10 @@ export function ShortcutsDialog({ open, onOpenChange, tools }: ShortcutsDialogPr
             <Section title="View and help">
               <Row keys={['H', 'drag']}>Pan the board</Row>
               <Row keys={['Two-finger scroll']}>Pan the board</Row>
-              <Row keys={['0']}>Center the view on the drawing</Row>
+              <Row keys={[mod, '=']}>Zoom in</Row>
+              <Row keys={[mod, '-']}>Zoom out</Row>
+              <Row keys={['0']}>Fit drawing</Row>
+              <Row keys={[mod, '0']}>Fit drawing</Row>
               <Row keys={['?']}>Show this list</Row>
             </Section>
           </div>

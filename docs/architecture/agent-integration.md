@@ -53,8 +53,10 @@ The adapter exposes two tool sets, chosen with `MORI_MCP_MODE`:
   container groups and group identity. The tool list deliberately contains no
   shape primitives, because a weaker model
   picks the literal tool over the intended one.
-- **`draw`** — the same tools plus the element primitives below, for touch-ups on
-  an existing board and freeform work.
+- **`draw`** — the same tools plus the element primitives and workshop helpers
+  below, for touch-ups on an existing board, freeform work, and setup
+  (`create_regions`, `arrange_elements`). Set `MORI_MCP_MODE=draw` to use them;
+  diagram mode and its defaults are unchanged.
 
 At `initialize` the server sends a short recipe as MCP `instructions` (one call
 per diagram; regenerate with `diagramId`; verify against the returned outline).
@@ -65,7 +67,7 @@ per diagram; regenerate with `diagramId`; verify against the returned outline).
 |---|---|---|---|
 | `list_boards` | both | List boards the user can access | REST (`GET /api/boards`) |
 | `create_board` | both | Create a board and select it | REST (`POST /api/boards`) |
-| `get_board` | both | Read a board snapshot (`summary: true` → `{ id, type, label, bounds, groupId, diagramId, container }` per element) | REST get (or `WELCOME`) |
+| `get_board` | both | Read a board snapshot (`summary: true` → `{ id, type, label, bounds, groupId, diagramId, container, regionId, regionLabel }` per element) | REST get (or `WELCOME`) |
 | `create_diagram` | both | Author a whole diagram in one call from labels + edges + optional `containers` (terse `[from, to, label]` tuples accepted); returns nodes, containers, edges, `ranks`, an `outline` and a `diagramId` for in-place regeneration | `Edit::UpsertElement` |
 | `edit_diagram` | both | Change a diagram by node name (`addNodes` / `renameNodes` / `removeNodes`, `addEdges` / `removeEdges`, replace `containers`); keys and element ids stay stable, so only what changed is rewritten | `Edit::UpsertElement` |
 | `import_mermaid` | both | Import a Mermaid flowchart as shapes + attached connectors; same response and `diagramId` semantics | `Edit::UpsertElement` |
@@ -82,6 +84,8 @@ per diagram; regenerate with `diagramId`; verify against the returned outline).
 | `align_elements` | draw | Align elements to a shared edge or centre line | `Edit::UpsertElement` |
 | `bring_to_front` / `send_to_back` | draw | Reorder z-index | `Edit::Reorder` |
 | `group_elements` / `ungroup_elements` | draw | Group / ungroup elements | `Edit::SetGroup` |
+| `create_regions` | draw | Create visual regions (sections/buckets) in one batch: each is a background rectangle plus a standalone header text grouped together, tagged with `meta.regionId`/`meta.regionLabel`, and sent to the back of z-order | `Edit::UpsertElement`, `Edit::Reorder` |
+| `arrange_elements` | draw | Pack selected elements into a uniform grid in one batch (connectors reflow); defaults `columns = ceil(sqrt(n))`, `gapX`/`gapY = 20` | `Edit::UpsertElement` |
 
 > All mutations map onto existing edit ops; no separate agent-only protocol path exists.
 >
@@ -95,6 +99,41 @@ per diagram; regenerate with `diagramId`; verify against the returned outline).
 > and rewrites only what actually changed. These constraints exist because a
 > literal-minded model cannot recover from a call that returns success without
 > doing anything.
+
+### Workshop helpers and suggest-first workflow (draw mode)
+
+`create_regions` and `arrange_elements` are generic draw-mode tools built on the
+ordinary batch/edit path. They are not post-it-specific and add no special app
+behaviour.
+
+- **Visual regions only.** `create_regions` takes `boardId` and one or more
+  regions (`label`, `x`, `y`, `width`, `height`, optional `strokeColor` /
+  `fillColor`). Each region is an ordinary background rectangle plus a
+  standalone header text sitting just above the box's top-left edge, sharing a
+  `groupId` so they move together. Both carry `meta.regionId` and
+  `meta.regionLabel`; no element becomes a member, and no automatic grouping or
+  containment is created. The call is one batch that sends the box and header
+  to the back of z-order (box before header) so existing content stays
+  selectable and above newly created buckets. It returns
+  `{ regions: [{ label, rectangleId, headerId, groupId, bounds }] }`.
+- **Reading a board for suggestions.** `get_board({ summary: true })` always
+  includes `regionId` and `regionLabel` per element (`null` when the element is
+  not in a region), alongside the other summary fields.
+  Agents infer which elements lie inside a region **geometrically** from bounds,
+  because region membership is not linked.
+- **Arranging any elements.** `arrange_elements` takes `boardId`, `ids` in
+  placement order, and `x`/`y` for the top-left of the packed block, plus
+  optional `columns` (default `ceil(sqrt(n))`) and `gapX`/`gapY` (default `20`
+  board units). Cells are uniform, sized to the largest selected element's width
+  and height; elements are filled row-major left-to-right/top-to-bottom and
+  top-left aligned in their cell. It works on any element type, reflows attached
+  connectors in the same batch, and returns `{ placed: [{ id, x, y }], bounds }`.
+- **Suggest first, mutate on request.** The recommended workshop flow is: read
+  the board → propose categories, bucket headers and element assignments as
+  **text only, with no mutations** → wait for the facilitator's explicit
+  confirmation → apply the confirmed proposal with `create_regions` and
+  `arrange_elements`. Each call is one batch and therefore one undo step, and a
+  human can revert an agent batch with Cmd/Ctrl+Z.
 
 ### Resources (reads)
 
@@ -152,6 +191,7 @@ Configuration (environment):
 | `MORI_URL` | Server base URL, e.g. `http://localhost:3000` (default `http://127.0.0.1:3000`) |
 | `MORI_API_TOKEN` | User-scoped token from **menu → Agent token** (required) |
 | `MORI_BOARD_ID` | Default board for **reads** (optional; writes always take an explicit `boardId`) |
+| `MORI_MCP_MODE` | `diagram` (default) exposes the authoring contract; `draw` adds element primitives and the workshop helpers (`create_regions`, `arrange_elements`) |
 | `MORI_MCP_DEBUG` | Set to `1` for transport diagnostics on stderr |
 
 See `mcp/README.md` for Zed/Claude configuration snippets and `mcp/PUBLISHING.md` for distribution.

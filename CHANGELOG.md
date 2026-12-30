@@ -10,8 +10,35 @@ features a minor bump, and fixes a patch release.
 
 ## [Unreleased]
 
+### Added
+
+- **Client-local zoom.** A bounded camera (25%–100%) zooms around the pointer via
+  **Ctrl/Cmd+wheel** (trackpad pinch), Safari `gesture*` events, and two-finger
+  touch pinch; a toolbar zoom group (−, percentage, +) and **Fit drawing** (`0`
+  or `Cmd/Ctrl+0`) fit the content with padding, capped at 100%. The camera is
+  per client, never persisted, and never exported.
+- **Magnetic grid snapping.** A per-user **Show/hide grid** menu item (persisted
+  in `localStorage`) draws a subtle theme-aware grid behind the board and gently
+  snaps move/draw/resize gestures to the nearest 20-unit line within 8 screen
+  pixels. Shift constraints win for that step, the magnetic radius scales with
+  zoom, and the grid thins out at low zoom. Grid lines are view chrome and never
+  exported.
+- **Generic MCP workshop helpers (draw mode).** `create_regions` creates visual
+  section/categorisation buckets as one batch of ordinary background rectangles
+  plus grouped header text tagged with `meta.regionId` / `meta.regionLabel` and
+  sent to the back of z-order. `arrange_elements` packs any selected elements
+  into a uniform-cell grid (default `columns = ceil(sqrt(n))`, `gapX`/`gapY` =
+  20) in one batch with connector reflow. Both are draw-mode only; no membership or
+  post-it-specific behaviour is added. `get_board({ summary: true })` now always
+  includes `regionId` and `regionLabel` keys per element (`null` when the element
+  is not in a region) so agents can infer containment geometrically.
+
 ### Changed
 
+- **Suggest-first MCP guidance.** Draw-mode instructions, `mcp/README.md` and
+  `docs/architecture/agent-integration.md` now describe the workshop flow: read
+  the board, propose categories/buckets as text with no mutations, and apply
+  only after explicit facilitator confirmation as batches (one undo step each).
 - **Smaller rotation cursor.** Scale the custom Q-drag rotation cursor SVG (and
   its hotspot) to 75% so it sits closer to the stock cursor sizes.
 

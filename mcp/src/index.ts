@@ -24,6 +24,7 @@ import * as shapes from './elements.js';
 import { parseMermaid } from './mermaid.js';
 import { MoriClient, type Board, type Edit, type ElementRecord } from './moriClient.js';
 import * as spatial from './spatial.js';
+import * as workshop from './workshop.js';
 
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -126,6 +127,15 @@ groups); it lays out the diagram and attaches the connectors, so no coordinates
 or ids are needed. The element tools (add_rectangle, add_line, move_element, ...)
 are for touch-ups on an existing board and freeform work. Every mutation requires
 boardId.
+
+Workshop regions are visual boxes only: create_regions makes sections/buckets
+out of an ordinary background rectangle plus a header label, grouped together.
+No element becomes a member of a region, and any element type (post-its, text,
+shapes, connectors) works alongside or inside one. To organise a board, read it
+first and PROPOSE categories, bucket headers and element assignments as text,
+then wait for the facilitator to explicitly confirm before mutating. Apply the
+confirmed proposal with create_regions and arrange_elements, each as one batch
+(one undo step).
 `;
 
 async function main(): Promise<void> {
@@ -196,13 +206,13 @@ async function main(): Promise<void> {
     'get_board',
     {
       description:
-        'Read a board snapshot as native Mori JSON. Pass summary:true for a compact per-element list (id, type, label, bounds, groupId, diagramId, container) — cheaper to read on a large board, and a way to find a diagram id (elements of one diagram share a diagramId).',
+        'Read a board snapshot as native Mori JSON. Pass summary:true for a compact per-element list (id, type, label, bounds, groupId, diagramId, container, regionId, regionLabel) — cheaper to read on a large board, a way to find a diagram id (elements of one diagram share a diagramId), and how to identify region boxes and headers.',
       inputSchema: {
         boardId: optionalBoardId,
         summary: z
           .boolean()
           .optional()
-          .describe('Return { id, type, label, bounds, groupId } per element instead of full JSON'),
+          .describe('Return { id, type, label, bounds, groupId, diagramId, container, regionId, regionLabel } per element instead of full JSON (diagramId, container, regionId and regionLabel are null when the element has no diagram/container/region)'),
       },
       annotations: { readOnlyHint: true },
     },
@@ -226,6 +236,14 @@ async function main(): Promise<void> {
             container:
               typeof element.meta?.[diagram.CONTAINER_META_LABEL] === 'string'
                 ? element.meta[diagram.CONTAINER_META_LABEL]
+                : null,
+            regionId:
+              typeof element.meta?.[workshop.REGION_META_ID] === 'string'
+                ? element.meta[workshop.REGION_META_ID]
+                : null,
+            regionLabel:
+              typeof element.meta?.[workshop.REGION_META_LABEL] === 'string'
+                ? element.meta[workshop.REGION_META_LABEL]
                 : null,
           })),
         };
@@ -1182,6 +1200,97 @@ async function main(): Promise<void> {
         await requireElements(id, args.ids);
         await client.edit(id, { op: 'set_group', ids: args.ids, groupId: null });
         return { ids: args.ids };
+      }),
+  );
+
+  const regionSpecSchema = z.object({
+    label: z.string().min(1).describe('Region label (rendered as a header above the box)'),
+    x: z.number().describe('Left edge in board coordinates'),
+    y: z.number().describe('Top edge in board coordinates'),
+    width: z.number().positive().describe('Region width'),
+    height: z.number().positive().describe('Region height'),
+    strokeColor: z.string().optional().describe('CSS color, e.g. #1e1e1e'),
+    fillColor: z.string().optional().describe('CSS color or "transparent"'),
+  });
+
+  if (drawMode) server.registerTool(
+    'create_regions',
+    {
+      description:
+        'Create visual regions (sections/buckets) in one batch. Each region is an ordinary background rectangle plus a standalone header text just above its top-left, grouped together under one group id. Regions are visual boxes only — no membership: other elements stay independent. The batch sends the box and header to the back of the z-order so they never cover existing notes. Returns rectangleId, headerId, groupId, label and bounds per region. Propose categories first and only call this after the facilitator explicitly confirms.',
+      inputSchema: {
+        boardId,
+        regions: z.array(regionSpecSchema).min(1).describe('Regions to create'),
+      },
+    },
+    async (args) =>
+      run(async () => {
+        const id = client.resolveBoardId(args.boardId);
+        const board = await client.getBoard(id);
+        const upserts: Edit[] = [];
+        const reorderIds: string[] = [];
+        const results: workshop.RegionResult[] = [];
+        for (const spec of args.regions) {
+          const { rectangle, header, result } = workshop.createRegion(spec);
+          upserts.push({ op: 'upsert_element', element: rectangle });
+          upserts.push({ op: 'upsert_element', element: header });
+          reorderIds.push(String(rectangle.id), String(header.id));
+          results.push(result);
+        }
+        await commitEdits(id, board.elements, [
+          ...upserts,
+          { op: 'reorder', ids: reorderIds, position: 'back' },
+        ]);
+        return { regions: results };
+      }),
+  );
+
+  if (drawMode) server.registerTool(
+    'arrange_elements',
+    {
+      description:
+        'Pack elements into a uniform grid in one batch (reflowing attached connectors). The order in `ids` is the placement order, row-major left-to-right/top-to-bottom; `x`/`y` is the top-left of the whole block; every cell is sized to the largest selected element\'s width and height, and each element is top-left aligned in its cell. `columns` defaults to ceil(sqrt(n)); gaps default to 20 board units. Works on any element type. For rotated elements, `placed` x/y is the rendered (axis-aligned) footprint\'s top-left, not the stored geometry origin. Returns each element\'s final position and the block bounds. Propose the arrangement first and only apply after the facilitator explicitly confirms.',
+      inputSchema: {
+        boardId,
+        ids: z.array(z.string()).min(1).describe('Element ids to arrange, in placement order'),
+        x: z.number().describe('Left edge of the packed block'),
+        y: z.number().describe('Top edge of the packed block'),
+        columns: z
+          .number()
+          .int()
+          .positive()
+          .optional()
+          .describe('Number of columns (default ceil(sqrt(n)))'),
+        gapX: z
+          .number()
+          .nonnegative()
+          .optional()
+          .describe('Horizontal gap between cells in board units (default 20)'),
+        gapY: z
+          .number()
+          .nonnegative()
+          .optional()
+          .describe('Vertical gap between cells in board units (default 20)'),
+      },
+    },
+    async (args) =>
+      run(async () => {
+        const id = client.resolveBoardId(args.boardId);
+        const board = await client.getBoard(id);
+        const result = workshop.arrangeElements(board.elements, {
+          ids: args.ids,
+          x: args.x,
+          y: args.y,
+          columns: args.columns,
+          gapX: args.gapX,
+          gapY: args.gapY,
+        });
+        await commitEdits(
+          id,
+          board.elements,
+          result.elements.map((element) => ({ op: 'upsert_element' as const, element })),
+        );
+        return { placed: result.placed, bounds: result.bounds };
       }),
   );
 

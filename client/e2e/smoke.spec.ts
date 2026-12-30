@@ -786,7 +786,7 @@ test('two-finger scroll pans the board without the hand tool', async ({ page }) 
     .toEqual({ x: 250, y: 200 });
 });
 
-test('center drawing centers the view on the content bounds', async ({ page }) => {
+test('fit drawing fits the view on the content bounds', async ({ page }) => {
   await page.goto('/?as=center-view');
   await page.getByRole('button', { name: 'Rectangle' }).click();
 
@@ -798,10 +798,10 @@ test('center drawing centers the view on the content bounds', async ({ page }) =
   await page.mouse.move(x + 160, y + 80, { steps: 5 });
   await page.mouse.up();
 
-  // Pan away, then center from the toolbar.
+  // Pan away, then fit from the toolbar.
   await page.mouse.move(box.x + 500, box.y + 500);
   await page.mouse.wheel(100, 100);
-  await page.getByRole('button', { name: 'Center drawing' }).click();
+  await page.getByRole('button', { name: 'Fit drawing' }).click();
 
   // The drawing's center is now at the viewport center; drag from there.
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);

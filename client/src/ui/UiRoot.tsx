@@ -34,8 +34,16 @@ interface UiRootProps {
   onOpenBoard: (id: string) => void;
   /** The current board was deleted: leave it and open another (or a new one). */
   onBoardDeleted: () => void;
-  onCenterView: () => void;
+  /** Current camera zoom factor (`1` is 100%). */
+  zoom: number;
+  onZoomIn: () => void;
+  onZoomOut: () => void;
+  onResetZoom: () => void;
+  onFitView: () => void;
   onExport: (format: ExportFormat) => Promise<void>;
+  onToggleGrid: (enabled: boolean) => void;
+  /** Grid visibility at mount, sourced from the canvas (the single owner). */
+  initialGridVisible: boolean;
 }
 
 export function UiRoot({
@@ -50,8 +58,14 @@ export function UiRoot({
   onRenameDrawing,
   onOpenBoard,
   onBoardDeleted,
-  onCenterView,
+  zoom,
+  onZoomIn,
+  onZoomOut,
+  onResetZoom,
+  onFitView,
   onExport,
+  onToggleGrid,
+  initialGridVisible,
 }: UiRootProps) {
   const [tool, setTool] = useState<Tool>(controller.current);
   const [participants, setParticipants] = useState<Participant[]>(presence.current);
@@ -71,6 +85,10 @@ export function UiRoot({
     resolvedApp: theme.app,
     resolvedCanvas: theme.canvas,
   }));
+  // The canvas is the single owner of grid visibility (it restores the
+  // per-user preference from localStorage before React mounts). This state is
+  // just the checkbox mirror, seeded from the canvas so the two cannot desync.
+  const [gridVisible, setGridVisible] = useState<boolean>(initialGridVisible);
 
   useEffect(() => controller.subscribe(setTool), [controller]);
   useEffect(() => presence.subscribe(setParticipants), [presence]);
@@ -120,11 +138,19 @@ export function UiRoot({
     return () => window.removeEventListener('keydown', onKey);
   }, []);
 
+  const toggleGrid = () => {
+    const next = !gridVisible;
+    setGridVisible(next);
+    onToggleGrid(next);
+  };
+
   return (
     <TooltipProvider delayDuration={200}>
       <AppMenu
         displayName={me.displayName}
         authMode={me.authMode}
+        gridVisible={gridVisible}
+        onToggleGrid={toggleGrid}
         onManageBoards={() => setBoardsOpen(true)}
         onNew={() => setNewOpen(true)}
         onRename={() => {
@@ -147,7 +173,11 @@ export function UiRoot({
         tool={tool}
         tools={controller.tools}
         onChange={(next) => controller.set(next)}
-        onCenterView={onCenterView}
+        zoom={zoom}
+        onZoomIn={onZoomIn}
+        onZoomOut={onZoomOut}
+        onResetZoom={onResetZoom}
+        onFitView={onFitView}
       />
       <ColorMenu canvasTheme={themeState.resolvedCanvas} />
 

@@ -195,6 +195,8 @@ async function main() {
       'delete_element',
       'bring_to_front',
       'group_elements',
+      'create_regions',
+      'arrange_elements',
     ]) {
       assert(names.includes(required), `tools/list includes ${required}`);
     }
@@ -598,6 +600,91 @@ async function main() {
       (element) => element.id === 'batch-line',
     );
     assert(!cleared.text, 'an empty set_label clears the label');
+
+    // Generic workshop regions + arrangement: visual boxes with region metadata.
+    const createdRegions = textResult(
+      await mcp.send('tools/call', {
+        name: 'create_regions',
+        arguments: {
+          boardId: board.id,
+          regions: [{ label: 'Bucket', x: 500, y: 400, width: 500, height: 300 }],
+        },
+      }),
+    );
+    assert(createdRegions.regions.length === 1, 'create_regions returns one region');
+    const region = createdRegions.regions[0];
+    assert(
+      region.rectangleId && region.headerId && region.groupId,
+      'create_regions returns rectangleId/headerId/groupId',
+    );
+
+    const noteA = textResult(
+      await mcp.send('tools/call', {
+        name: 'add_rectangle',
+        arguments: { boardId: board.id, x: 520, y: 430, width: 160, height: 120 },
+      }),
+    );
+    const noteB = textResult(
+      await mcp.send('tools/call', {
+        name: 'add_rectangle',
+        arguments: { boardId: board.id, x: 520, y: 600, width: 160, height: 120 },
+      }),
+    );
+
+    const arranged = textResult(
+      await mcp.send('tools/call', {
+        name: 'arrange_elements',
+        arguments: { boardId: board.id, ids: [noteA.id, noteB.id], x: 520, y: 440, columns: 2 },
+      }),
+    );
+    assert(arranged.placed.length === 2, 'arrange_elements returns each placed element');
+    assert(
+      arranged.bounds && typeof arranged.bounds.width === 'number',
+      'arrange_elements returns the block bounds',
+    );
+
+    const regionBoard = await fetchBoard();
+    const regionRect = regionBoard.elements.find((element) => element.id === region.rectangleId);
+    const regionHeader = regionBoard.elements.find((element) => element.id === region.headerId);
+    assert(
+      regionRect.meta?.regionId === region.groupId &&
+        regionRect.meta?.regionLabel === 'Bucket',
+      'the region rectangle carries region metadata',
+    );
+    assert(
+      regionHeader.meta?.regionId === region.groupId &&
+        regionHeader.meta?.regionLabel === 'Bucket',
+      'the region header carries region metadata',
+    );
+    assert(
+      regionBoard.elements[0].id === region.rectangleId,
+      'the region box is sent to the back of the z-order',
+    );
+    for (const placed of arranged.placed) {
+      const element = regionBoard.elements.find((candidate) => candidate.id === placed.id);
+      assert(
+        element &&
+          Math.abs(element.x - placed.x) < 0.01 &&
+          Math.abs(element.y - placed.y) < 0.01,
+        'arranged elements are packed where arrange_elements reported',
+      );
+    }
+
+    const regionSummary = textResult(
+      await mcp.send('tools/call', { name: 'get_board', arguments: { summary: true } }),
+    );
+    const rectSummary = regionSummary.elements.find(
+      (element) => element.id === region.rectangleId,
+    );
+    assert(
+      rectSummary.regionId === region.groupId && rectSummary.regionLabel === 'Bucket',
+      'get_board summary carries regionId/regionLabel',
+    );
+    const noteSummary = regionSummary.elements.find((element) => element.id === noteA.id);
+    assert(
+      noteSummary.regionId === null && noteSummary.regionLabel === null,
+      'non-region content has null region metadata',
+    );
 
     // Mermaid import: semantic text in, editable shapes with connectors out.
     const imported = textResult(

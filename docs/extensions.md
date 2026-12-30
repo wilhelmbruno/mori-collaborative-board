@@ -193,7 +193,9 @@ Rules and behavior:
 - `context.themeFill(color)` / `context.themeStroke(color)` return the
   theme-corrected colors Mori would use, so a custom overlay or shape looks right
   on the dark canvas too.
-- There is no zoom today; treat `event.point` as board coordinates only.
+- `event.point` is already converted from screen to board space (pan and zoom
+  applied), so use it directly as board coordinates. Overlays draw in board
+  space under the zoomed canvas transform — no manual `1/zoom` scaling is needed.
 
 ### Elements with a custom look
 
@@ -304,8 +306,8 @@ occasional conflict there.
   replace the renderer or editor wholesale.
 - Menu items are actions, not new dialogs/pages. A plugin can open its own UI,
   but Mori does not provide a dialog host for extensions yet.
-- Tool overlays draw in board coordinates; there is no zoom, so no scale factor
-  is needed.
+- Tool overlays draw in board coordinates under the zoomed canvas transform, so
+  no scale factor or manual `1/zoom` correction is needed.
 
 ## Validating extensions
 
