@@ -10,7 +10,9 @@ use sqlx::postgres::PgPoolOptions;
 use sqlx::{PgPool, Row};
 use uuid::Uuid;
 
+use crate::edits::{apply_edit, CommittedEdit, EditActor};
 use crate::model::Board;
+use crate::protocol::Edit;
 use crate::storage::{
     default_schema, ApiTokenRecord, ApiTokenSummary, BoardBody, BoardSummary, EditAudit, Storage,
     StorageError, StoredBoard, User,
@@ -169,6 +171,90 @@ impl Storage for PostgresStorage {
         .execute(&self.pool)
         .await?;
         Ok(())
+    }
+
+    async fn commit_edit(
+        &self,
+        board_id: Uuid,
+        edit: &Edit,
+        actor: &EditActor,
+    ) -> Result<Option<CommittedEdit>, StorageError> {
+        let mut tx = self.pool.begin().await?;
+        let row = sqlx::query(
+            "SELECT id, title, snapshot, revision, created_at, updated_at
+               FROM boards WHERE id = $1 FOR UPDATE",
+        )
+        .bind(board_id)
+        .fetch_optional(&mut *tx)
+        .await?;
+        let Some(row) = row else {
+            tx.rollback().await?;
+            return Ok(None);
+        };
+
+        let snapshot: serde_json::Value = row.get("snapshot");
+        let body: BoardBody = serde_json::from_value(snapshot)?;
+        let mut board = Board {
+            schema: default_schema(),
+            kind: "mori.board".to_string(),
+            version: 1,
+            id: row.get("id"),
+            title: row.get("title"),
+            created_at: row.get("created_at"),
+            updated_at: row.get("updated_at"),
+            elements: body.elements,
+            groups: body.groups,
+        };
+        apply_edit(&mut board, edit);
+        let now = Utc::now();
+        board.updated_at = now;
+        let revision: i64 = row.get::<i64, _>("revision") + 1;
+        let next_snapshot = serde_json::to_value(BoardBody {
+            elements: board.elements.clone(),
+            groups: board.groups.clone(),
+        })?;
+        sqlx::query(
+            "UPDATE boards SET snapshot = $1, revision = $2, updated_at = $3 WHERE id = $4",
+        )
+        .bind(next_snapshot)
+        .bind(revision)
+        .bind(now)
+        .bind(board_id)
+        .execute(&mut *tx)
+        .await?;
+        let audit = EditAudit {
+            seq: revision,
+            user_id: actor.user_id,
+            token_id: actor.token_id,
+            origin: actor.origin.clone(),
+            op: edit.op_name().to_string(),
+            payload: serde_json::to_value(edit)?,
+            created_at: now,
+        };
+        sqlx::query(
+            "INSERT INTO board_edits (board_id, seq, user_id, token_id, origin, op, payload, created_at)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
+        )
+        .bind(board_id)
+        .bind(audit.seq)
+        .bind(audit.user_id)
+        .bind(audit.token_id)
+        .bind(&audit.origin)
+        .bind(&audit.op)
+        .bind(&audit.payload)
+        .bind(audit.created_at)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(Some(CommittedEdit { board, revision }))
+    }
+
+    async fn board_revision(&self, board_id: Uuid) -> Result<Option<i64>, StorageError> {
+        let row = sqlx::query("SELECT revision FROM boards WHERE id = $1")
+            .bind(board_id)
+            .fetch_optional(&self.pool)
+            .await?;
+        Ok(row.map(|row| row.get("revision")))
     }
 
     async fn save_board_with_audit(
@@ -539,5 +625,87 @@ mod tests {
 
         assert_eq!(storage.bump_invite_epoch(board.id).await.unwrap(), 1);
         assert_eq!(storage.invite_epoch(board.id).await.unwrap(), 1);
+    }
+
+    #[tokio::test]
+    async fn postgres_commit_edit_serializes_when_configured() {
+        use crate::edits::EditActor;
+        use crate::model::{Bounds, Element, ElementBase, Rectangle};
+        use crate::protocol::Edit;
+
+        let Ok(url) = std::env::var("MORI_TEST_POSTGRES_URL") else {
+            return;
+        };
+        crate::migrations::migrate_database(&url).await.unwrap();
+        let storage = PostgresStorage::connect(&url).await.unwrap();
+
+        let user = User {
+            id: Uuid::new_v4(),
+            issuer: "test".to_string(),
+            subject: Uuid::new_v4().to_string(),
+            display_name: "Postgres Edit".to_string(),
+        };
+        storage.upsert_user(&user).await.unwrap();
+        let board = storage.create_board(user.id, "PG edits").await.unwrap();
+        assert_eq!(storage.board_revision(board.id).await.unwrap(), Some(0));
+
+        let actor = EditActor {
+            user_id: user.id,
+            token_id: None,
+            origin: "user".to_string(),
+        };
+        let rect = |id: &str| {
+            Element::Rectangle(Rectangle {
+                base: ElementBase {
+                    id: id.to_string(),
+                    rotation: 0.0,
+                    stroke: None,
+                    fill: None,
+                    meta: None,
+                    group_id: None,
+                },
+                bounds: Bounds {
+                    x: 0.0,
+                    y: 0.0,
+                    width: 10.0,
+                    height: 10.0,
+                },
+                text: None,
+            })
+        };
+        let edit_a = Edit::UpsertElement { element: rect("a") };
+        let edit_b = Edit::UpsertElement { element: rect("b") };
+        let (first, second) = tokio::join!(
+            storage.commit_edit(board.id, &edit_a, &actor),
+            storage.commit_edit(board.id, &edit_b, &actor),
+        );
+        let mut revisions = vec![
+            first.unwrap().unwrap().revision,
+            second.unwrap().unwrap().revision,
+        ];
+        revisions.sort();
+        assert_eq!(revisions, vec![1, 2]);
+        assert_eq!(storage.board_revision(board.id).await.unwrap(), Some(2));
+        let stored = storage.get_board(board.id, user.id).await.unwrap().unwrap();
+        assert_eq!(stored.revision, 2);
+        assert_eq!(stored.board.elements.len(), 2);
+        assert_eq!(
+            storage.list_board_edits(board.id, 10).await.unwrap().len(),
+            2
+        );
+
+        assert!(storage
+            .commit_edit(Uuid::new_v4(), &edit_a, &actor)
+            .await
+            .unwrap()
+            .is_none());
+
+        assert!(storage.delete_board(board.id, user.id).await.unwrap());
+        assert!(storage
+            .commit_edit(board.id, &edit_a, &actor)
+            .await
+            .unwrap()
+            .is_none());
+        assert_eq!(storage.board_revision(board.id).await.unwrap(), None);
     }
 }
