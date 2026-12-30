@@ -14,8 +14,15 @@ test('createRegion builds a grouped visual box with header metadata', () => {
   assert.equal(header.y, 168);
   assert.equal(rectangle.groupId, header.groupId);
   assert.equal(rectangle.meta.regionId, result.groupId);
+  assert.equal(rectangle.meta.regionLabel, 'Ideas');
+  assert.equal(header.meta.regionId, result.groupId);
   assert.equal(header.meta.regionLabel, 'Ideas');
+  assert.equal(rectangle.id, result.rectangleId);
+  assert.equal(header.id, result.headerId);
   assert.deepEqual(result.bounds, { x: 100, y: 200, width: 400, height: 300 });
+
+  const other = createRegion({ label: 'Other', x: 0, y: 0, width: 10, height: 10 });
+  assert.notEqual(other.result.groupId, result.groupId);
 });
 
 test('arrangeElements packs ids in order into uniform cells with defaults', () => {
@@ -57,10 +64,32 @@ test('arrangeElements clones selected elements without mutating input', () => {
     { id: 'a', type: 'rectangle', x: 5, y: 5, width: 10, height: 10 },
     { id: 'b', type: 'rectangle', x: 50, y: 50, width: 20, height: 20 },
   ];
+  const snapshot = structuredClone(elements);
   const result = arrangeElements(elements, { ids: ['a'], x: 100, y: 100 });
   assert.equal(result.elements.length, 1);
   assert.equal(result.elements[0].x, 100);
-  assert.equal(elements[0].x, 5);
-  assert.equal(elements[0].y, 5);
+  assert.deepEqual(elements, snapshot);
+  assert.equal(elements.length, 2);
   assert.deepEqual(result.bounds, { x: 100, y: 100, width: 10, height: 10 });
+});
+
+test('arrangeElements sizes cells and bounds from rotated footprints', () => {
+  const elements = [
+    { id: 'rot', type: 'rectangle', x: 0, y: 0, width: 100, height: 50, rotation: 90 },
+    { id: 'plain', type: 'rectangle', x: 0, y: 0, width: 40, height: 40 },
+  ];
+  // Rotated 100×50 box has a 50×100 AABB; maxW=50, maxH=100, gap=20 →
+  // uniform cells 70×120 with columns=1.
+  const result = arrangeElements(elements, {
+    ids: ['rot', 'plain'], x: 10, y: 20, columns: 1,
+  });
+  assert.deepEqual(result.placed, [
+    { id: 'rot', x: 10, y: 20 },
+    { id: 'plain', x: 10, y: 140 },
+  ]);
+  assert.deepEqual(result.bounds, { x: 10, y: 20, width: 50, height: 160 });
+  // Stored geometry stays unrotated in size and keeps its rotation.
+  assert.equal(result.elements[0].width, 100);
+  assert.equal(result.elements[0].height, 50);
+  assert.equal(result.elements[0].rotation, 90);
 });

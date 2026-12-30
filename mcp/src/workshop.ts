@@ -76,6 +76,50 @@ export function createRegion(spec: RegionSpec): {
   return { rectangle, header, result };
 }
 
+function finiteNumber(value: unknown, fallback = 0): number {
+  return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
+}
+
+/**
+ * Rendered axis-aligned bounds for layout. Shapes with `rotation` rotate about
+ * their box centre, so take the AABB of the four rotated corners.
+ */
+function measureBounds(element: ElementRecord): Box | null {
+  const bounds = anchors.elementBounds(element);
+  if (!bounds) return null;
+  const rotatable =
+    element.type === 'rectangle' || element.type === 'ellipse' || element.type === 'text';
+  const degrees = rotatable ? finiteNumber(element.rotation) : 0;
+  if (degrees === 0) return bounds;
+
+  const radians = (degrees * Math.PI) / 180;
+  const cos = Math.cos(radians);
+  const sin = Math.sin(radians);
+  const cx = bounds.x + bounds.width / 2;
+  const cy = bounds.y + bounds.height / 2;
+  const hw = bounds.width / 2;
+  const hh = bounds.height / 2;
+  const corners = [
+    { x: -hw, y: -hh },
+    { x: hw, y: -hh },
+    { x: hw, y: hh },
+    { x: -hw, y: hh },
+  ].map(({ x, y }) => ({
+    x: cx + x * cos - y * sin,
+    y: cy + x * sin + y * cos,
+  }));
+  const xs = corners.map((point) => point.x);
+  const ys = corners.map((point) => point.y);
+  const minX = Math.min(...xs);
+  const minY = Math.min(...ys);
+  return {
+    x: minX,
+    y: minY,
+    width: Math.max(...xs) - minX,
+    height: Math.max(...ys) - minY,
+  };
+}
+
 export interface ArrangeOptions {
   ids: string[];
   x: number;
@@ -119,7 +163,7 @@ export function arrangeElements(
   });
 
   const measured = selected.map((element, index) => {
-    const bounds = anchors.elementBounds(element);
+    const bounds = measureBounds(element);
     if (!bounds) {
       throw new Error(`Element ${ids[index]} has no measurable bounds`);
     }
@@ -141,10 +185,14 @@ export function arrangeElements(
     const cellY = y + row * cellHeight;
 
     const clone = structuredClone(element);
-    const origin = shapes.elementOrigin(clone);
-    shapes.translate(clone, cellX - origin.x, cellY - origin.y);
+    const current = measureBounds(clone);
+    if (!current) {
+      throw new Error(`Element ${ids[index]} has no measurable bounds`);
+    }
+    // Align the rendered (rotated) footprint's top-left to the cell.
+    shapes.translate(clone, cellX - current.x, cellY - current.y);
 
-    const finalBounds = anchors.elementBounds(clone);
+    const finalBounds = measureBounds(clone);
     if (!finalBounds) {
       throw new Error(`Element ${ids[index]} has no measurable bounds`);
     }
@@ -157,7 +205,7 @@ export function arrangeElements(
   let maxX = Number.NEGATIVE_INFINITY;
   let maxY = Number.NEGATIVE_INFINITY;
   for (const element of elements) {
-    const bounds = anchors.elementBounds(element);
+    const bounds = measureBounds(element);
     if (!bounds) continue;
     minX = Math.min(minX, bounds.x);
     minY = Math.min(minY, bounds.y);
