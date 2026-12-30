@@ -41,6 +41,14 @@ cache mounts keep subsequent rebuilds fast.
 |---|---|
 | `mori` | The single image. `read_only` root FS, `tmpfs` at `/tmp`, non-root distroless, all capabilities dropped. |
 | `postgres` | `postgres:16-alpine`, healthchecked, data in the `postgres-data` volume. |
+| `valkey` | Optional local Redis-compatible broker under the `fanout` profile (`docker compose --profile fanout up -d valkey`); not started by default. |
+
+The default stack stays single-instance without Redis/Valkey. For local
+multi-replica fanout testing, start the optional broker and run
+`MORI_TEST_POSTGRES_URL=postgres://mori:mori@127.0.0.1:5432/mori
+MORI_TEST_REDIS_URL=redis://127.0.0.1:6379 make fanout-e2e`, or run two
+`mori-server` processes with `MORI_REDIS_URL` pointing at Valkey. Distributed
+mode requires PostgreSQL and fails closed if Redis/Valkey is unreachable.
 
 `MORI_DATABASE_URL` is set to `postgres://mori:mori@postgres:5432/mori` inside the
 Compose network. The Postgres port is published as `${POSTGRES_PORT:-5432}` for
@@ -142,9 +150,11 @@ docker compose run --rm migrate
 
 - The runtime image has **no shell**; use `docker compose logs`, host `curl`, and
   `docker compose exec postgres psql` rather than `docker compose exec mori`.
-- The server is a single writer for now. Run **one** `mori` replica; use Postgres
-  for durability. Horizontal scale-out needs a shared fanout/sticky sessions
-  (see `openshift.md`).
+- Default Compose is single-instance (no broker): run one `mori` replica with
+  Postgres for durability. Optional multi-replica mode requires `MORI_REDIS_URL`
+  (start the `valkey` service with `--profile fanout` or use an external broker)
+  and PostgreSQL; see `openshift.md` and ADR-0014. No sticky sessions are
+  required in distributed mode.
 - `docker compose down -v` wipes Postgres. Valid browser session cookies then
   have no user row; current sessions are rejected and you must log in again
   (new sessions can lazily recreate the user row).

@@ -19,6 +19,29 @@ concurrency:
 jobs:
   verify:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: mori
+          POSTGRES_PASSWORD: mori
+          POSTGRES_DB: mori
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U mori -d mori"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 20
+      valkey:
+        image: valkey/valkey:8-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "valkey-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -38,6 +61,11 @@ jobs:
       - run: make install
       - run: make browsers
       - run: make verify
+      - name: Multi-replica Redis/Valkey fanout e2e
+        env:
+          MORI_TEST_POSTGRES_URL: postgres://mori:mori@127.0.0.1:5432/mori
+          MORI_TEST_REDIS_URL: redis://127.0.0.1:6379
+        run: make fanout-e2e
       - name: Install cargo-audit
         uses: taiki-e/install-action@72c3ce8c13229c05980c8b8d810f42bc12148908 # v2.91.12
         with:

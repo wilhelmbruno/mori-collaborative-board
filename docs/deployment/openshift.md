@@ -30,7 +30,7 @@ These are **starting values**, not limits — the code does not cap concurrency.
 | CPU limit | 1 | Headroom for bursts; fanout is I/O-bound, not CPU-bound |
 | Memory request | 256Mi | In-memory board/session state at ~20 sessions |
 | Memory limit | 1Gi | Leave room before OOM; adjust after profiling |
-| Replicas | 1 | SQLite is single-writer; per-board rooms/presence are in memory. Multiple replicas require Postgres + shared fanout/sticky sessions. |
+| Replicas | 1 for local/single-instance; 2+ with Postgres + `MORI_REDIS_URL` | Distributed mode (ADR-0014) serializes edits in Postgres and shares fanout/presence over Redis/Valkey. SQLite remains single-replica only. |
 
 > These are deliberately conservative. Measure WebSocket fanout cost and per-session memory, then right-size. See "Horizontal scaling" below.
 
@@ -47,7 +47,7 @@ Engineering estimates for a **single server pod** — not benchmark results; val
 
 **Why the spread:** holding WebSocket connections and fanning out small JSON frames is cheap for tokio/axum. The dominant cost is **persistence**: each `EDIT` currently serializes the *whole* board and writes it while holding the per-board lock (`server/src/ws.rs`). That makes write cost O(board size) per edit, serialized per board; SQLite additionally serializes all writes globally (dev only), whereas Postgres parallelizes across boards.
 
-**To raise the ceiling:** debounce/batch persistence or an append-only edit log with periodic checkpoints (`data-layer.md`); move the DB write off the room lock; run Postgres in production (implemented via `PostgresStorage`); then scale horizontally (sticky sessions or shared per-board state). Presence/cursors add throttled fan-out but are cheap.
+**To raise the ceiling:** debounce/batch persistence or an append-only edit log with periodic checkpoints (`data-layer.md`); run Postgres in production (implemented via `PostgresStorage`); enable distributed mode with Redis/Valkey for multiple replicas (`MORI_REDIS_URL`, ADR-0014). Presence/cursors add throttled fan-out but are cheap.
 
 ## TLS and WebSockets
 
@@ -63,12 +63,41 @@ Engineering estimates for a **single server pod** — not benchmark results; val
 
 ## Horizontal scaling
 
-- The server maintains per-board in-memory state (active peers, ordering, presence), so the initial deployment is a **single replica** regardless of the database.
-- Postgres removes the SQLite single-writer constraint, but cross-pod fanout is still missing. To scale horizontally later:
-  - use **sticky sessions** so collaborators on the same board land on the same pod, **or**
-  - move per-board ordering/state into a shared store (Redis or the database) so any pod can serve any board.
-- This is an explicit future decision; do not assume it is solved until documented in an ADR.
-- If you run SQLite on a PVC, use `ReadWriteOncePod` (or `strategy: Recreate`) to prevent two pods opening the same database file.
+- **Single-instance (default, no broker):** leave `MORI_REDIS_URL` unset. In-memory
+  rooms, presence, and fanout run in one process; SQLite or Postgres both work.
+  Run one replica.
+- **Multi-replica (distributed mode):** set `MORI_REDIS_URL` to Redis or Valkey
+  (`redis://` or `rediss://`; private network/TLS/auth recommended) and use
+  PostgreSQL. Any pod can serve any board; **sticky sessions are not required**.
+  - PostgreSQL serializes edits per board (`SELECT ... FOR UPDATE`) and writes
+    snapshot + revision + audit atomically.
+  - Redis/Valkey fans out `APPLY`, `PRESENCE`, `CURSOR`, and `board_deleted`
+    events and stores presence entries with TTLs.
+  - Each active board periodically reconciles against `boards.revision`; gaps or
+    lost events close local sockets for snapshot resync.
+  - Redis/Valkey command or subscriber loss is **fail-closed**: `/readyz` returns
+    503, new `/ws` upgrades are rejected, and local sockets close for reconnect;
+    the server never falls back to local-only fanout. Recovery is automatic.
+- Startup rejects `MORI_REDIS_URL` with SQLite. If you run SQLite on a PVC, use
+  `ReadWriteOncePod` (or `strategy: Recreate`) to prevent two pods opening the
+  same database file.
+- **Rolling updates:** run at least two replicas with RollingUpdate
+  `maxUnavailable: 0`, `maxSurge: 1`, and a PodDisruptionBudget (e.g.
+  `minAvailable: 1`). On SIGTERM the pod sets `draining` (readiness 503 and new
+  `/ws` rejections), waits `MORI_DRAIN_DELAY_SECS` (default 5) for endpoint
+  removal, then closes existing sockets (normal reconnectable close) and exits
+  with `MORI_SHUTDOWN_GRACE_SECS` (default 5) as an upper bound. Set
+  `terminationGracePeriodSeconds` comfortably above
+  `drain delay + shutdown grace + Slack` (e.g. 30s). Clients reconnect with
+  backoff to healthy pods, receive a fresh `WELCOME` snapshot, and replay outbox
+  edits; committed edits are never lost by the drain.
+- **Readiness/liveness:** `/healthz` is process liveness; `/readyz` requires
+  storage health, healthy hub (Redis command + subscriber in distributed mode),
+  and not draining. `MORI_RECONCILE_SECS` (default 30) bounds reconciliation;
+  `MORI_REDIS_PRESENCE_TTL_SECS` (75), `MORI_REDIS_GAP_TIMEOUT_MS` (2000), and
+  `MORI_REDIS_COMMAND_TIMEOUT_MS` (2000) are optional tuning values.
+- **Database migrations:** still run `/app/mori migrate` as a pre-deploy Job
+  before rolling pods; use expand→migrate→contract so old/new pods coexist.
 
 ## Configuration
 
@@ -79,7 +108,10 @@ Runtime configuration should come from environment variables (natural fit for Ku
 | `MORI_OIDC_CLIENT_ID` / `MORI_OIDC_CLIENT_SECRET` | OIDC client credentials |
 | `MORI_OIDC_ISSUER_URL` | OIDC provider issuer (discovery) |
 | `MORI_PUBLIC_URL` | Public base URL (for redirects/cookies) |
-| `MORI_DATABASE_URL` | Durable store connection string (`postgres://…` or `sqlite://…`) |
+| `MORI_DATABASE_URL` | Durable store connection string (`postgres://…` or `sqlite://…`; distributed mode requires PostgreSQL) |
+| `MORI_REDIS_URL` | Optional Redis/Valkey URL enabling multi-replica fanout (`redis://` or `rediss://`) |
+| `MORI_DRAIN_DELAY_SECS` / `MORI_RECONCILE_SECS` / `MORI_SHUTDOWN_GRACE_SECS` | Drain wait before closing sockets (`5`), board reconciliation interval (`30`), graceful-shutdown upper bound (`5`) |
+| `MORI_REDIS_PRESENCE_TTL_SECS` / `MORI_REDIS_GAP_TIMEOUT_MS` / `MORI_REDIS_COMMAND_TIMEOUT_MS` | Presence TTL (`75`), unresolved seq gap timeout (`2000`), Redis command timeout (`2000`) |
 | `MORI_SESSION_SECRET` | Secret for signing session cookies and invite tokens |
 | `MORI_AUTH_MODE` | `oidc` in production (`dev` is refused when `MORI_ENV=production`) |
 | `MORI_ENV` | Set to `production` to guard against dev auth |

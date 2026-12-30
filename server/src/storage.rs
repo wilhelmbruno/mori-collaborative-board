@@ -13,7 +13,9 @@ use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
 use sqlx::{Row, SqlitePool};
 use uuid::Uuid;
 
+use crate::edits::{CommittedEdit, EditActor};
 use crate::model::{Board, Element, Group};
+use crate::protocol::Edit;
 
 #[derive(Debug, thiserror::Error)]
 pub enum StorageError {
@@ -25,6 +27,8 @@ pub enum StorageError {
     Migrate(#[from] sqlx::migrate::MigrateError),
     #[error("database has pending migrations: {0:?}; run `mori-server migrate` first")]
     PendingMigrations(Vec<i64>),
+    #[error("{0}")]
+    Unsupported(String),
 }
 
 /// A user identity, keyed by the stable `(issuer, subject)` pair from OIDC.
@@ -131,6 +135,19 @@ pub trait Storage: Send + Sync {
 
     /// Persist the board body at the given revision.
     async fn save_board(&self, board: &Board, revision: i64) -> Result<(), StorageError>;
+
+    /// Apply an edit under an exclusive board-row lock, persist snapshot +
+    /// revision + audit atomically, and return the committed board/revision.
+    /// Returns `None` if the board no longer exists. Distributed mode only.
+    async fn commit_edit(
+        &self,
+        board_id: Uuid,
+        edit: &Edit,
+        actor: &EditActor,
+    ) -> Result<Option<CommittedEdit>, StorageError>;
+
+    /// Current revision for a board, or `None` if it no longer exists.
+    async fn board_revision(&self, board_id: Uuid) -> Result<Option<i64>, StorageError>;
 
     /// Persist the board and its audit row in one transaction when the backend
     /// supports it, so a durable edit always has an attributable log entry.
@@ -386,6 +403,25 @@ impl Storage for SqliteStorage {
             .execute(&self.pool)
             .await?;
         Ok(())
+    }
+
+    async fn commit_edit(
+        &self,
+        _board_id: Uuid,
+        _edit: &Edit,
+        _actor: &EditActor,
+    ) -> Result<Option<CommittedEdit>, StorageError> {
+        Err(StorageError::Unsupported(
+            "distributed edits require PostgreSQL".to_string(),
+        ))
+    }
+
+    async fn board_revision(&self, board_id: Uuid) -> Result<Option<i64>, StorageError> {
+        let row = sqlx::query("SELECT revision FROM boards WHERE id = ?")
+            .bind(board_id.to_string())
+            .fetch_optional(&self.pool)
+            .await?;
+        Ok(row.map(|row| row.get("revision")))
     }
 
     async fn save_board_with_audit(
@@ -889,6 +925,35 @@ mod tests {
             .unwrap();
 
         assert!(storage.find_api_token("hash-old").await.unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn sqlite_distributed_edits_are_unsupported_but_revisions_work() {
+        use crate::edits::EditActor;
+        use crate::protocol::Edit;
+
+        let storage = SqliteStorage::in_memory().await.unwrap();
+        let user = dev_user(&storage).await;
+        let board = storage.create_board(user, "SQLite local").await.unwrap();
+        assert_eq!(storage.board_revision(board.id).await.unwrap(), Some(0));
+        assert_eq!(storage.board_revision(Uuid::new_v4()).await.unwrap(), None);
+
+        let actor = EditActor {
+            user_id: user,
+            token_id: None,
+            origin: "user".to_string(),
+        };
+        let err = storage
+            .commit_edit(
+                board.id,
+                &Edit::DeleteElement {
+                    id: "missing".to_string(),
+                },
+                &actor,
+            )
+            .await
+            .unwrap_err();
+        assert!(matches!(err, StorageError::Unsupported(_)));
     }
 
     #[tokio::test]

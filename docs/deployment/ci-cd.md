@@ -74,6 +74,7 @@ thin adapter around it. CI installs the pinned toolchains (`rust-toolchain.toml`
 | `make image-smoke` | Start the built image, check health + a REST/WS round trip (`scripts/image-smoke.mjs`) | implemented |
 | `make a11y` | `axe` + keyboard/contrast checks via Playwright (`client/e2e/a11y.spec.ts`) | implemented |
 | `make audit` | `cargo audit` + `npm audit --audit-level=high` + license allowlist (`scripts/audit.sh`) | implemented |
+| `make fanout-e2e` | Two-replica PostgreSQL + Redis/Valkey fanout e2e (`scripts/fanout-e2e.mjs`; requires `MORI_TEST_POSTGRES_URL` / `MORI_TEST_REDIS_URL`) | implemented |
 | `make publish` | Tag and push `IMAGE` to `IMAGE_REPO` for each tag in `TAGS` (`scripts/publish-tags.mjs`) | implemented |
 | `make sign` | cosign sign + attest the image | **planned** |
 | `make deploy-acc` | Update the acc overlay digest and commit | **planned** |

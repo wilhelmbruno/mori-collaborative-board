@@ -24,7 +24,7 @@ IMAGE ?= mori:$(VERSION)
 export IMAGE
 
 .DEFAULT_GOAL := help
-.PHONY: help install browsers fmt fmt-check lint typecheck build test migrate e2e verify a11y audit image image-smoke publish scan sbom clean
+.PHONY: help install browsers fmt fmt-check lint typecheck build test migrate e2e verify a11y audit fanout-e2e image image-smoke publish scan sbom clean
 
 help:
 	@printf '%s\n' \
@@ -40,6 +40,7 @@ help:
 	  'make e2e            Build, then run every end-to-end suite' \
 	  'make a11y           Accessibility checks (axe + keyboard/contrast; builds first)' \
 	  'make verify         fmt-check + lint + test + e2e (the PR gate)' \
+	  'make fanout-e2e     Multi-replica Redis/Valkey e2e (needs MORI_TEST_* URLs)' \
 	  'make audit          Dependency advisories and license checks (needs cargo-audit)' \
 	  'make image          Build the image (VERSION=dev by default)' \
 	  'make image-smoke    Smoke-test the built image (needs Docker; IMAGE=…)' \
@@ -91,6 +92,11 @@ e2e: build
 
 a11y: build
 	cd $(CLIENT_DIR) && npx playwright test e2e/a11y.spec.ts
+
+fanout-e2e: build
+	@test -n "$$MORI_TEST_POSTGRES_URL" || { echo 'MORI_TEST_POSTGRES_URL is required' >&2; exit 1; }
+	@test -n "$$MORI_TEST_REDIS_URL" || { echo 'MORI_TEST_REDIS_URL is required' >&2; exit 1; }
+	node scripts/fanout-e2e.mjs
 
 verify: fmt-check lint test e2e
 

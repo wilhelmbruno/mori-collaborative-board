@@ -14,6 +14,7 @@ features a minor bump, and fixes a patch release.
 
 ### Added
 
+- **Optional multi-replica Redis/Valkey fanout.** Setting `MORI_REDIS_URL` enables distributed mode (PostgreSQL required): edits serialize through row-locked Postgres transactions, while Redis/Valkey carries APPLY/presence/cursor/board-delete fanout, TTL presence, and fail-closed health signalling across replicas. Unset keeps the zero-broker single-instance path. Includes grace-period reconciliation, rolling drain/readiness (`MORI_DRAIN_DELAY_SECS`, `MORI_SHUTDOWN_GRACE_SECS`, `MORI_RECONCILE_SECS`), and a two-pod `make fanout-e2e` integration suite.
 - **Client-local zoom.** A bounded camera (25%–100%) zooms around the pointer via
   **Ctrl/Cmd+wheel** (trackpad pinch), Safari `gesture*` events, and two-finger
   touch pinch; a toolbar zoom group (−, percentage, +) and **Fit drawing** (`0`
@@ -37,6 +38,7 @@ features a minor bump, and fixes a patch release.
 
 ### Changed
 
+- **Rolling-shutdown drain.** SIGTERM now marks `/readyz` unhealthy and rejects new WebSocket upgrades during `MORI_DRAIN_DELAY_SECS` before closing existing sockets and stopping; graceful shutdown is bounded by `MORI_SHUTDOWN_GRACE_SECS`.
 - **Suggest-first MCP guidance.** Draw-mode instructions, `mcp/README.md` and
   `docs/architecture/agent-integration.md` now describe the workshop flow: read
   the board, propose categories/buckets as text with no mutations, and apply

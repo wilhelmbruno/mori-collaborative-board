@@ -87,8 +87,8 @@ Two kinds of state with different requirements:
 ### Real-time editing
 
 1. A client applies a local edit immediately (optimistic) and sends a compact edit message over the WebSocket.
-2. The server validates the message, applies authority/ordering rules, persists, and rebroadcasts to other connected collaborators on that board.
-3. Clients reconcile against the server's authoritative echo.
+2. The server validates the message, applies authority/ordering rules, persists, and rebroadcasts to other connected collaborators on that board. In distributed mode, PostgreSQL row-locks the board for ordering and Redis/Valkey carries the committed APPLY/presence/cursor fanout across replicas.
+3. Clients reconcile against the server's authoritative echo; distributed pods also reconcile active boards against PostgreSQL revision and fail closed if broker health is lost.
 
 ### Collaboration / invitation
 
@@ -121,5 +121,5 @@ Two kinds of state with different requirements:
 
 ## Resolved decisions
 
-- **Message ordering:** per-board single-writer serialization — one authoritative ordered edit stream per board (`rooms.rs`, `protocol.md`).
+- **Message ordering:** per-board single-writer serialization — one authoritative ordered edit stream per board. Local single-instance mode serializes in-memory (`rooms.rs`); distributed mode (`MORI_REDIS_URL`, ADR-0014) serializes via PostgreSQL row locks and fans committed edits through Redis/Valkey pub/sub plus periodic revision reconciliation.
 - **Undo/redo scope:** client-side and per user, replayed through the authoritative edit path (ADR-0010).
