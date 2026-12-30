@@ -69,6 +69,7 @@ services:
       MORI_AGENT_EDITS_PER_SEC: ${MORI_AGENT_EDITS_PER_SEC:-20}
       MORI_AGENT_EDIT_BURST: ${MORI_AGENT_EDIT_BURST:-40}
       MORI_AUDIT_RETENTION_DAYS: ${MORI_AUDIT_RETENTION_DAYS:-90}
+      MORI_LOG_FORMAT: ${MORI_LOG_FORMAT:-text}
       RUST_LOG: ${RUST_LOG:-info,mori_server=debug,sqlx=warn}
     depends_on:
       postgres:

@@ -19,14 +19,46 @@ use mori_server::storage::{SqliteStorage, Storage, User};
 /// Default fixed identity for the dev auth mode.
 const DEFAULT_DEV_USER: &str = "00000000-0000-0000-0000-000000000001";
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum LogFormat {
+    Text,
+    Json,
+}
+
+fn parse_log_format(value: Option<&str>) -> Result<LogFormat, String> {
+    match value
+        .map(str::trim)
+        .filter(|raw| !raw.is_empty())
+        .unwrap_or("text")
+        .to_ascii_lowercase()
+        .as_str()
+    {
+        "text" => Ok(LogFormat::Text),
+        "json" => Ok(LogFormat::Json),
+        other => Err(format!(
+            "unknown MORI_LOG_FORMAT '{other}' (expected 'text' or 'json')"
+        )),
+    }
+}
+
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    tracing_subscriber::fmt()
-        .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| "info,mori_server=debug".into()),
-        )
-        .init();
+    let log_format = match parse_log_format(env::var("MORI_LOG_FORMAT").ok().as_deref()) {
+        Ok(format) => format,
+        Err(err) => {
+            eprintln!("{err}");
+            std::process::exit(2);
+        }
+    };
+    let env_filter = tracing_subscriber::EnvFilter::try_from_default_env()
+        .unwrap_or_else(|_| "info,mori_server=debug".into());
+    match log_format {
+        LogFormat::Text => tracing_subscriber::fmt().with_env_filter(env_filter).init(),
+        LogFormat::Json => tracing_subscriber::fmt()
+            .json()
+            .with_env_filter(env_filter)
+            .init(),
+    }
 
     let database_url =
         env::var("MORI_DATABASE_URL").unwrap_or_else(|_| "sqlite://mori.db".to_string());
@@ -383,6 +415,15 @@ fn invite_signer() -> SessionSigner {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn log_format_defaults_to_text_and_accepts_json() {
+        assert_eq!(parse_log_format(None), Ok(LogFormat::Text));
+        assert_eq!(parse_log_format(Some("")), Ok(LogFormat::Text));
+        assert_eq!(parse_log_format(Some("text")), Ok(LogFormat::Text));
+        assert_eq!(parse_log_format(Some("JSON")), Ok(LogFormat::Json));
+        assert!(parse_log_format(Some("yaml")).is_err());
+    }
 
     #[test]
     fn distributed_mode_requires_postgres() {

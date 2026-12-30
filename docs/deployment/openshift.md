@@ -110,6 +110,7 @@ Runtime configuration should come from environment variables (natural fit for Ku
 | `MORI_PUBLIC_URL` | Public base URL (for redirects/cookies) |
 | `MORI_DATABASE_URL` | Durable store connection string (`postgres://…` or `sqlite://…`; distributed mode requires PostgreSQL) |
 | `MORI_REDIS_URL` | Optional Redis/Valkey URL enabling multi-replica fanout (`redis://` or `rediss://`) |
+| `MORI_LOG_FORMAT` | `text` (default) or `json` for structured stdout logs |
 | `MORI_DRAIN_DELAY_SECS` / `MORI_RECONCILE_SECS` / `MORI_SHUTDOWN_GRACE_SECS` | Drain wait before closing sockets (`5`), board reconciliation interval (`30`), graceful-shutdown upper bound (`5`) |
 | `MORI_REDIS_PRESENCE_TTL_SECS` / `MORI_REDIS_GAP_TIMEOUT_MS` / `MORI_REDIS_COMMAND_TIMEOUT_MS` | Presence TTL (`75`), unresolved seq gap timeout (`2000`), Redis command timeout (`2000`) |
 | `MORI_SESSION_SECRET` | Secret for signing session cookies and invite tokens |
@@ -152,5 +153,5 @@ API 404s, explicit migrations, audit logging and API-token rate limiting.
 
 ## Observability
 
-- Emit structured logs (JSON) to stdout so OpenShift logging can capture them.
-- Expose Prometheus-style metrics (HTTP/WS connection counts, active sessions, message throughput) for the ~20-session baseline.
+- Emit structured logs (JSON) to stdout so OpenShift logging can capture them: set `MORI_LOG_FORMAT=json` (default is human-readable `text`).
+- Prometheus-style metrics (HTTP/WS connection counts, active sessions, message throughput) are deferred and tracked in [`BACKLOG.md`](../../BACKLOG.md).
