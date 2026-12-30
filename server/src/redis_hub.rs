@@ -654,7 +654,14 @@ impl BoardHub for RedisBoardHub {
             let Some(stored) = self.storage.get_board(board_id, user_id).await? else {
                 return Ok(None);
             };
-            if !self.is_healthy() || !self.rooms.lock().await.contains_key(&board_id) {
+            let room_still_registered = self
+                .rooms
+                .lock()
+                .await
+                .get(&board_id)
+                .map(|current| Arc::ptr_eq(current, &room))
+                .unwrap_or(false);
+            if !self.is_healthy() || !room_still_registered {
                 return Err(HubError::Unavailable(
                     "fanout state changed during join".into(),
                 ));
