@@ -1,7 +1,9 @@
 //! Binary entrypoint.
 
 use std::env;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::time::Duration;
 
 use tokio::net::TcpListener;
 use uuid::Uuid;
@@ -11,6 +13,7 @@ use mori_server::auth::{discover, AuthConfig, AuthMode, OidcConfig, SessionSigne
 use mori_server::hub::{BoardHub, LocalBoardHub};
 use mori_server::limits::{AgentLimits, AgentRateLimiter};
 use mori_server::pg_storage::PostgresStorage;
+use mori_server::redis_hub::{redact_redis_url, RedisBoardHub, RedisHubConfig};
 use mori_server::storage::{SqliteStorage, Storage, User};
 
 /// Default fixed identity for the dev auth mode.
@@ -183,10 +186,58 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             .await?;
     }
 
-    let hub: Arc<dyn BoardHub> = Arc::new(LocalBoardHub::new(storage.clone()));
+    let redis_url = env::var("MORI_REDIS_URL")
+        .ok()
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty());
+    if let Err(message) = validate_distributed_mode(&database_url, redis_url.as_deref()) {
+        eprintln!("configuration error: {message}");
+        std::process::exit(2);
+    }
+
+    let hub: Arc<dyn BoardHub> = if let Some(redis_url) = redis_url {
+        let mut config = RedisHubConfig::new(redis_url.clone());
+        config.reconcile_interval =
+            parse_secs(env::var("MORI_RECONCILE_SECS").ok().as_deref(), 30, 1);
+        config.presence_ttl = parse_secs(
+            env::var("MORI_REDIS_PRESENCE_TTL_SECS").ok().as_deref(),
+            75,
+            1,
+        );
+        config.gap_timeout = parse_millis(
+            env::var("MORI_REDIS_GAP_TIMEOUT_MS").ok().as_deref(),
+            2000,
+            1,
+        );
+        config.command_timeout = parse_millis(
+            env::var("MORI_REDIS_COMMAND_TIMEOUT_MS").ok().as_deref(),
+            2000,
+            1,
+        );
+        match RedisBoardHub::connect(storage.clone(), config).await {
+            Ok(hub) => {
+                tracing::info!(
+                    redis = %redact_redis_url(&redis_url),
+                    "distributed Redis/Valkey fanout enabled"
+                );
+                hub as Arc<dyn BoardHub>
+            }
+            Err(err) => {
+                eprintln!("Redis/Valkey fanout connection failed: {err}");
+                return Err(err.into());
+            }
+        }
+    } else {
+        tracing::info!("local in-memory fanout enabled (single replica)");
+        Arc::new(LocalBoardHub::new(storage.clone())) as Arc<dyn BoardHub>
+    };
+
+    let drain_delay = parse_secs(env::var("MORI_DRAIN_DELAY_SECS").ok().as_deref(), 5, 0);
+    let draining = Arc::new(AtomicBool::new(false));
     let state = Arc::new(AppState {
         storage,
         hub,
+        draining: draining.clone(),
         auth: AuthConfig {
             mode: auth_mode,
             default_user_id,
@@ -206,13 +257,45 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     tracing::info!(%bind, "mori server listening");
 
     axum::serve(listener, app)
-        .with_graceful_shutdown(shutdown_signal(shutdown_tx))
+        .with_graceful_shutdown(shutdown_signal(shutdown_tx, draining, drain_delay))
         .await?;
     Ok(())
 }
 
-/// Wait for SIGINT/SIGTERM, then notify open WebSockets to close.
-async fn shutdown_signal(shutdown: tokio::sync::watch::Sender<bool>) {
+/// Validate that Redis/Valkey distributed mode is paired with PostgreSQL.
+fn validate_distributed_mode(database_url: &str, redis_url: Option<&str>) -> Result<(), String> {
+    if redis_url.is_some() && !is_postgres(database_url) {
+        return Err(
+            "MORI_REDIS_URL requires PostgreSQL (MORI_DATABASE_URL must start with postgres:// or postgresql://)"
+                .to_string(),
+        );
+    }
+    Ok(())
+}
+
+fn parse_secs(value: Option<&str>, default: u64, min: u64) -> Duration {
+    let secs = value
+        .and_then(|raw| raw.trim().parse::<u64>().ok())
+        .filter(|secs| *secs >= min)
+        .unwrap_or(default);
+    Duration::from_secs(secs)
+}
+
+fn parse_millis(value: Option<&str>, default: u64, min: u64) -> Duration {
+    let millis = value
+        .and_then(|raw| raw.trim().parse::<u64>().ok())
+        .filter(|millis| *millis >= min)
+        .unwrap_or(default);
+    Duration::from_millis(millis)
+}
+
+/// Wait for SIGINT/SIGTERM, mark the pod draining, allow endpoint removal,
+/// then notify open WebSockets to close.
+async fn shutdown_signal(
+    shutdown: tokio::sync::watch::Sender<bool>,
+    draining: Arc<AtomicBool>,
+    drain_delay: Duration,
+) {
     let ctrl_c = async {
         let _ = tokio::signal::ctrl_c().await;
     };
@@ -235,7 +318,14 @@ async fn shutdown_signal(shutdown: tokio::sync::watch::Sender<bool>) {
         _ = terminate => {}
     }
 
-    tracing::info!("shutdown signal received; draining connections");
+    draining.store(true, Ordering::SeqCst);
+    tracing::info!(
+        drain_secs = drain_delay.as_secs(),
+        "shutdown signal received; draining"
+    );
+    if !drain_delay.is_zero() {
+        tokio::time::sleep(drain_delay).await;
+    }
     let _ = shutdown.send(true);
 }
 
@@ -269,4 +359,35 @@ fn invite_signer() -> SessionSigner {
         }
     };
     SessionSigner::new(&format!("{secret}:mori-invite"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn distributed_mode_requires_postgres() {
+        assert!(validate_distributed_mode("sqlite://mori.db", None).is_ok());
+        assert!(validate_distributed_mode("sqlite://mori.db", Some("redis://localhost")).is_err());
+        assert!(
+            validate_distributed_mode("postgres://localhost/mori", Some("redis://localhost"))
+                .is_ok()
+        );
+        assert!(
+            validate_distributed_mode("postgresql://localhost/mori", Some("rediss://x")).is_ok()
+        );
+    }
+
+    #[test]
+    fn duration_parsers_use_defaults_and_allow_zero_drain() {
+        assert_eq!(parse_secs(None, 30, 1), Duration::from_secs(30));
+        assert_eq!(parse_secs(Some("12"), 30, 1), Duration::from_secs(12));
+        assert_eq!(parse_secs(Some("bogus"), 30, 1), Duration::from_secs(30));
+        assert_eq!(parse_secs(Some("0"), 5, 0), Duration::from_secs(0));
+        assert_eq!(parse_secs(Some("0"), 30, 1), Duration::from_secs(30));
+        assert_eq!(
+            parse_millis(Some("250"), 2000, 1),
+            Duration::from_millis(250)
+        );
+    }
 }

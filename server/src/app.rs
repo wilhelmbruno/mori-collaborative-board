@@ -1,6 +1,7 @@
 //! HTTP application: REST bootstrap endpoints, WebSocket upgrade, and static
 //! file serving.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use axum::extract::ws::WebSocketUpgrade;
@@ -33,6 +34,9 @@ use crate::ws;
 pub struct AppState {
     pub storage: Arc<dyn Storage>,
     pub hub: Arc<dyn BoardHub>,
+    /// Set on SIGTERM: readiness fails and new WebSocket upgrades are refused
+    /// while existing connections drain.
+    pub draining: Arc<AtomicBool>,
     pub auth: AuthConfig,
     /// Present when `MORI_AUTH_MODE=oidc`; provider discovered at startup.
     pub oidc: Option<Arc<OidcProvider>>,
@@ -122,14 +126,35 @@ async fn healthz() -> &'static str {
     "ok"
 }
 
-async fn readyz(State(state): State<Arc<AppState>>) -> StatusCode {
-    match state.storage.health().await {
-        Ok(()) => StatusCode::OK,
-        Err(err) => {
-            tracing::warn!(error = %err, "readiness check failed");
-            StatusCode::SERVICE_UNAVAILABLE
-        }
+fn readiness_status(draining: bool, storage_ok: bool, hub_ok: bool) -> StatusCode {
+    if draining || !storage_ok || !hub_ok {
+        StatusCode::SERVICE_UNAVAILABLE
+    } else {
+        StatusCode::OK
     }
+}
+
+async fn readyz(State(state): State<Arc<AppState>>) -> StatusCode {
+    let draining = state.draining.load(Ordering::SeqCst);
+    if draining {
+        tracing::debug!("readiness check while draining");
+        return StatusCode::SERVICE_UNAVAILABLE;
+    }
+    let storage_ok = match state.storage.health().await {
+        Ok(()) => true,
+        Err(err) => {
+            tracing::warn!(error = %err, "readiness storage check failed");
+            false
+        }
+    };
+    let hub_ok = match state.hub.health().await {
+        Ok(()) => true,
+        Err(err) => {
+            tracing::warn!(error = %err, "readiness hub check failed");
+            false
+        }
+    };
+    readiness_status(false, storage_ok, hub_ok)
 }
 
 async fn not_found() -> (StatusCode, &'static str) {
@@ -640,6 +665,35 @@ async fn ws_handler(
     if let Err((status, message)) = ensure_board_scope(&principal, board_id) {
         return (status, message).into_response();
     }
+    if state.draining.load(Ordering::SeqCst) {
+        return (StatusCode::SERVICE_UNAVAILABLE, "server is draining").into_response();
+    }
+    if let Err(err) = state.hub.health().await {
+        tracing::warn!(error = %err, "refusing WebSocket while board hub is unhealthy");
+        return (StatusCode::SERVICE_UNAVAILABLE, "board hub unavailable").into_response();
+    }
     let shutdown = state.shutdown.subscribe();
     ws.on_upgrade(move |socket| ws::handle_socket(socket, board_id, principal, state, shutdown))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn readiness_requires_storage_hub_and_not_draining() {
+        assert_eq!(readiness_status(false, true, true), StatusCode::OK);
+        assert_eq!(
+            readiness_status(true, true, true),
+            StatusCode::SERVICE_UNAVAILABLE
+        );
+        assert_eq!(
+            readiness_status(false, false, true),
+            StatusCode::SERVICE_UNAVAILABLE
+        );
+        assert_eq!(
+            readiness_status(false, true, false),
+            StatusCode::SERVICE_UNAVAILABLE
+        );
+    }
 }
