@@ -109,6 +109,10 @@ features are generic canvas and MCP capabilities, not a special workshop mode.
   - **Connector endpoints:** existing element/anchor attachment wins when the
     endpoint is over a target; magnetic grid applies only to a free endpoint
     near a grid line.
+  - **Shift constraints win:** when Shift is held for an existing constraint
+    (45° move, square/circle draw, 45° line, aspect-ratio resize), magnetic
+    grid snapping is skipped for that step so snapping cannot break the
+    constraint; releasing Shift re-enables magnetic snapping on the next move.
   - **Rotation** keeps its existing Shift 15° snap; no grid snapping.
 - **Visual density:** draw grid lines at `GRID_SIZE` when their screen spacing
   is at least ~8 px; at lower zoom draw every 4th line (`80` board units) so
@@ -130,27 +134,43 @@ made of ordinary rectangles + header text, with no special app behaviour.
   labelled areas; used for group sections or categorisation buckets):
   - Input: `boardId` and one or more regions with `label`, `x`, `y`, `width`,
     `height`, optional styling/colour. It creates a background rectangle (box)
-    and a standalone header text element near the top edge, assigns a shared
-    `groupId` so the box + header move together, and returns stable ids
-    (`rectangleId`, `headerId`, `groupId`, bounds/label).
+    and a standalone header text element just above the box's top-left edge,
+    assigns a shared `groupId` so the box + header move together, and returns
+    stable ids (`rectangleId`, `headerId`, `groupId`, box bounds/label).
+  - **Z-order:** each region call is one batch that upserts the box + header
+    (with the header above the box) and then moves both to the back of the
+    board (`reorder` back, keeping box before header). Existing notes/content
+    therefore stay above newly created buckets and remain selectable; headers
+    stay visible above their boxes.
+  - **Region metadata:** both box and header carry `meta.regionId` and
+    `meta.regionLabel`. This is adapter metadata only — no app behaviour and no
+    automatic membership for other elements.
   - One batch edit per call (one revision, one undo step). Ordinary elements
     can be freely placed inside/over the region; no notes are linked to it.
   - It is not post-it specific; any element can be used alongside/in regions.
 - **Reading and suggestions:** use/extend the existing read-only `get_board`
-  (summary/full JSON/resource) as the source for category analysis. Ensure the
-  summary gives agents enough to reason over all board items (id, type,
-  label/text, bounds, group/region context) without special-casing post-its.
+  (summary/full JSON/resource) as the source for category analysis. Extend the
+  summary with the region metadata fields (`regionId`/`regionLabel`) when
+  present, alongside the existing id/type/label/bounds/groupId fields; agents
+  infer which content lies inside a region from bounds, because membership is
+  not linked. This works for all element types, not just post-its.
   The agent's **suggest-first** output is a text proposal (categories, bucket
   headers, element ids/assignments, optional suggested positions) and performs
   no mutations. Mutation tools are called only after the facilitator explicitly
   asks to apply the proposal.
-- **Applying on request:** add a generic draw-mode `arrange_elements` tool to
-  place a list of element ids in a compact grid/rows at a target position
-  (`x`, `y`, optional columns/gaps) using each element's bounds, in one batch
-  edit with connector reflow, returning final positions/bounds. Existing
-  `move_element`/`update_element` remain available for individual touch-ups.
-  The agent can create category buckets with `create_regions` and pack the
-  assigned elements into the chosen region with `arrange_elements`.
+- **Applying on request:** add a generic draw-mode `arrange_elements` tool:
+  - Input: `boardId`, `ids` (placement order is the order given), `x`/`y`
+    (top-left of the whole packed block), optional `columns` (default
+    `ceil(sqrt(n))`), and optional `gapX`/`gapY` (default `20` board units).
+  - Layout: uniform cells sized to the largest selected element's width and
+    height, filled row-major left-to-right/top-to-bottom; each element is
+    top-left aligned in its cell. Returns each placed element's final `x`/`y`
+    and the overall bounds. The agent computes `columns` to fit a region (or
+    passes an explicit count); no region id is needed.
+  - It is one batch edit with connector reflow, returning final
+    positions/bounds. Existing `move_element`/`update_element` remain available
+    for individual touch-ups. The agent can create category buckets with
+    `create_regions` and pack assigned elements with `arrange_elements`.
 - **Agent guidance/docs:** update the draw-mode MCP instructions/README and
   `docs/architecture/agent-integration.md` to describe the suggest-first
   workshop workflow: read board → propose categories/buckets → wait for
@@ -171,6 +191,17 @@ made of ordinary rectangles + header text, with no special app behaviour.
 - Update README highlights, `docs/architecture/client-technology.md`,
   `docs/architecture/agent-integration.md`, `mcp/README.md`, and CHANGELOG
   (`[Unreleased]`).
+
+## Calls made during builder review
+
+- Region boxes/headers are inserted at the back of z-order (box then header)
+  so buckets never cover existing notes; region identity uses `meta.regionId` /
+  `meta.regionLabel`, with no computed containment or membership.
+- `arrange_elements` uses a uniform-cell grid anchored at the block's top-left,
+  with explicit `columns`/gaps and a deterministic default column count; the
+  caller computes fitting columns from region bounds.
+- When Shift is held for an existing constraint, magnetic snapping is skipped
+  for that step so the constraint is never broken.
 
 ## What is left to the builder
 
