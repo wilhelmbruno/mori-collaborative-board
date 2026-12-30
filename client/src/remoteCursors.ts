@@ -4,10 +4,12 @@
  * Cursor updates arrive up to ~20 Hz per peer, so we avoid re-rendering the
  * canvas (or React) for them: each connection owns one absolutely-positioned
  * element whose transform is updated in place. Cursors are stored in board
- * coordinates; a world wrapper applies the local camera offset.
+ * coordinates and mapped through the canvas camera (pan offset + zoom) so they
+ * land where the peer is pointing while the pointer icon and label stay a
+ * constant screen size.
  */
 
-import type { Point } from './model/board';
+import type { Viewport } from './viewport';
 import type { CursorPresence } from './protocol';
 import type { CanvasTheme } from './theme/colors';
 import { userColor, userColorText } from './userColor';
@@ -20,6 +22,9 @@ interface Entry {
   path: SVGPathElement;
   label: HTMLDivElement;
   userId: string;
+  /** Last-known board-space cursor position. */
+  x: number;
+  y: number;
   lastSeen: number;
 }
 
@@ -28,6 +33,7 @@ export class RemoteCursors {
   private readonly world: HTMLDivElement;
   private readonly entries = new Map<string, Entry>();
   private appearance: CanvasTheme;
+  private viewport: Viewport = { x: 0, y: 0, zoom: 1 };
 
   constructor(appearance: CanvasTheme = 'light') {
     this.appearance = appearance;
@@ -35,7 +41,7 @@ export class RemoteCursors {
     this.container.className = 'pointer-events-none fixed inset-0 z-20 overflow-hidden';
     this.container.setAttribute('aria-hidden', 'true');
 
-    // Board-space layer; the hand tool changes its translation.
+    // Screen-space layer holding every cursor; positioned per-entry below.
     this.world = document.createElement('div');
     this.world.className = 'absolute left-0 top-0 will-change-transform';
     this.container.appendChild(this.world);
@@ -44,9 +50,10 @@ export class RemoteCursors {
     window.setInterval(() => this.prune(), 1000);
   }
 
-  /** Apply the canvas camera offset to every cursor at once. */
-  setOffset(offset: Point): void {
-    this.world.style.transform = `translate(${offset.x}px, ${offset.y}px)`;
+  /** Apply the canvas camera (pan offset + zoom) to every cursor at once. */
+  setViewport(viewport: Viewport): void {
+    this.viewport = { x: viewport.x, y: viewport.y, zoom: viewport.zoom };
+    for (const entry of this.entries.values()) this.position(entry);
   }
 
   /** Repaint existing cursors when the canvas appearance changes. */
@@ -69,13 +76,23 @@ export class RemoteCursors {
         path: created.path,
         label: created.label,
         userId: cursor.userId,
+        x: 0,
+        y: 0,
         lastSeen: 0,
       };
       this.entries.set(cursor.connectionId, entry);
     }
     entry.lastSeen = performance.now();
-    entry.el.style.transform = `translate(${cursor.x}px, ${cursor.y}px)`;
+    entry.x = cursor.x;
+    entry.y = cursor.y;
     entry.el.style.opacity = '1';
+    this.position(entry);
+  }
+
+  /** Place an entry at its board position in screen space (constant size). */
+  private position(entry: Entry): void {
+    const { x, y, zoom } = this.viewport;
+    entry.el.style.transform = `translate(${entry.x * zoom + x}px, ${entry.y * zoom + y}px)`;
   }
 
   /** Drop cursors for connections that left the presence roster. */

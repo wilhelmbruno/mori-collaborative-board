@@ -376,7 +376,7 @@ async function main(): Promise<void> {
       });
     },
     onToolChange: (tool) => tools.set(tool),
-    onViewportChange: (offset) => cursors.setOffset(offset),
+    onViewportChange: (viewport) => cursors.setViewport(viewport),
   });
 
   const applyEdit = (edit: Edit, reflow = true): void => {

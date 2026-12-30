@@ -19,6 +19,12 @@ import { isBuiltInTool } from './tools';
 import type { ToolContext, ToolExtension, ToolPointerEvent } from './extensions/api';
 import { getExtension, getToolExtension } from './extensions/registry';
 import {
+  clampZoom,
+  screenToBoard,
+  zoomAt,
+  type Viewport,
+} from './viewport';
+import {
   CANVAS_BACKGROUND,
   HANDLE_FILL,
   PREVIEW_STROKE,
@@ -502,8 +508,8 @@ export interface CanvasHandlers {
   onCursorMove?: (point: Point) => void;
   /** The canvas requests a different active tool (e.g. back to select after drawing). */
   onToolChange?: (tool: Tool) => void;
-  /** The hand tool panned the viewport by this board-space offset. */
-  onViewportChange?: (viewport: Point) => void;
+  /** The canvas camera (pan offset + zoom) changed. */
+  onViewportChange?: (viewport: Viewport) => void;
 }
 
 type Mode = 'idle' | 'draw' | 'move' | 'marquee' | 'resize' | 'rotate' | 'pan' | 'custom';
@@ -1025,8 +1031,8 @@ export class BoardCanvas {
   private board: Board = emptyBoard();
   private tool: Tool = 'rectangle';
   private mode: Mode = 'idle';
-  /** Screen-space translation of board coordinates (no zoom). */
-  private viewport: Point = { x: 0, y: 0 };
+  /** Screen-space camera: `screen = board * zoom + {x, y}`. */
+  private viewport: Viewport = { x: 0, y: 0, zoom: 1 };
   private panStart: Point | null = null;
   private panOrigin: Point = { x: 0, y: 0 };
   /** Non-null when the active tool is supplied by an extension. */
@@ -1089,6 +1095,17 @@ export class BoardCanvas {
   /** Whether the current rotate gesture changed anything worth persisting. */
   private rotateChanged = false;
 
+  /** Active touch points (identifier → screen point relative to the canvas). */
+  private activeTouches = new Map<number, Point>();
+  /** Two-finger pinch start state; non-null while a pinch is in progress. */
+  private pinchStart: {
+    startZoom: number;
+    startDistance: number;
+    startBoard: Point;
+  } | null = null;
+  /** Safari trackpad gesture start state; non-null while a gesture is active. */
+  private safariGesture: { startZoom: number; startScale: number } | null = null;
+
   constructor(private readonly handlers: CanvasHandlers) {
     this.canvas = document.createElement('canvas');
     this.canvas.style.cssText = 'display:block;width:100vw;height:100vh';
@@ -1112,6 +1129,22 @@ export class BoardCanvas {
     window.addEventListener('blur', this.onBlur);
     this.canvas.addEventListener('contextmenu', this.onContextMenu);
     this.canvas.addEventListener('dblclick', this.onDoubleClick);
+    // Tablet two-finger pinch: prevent the browser from panning/zooming the page.
+    this.canvas.style.touchAction = 'none';
+    this.canvas.addEventListener('touchstart', this.onTouchStart, { passive: false });
+    this.canvas.addEventListener('touchmove', this.onTouchMove, { passive: false });
+    this.canvas.addEventListener('touchend', this.onTouchEnd, { passive: false });
+    this.canvas.addEventListener('touchcancel', this.onTouchCancel, { passive: false });
+    // Mac Safari trackpad pinch (delivered as `gesture*` events, not ctrl-wheel).
+    this.canvas.addEventListener('gesturestart', this.onGestureStart as EventListener, {
+      passive: false,
+    });
+    this.canvas.addEventListener('gesturechange', this.onGestureChange as EventListener, {
+      passive: false,
+    });
+    this.canvas.addEventListener('gestureend', this.onGestureEnd as EventListener, {
+      passive: false,
+    });
   }
 
   setTool(tool: Tool): void {
@@ -1179,8 +1212,9 @@ export class BoardCanvas {
       ? {
           x: this.canvas.width / 2 - (bounds.x + bounds.width / 2),
           y: this.canvas.height / 2 - (bounds.y + bounds.height / 2),
+          zoom: 1,
         }
-      : { x: 0, y: 0 };
+      : { x: 0, y: 0, zoom: 1 };
     this.handlers.onViewportChange?.(this.viewport);
     this.render();
   }
@@ -1188,6 +1222,31 @@ export class BoardCanvas {
   /** Bounds of all elements, or null for an empty board (used by exports). */
   getContentBounds(): DragRect | null {
     return unionBounds(this.board.elements);
+  }
+
+  /** The current camera (pan offset + zoom). */
+  getViewport(): Viewport {
+    return { ...this.viewport };
+  }
+
+  /** Replace the camera, emit `onViewportChange`, and re-render. */
+  setViewport(viewport: Viewport): void {
+    this.viewport = { x: viewport.x, y: viewport.y, zoom: clampZoom(viewport.zoom) };
+    this.handlers.onViewportChange?.(this.viewport);
+    this.render();
+  }
+
+  /**
+   * Zoom by `factor` (a multiplier on the current zoom), anchored at a screen
+   * point (defaulting to the canvas centre) so the board point under it stays
+   * put. Emits `onViewportChange` and re-renders.
+   */
+  zoomBy(factor: number, screenAnchor?: Point): void {
+    const anchor = screenAnchor ?? {
+      x: this.canvas.width / 2,
+      y: this.canvas.height / 2,
+    };
+    this.setViewport(zoomAt(this.viewport, anchor, this.viewport.zoom * factor));
   }
 
   /**
@@ -1450,9 +1509,10 @@ export class BoardCanvas {
     const bounds = elementBounds(target);
     const rad = isRotatable(target) ? rotationRad(target) : 0;
     const centre = { x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2 };
+    const hit = ANCHOR_HIT / this.viewport.zoom;
     for (const anchor of anchorPositions(bounds)) {
       const position = rad === 0 ? anchor.position : rotatePoint(anchor.position, centre, rad);
-      if (distance(position, point) <= ANCHOR_HIT) return anchor.side;
+      if (distance(position, point) <= hit) return anchor.side;
     }
     return undefined;
   }
@@ -1480,7 +1540,10 @@ export class BoardCanvas {
 
     // Released on the outline (but not on a handle): pin the exact spot.
     const bounds = elementBounds(target);
-    const band = Math.min(EDGE_BAND, Math.min(bounds.width, bounds.height) / 4);
+    const band = Math.min(
+      EDGE_BAND / this.viewport.zoom,
+      Math.min(bounds.width, bounds.height) / 4,
+    );
     const edge = nearestBoundary(target, point);
     if (edge.distance <= band) {
       const binding: ConnectorBinding = {
@@ -1601,10 +1664,10 @@ export class BoardCanvas {
 
   private toPoint(event: MouseEvent): Point {
     const rect = this.canvas.getBoundingClientRect();
-    return {
-      x: event.clientX - rect.left - this.viewport.x,
-      y: event.clientY - rect.top - this.viewport.y,
-    };
+    return screenToBoard(this.viewport, {
+      x: event.clientX - rect.left,
+      y: event.clientY - rect.top,
+    });
   }
 
   private onKey = (event: KeyboardEvent): void => {
@@ -2023,6 +2086,10 @@ export class BoardCanvas {
     if (this.editing) this.render();
 
     const { fontSize, fontFamily, initial, wrap } = opts;
+    const zoom = this.viewport.zoom;
+    /** Map a board-space coordinate to a screen position. */
+    const screenX = (x: number) => x * zoom + this.viewport.x;
+    const screenY = (y: number) => y * zoom + this.viewport.y;
     const multiline = !!opts.multiline || !!wrap;
     const minWidth = 60;
     const initialLayout = wrap
@@ -2053,11 +2120,11 @@ export class BoardCanvas {
           )
         : Math.round(fontSize * 1.5) + 6;
 
-    let left = (opts.left ?? 0) + this.viewport.x;
-    let top = (opts.top ?? 0) + this.viewport.y;
+    let left = screenX(opts.left ?? 0);
+    let top = screenY(opts.top ?? 0);
     if (opts.center) {
-      left = opts.center.x + this.viewport.x - width / 2;
-      top = opts.center.y + this.viewport.y - height / 2;
+      left = screenX(opts.center.x) - (width * zoom) / 2;
+      top = screenY(opts.center.y) - (height * zoom) / 2;
     }
 
     const editor = document.createElement('textarea');
@@ -2067,9 +2134,9 @@ export class BoardCanvas {
     const editorBackground = CANVAS_BACKGROUND[this.canvasTheme];
     const editorFont = resolveDrawingFont(fontFamily);
     editor.style.cssText =
-      `position:fixed;left:${left}px;top:${top}px;width:${width}px;height:${height}px;` +
-      `font:${displaySize}px ${editorFont};color:${editorColor};text-align:${opts.align};` +
-      `background:${editorBackground};border:1px solid #3b82f6;border-radius:2px;padding:2px 4px;margin:0;` +
+      `position:fixed;left:${left}px;top:${top}px;width:${width * zoom}px;height:${height * zoom}px;` +
+      `font:${displaySize * zoom}px ${editorFont};color:${editorColor};text-align:${opts.align};` +
+      `background:${editorBackground};border:1px solid #3b82f6;border-radius:${2 * zoom}px;padding:${2 * zoom}px ${4 * zoom}px;margin:0;` +
       `outline:none;resize:none;overflow:hidden;line-height:${LABEL_LINE_HEIGHT};z-index:1000;box-sizing:border-box;` +
       (wrap ? 'white-space:pre-wrap;overflow-wrap:break-word;' : 'white-space:pre;');
     document.body.appendChild(editor);
@@ -2079,8 +2146,8 @@ export class BoardCanvas {
       if (!opts.rotation || Math.abs(opts.rotation.radians) < 1e-9) return;
       const leftNow = Number.parseFloat(editor.style.left);
       const topNow = Number.parseFloat(editor.style.top);
-      const originX = opts.rotation.origin.x + this.viewport.x;
-      const originY = opts.rotation.origin.y + this.viewport.y;
+      const originX = screenX(opts.rotation.origin.x);
+      const originY = screenY(opts.rotation.origin.y);
       editor.style.transformOrigin = `${originX - leftNow}px ${originY - topNow}px`;
       editor.style.transform = `rotate(${opts.rotation.radians}rad)`;
     };
@@ -2088,8 +2155,8 @@ export class BoardCanvas {
 
     const recenter = () => {
       if (!opts.center) return;
-      editor.style.left = `${opts.center.x + this.viewport.x - editor.offsetWidth / 2}px`;
-      editor.style.top = `${opts.center.y + this.viewport.y - editor.offsetHeight / 2}px`;
+      editor.style.left = `${screenX(opts.center.x) - editor.offsetWidth / 2}px`;
+      editor.style.top = `${screenY(opts.center.y) - editor.offsetHeight / 2}px`;
       applyRotation();
     };
 
@@ -2100,8 +2167,8 @@ export class BoardCanvas {
           wrap.width,
           wrap.height,
         );
-        editor.style.fontSize = `${layout.size}px`;
-        editor.style.height = `${layout.lines.length * layout.lineHeight + 6}px`;
+        editor.style.fontSize = `${layout.size * zoom}px`;
+        editor.style.height = `${(layout.lines.length * layout.lineHeight + 6) * zoom}px`;
         recenter();
         return;
       }
@@ -2111,13 +2178,13 @@ export class BoardCanvas {
           ? Math.max(...editor.value.split('\n').map((line) => measureLine(line)))
           : measureText({ text: editor.value || ' ', fontSize, fontFamily }).width) + 16,
       );
-      editor.style.width = `${w}px`;
+      editor.style.width = `${w * zoom}px`;
       if (multiline) {
         const lines = editor.value.split('\n');
         editor.style.height = `${Math.max(
           Math.round(fontSize * 1.5) + 6,
           lines.length * fontSize * TEXT_LINE_HEIGHT + 6,
-        )}px`;
+        ) * zoom}px`;
       }
     };
     editor.addEventListener('input', resize);
@@ -2172,7 +2239,17 @@ export class BoardCanvas {
     // Swallow the event so ctrl+wheel (trackpad pinch) cannot zoom the page and
     // horizontal swipes cannot trigger browser back/forward navigation.
     event.preventDefault();
-    if (event.ctrlKey || this.inlineEditor || this.mode !== 'idle') return;
+    if (this.inlineEditor || this.mode !== 'idle') return;
+
+    // Ctrl+wheel (Chrome/Firefox/Edge trackpad pinch) zooms around the pointer.
+    if (event.ctrlKey) {
+      if (this.safariGesture) return; // Safari pinch is handled by gesture events.
+      const rect = this.canvas.getBoundingClientRect();
+      const screenPoint = { x: event.clientX - rect.left, y: event.clientY - rect.top };
+      const factor = Math.exp(-event.deltaY * 0.0015);
+      this.setViewport(zoomAt(this.viewport, screenPoint, this.viewport.zoom * factor));
+      return;
+    }
 
     // Normalize line/page deltas from mouse wheels; trackpads report pixels.
     const factor =
@@ -2184,14 +2261,132 @@ export class BoardCanvas {
     this.viewport = {
       x: this.viewport.x - event.deltaX * factor,
       y: this.viewport.y - event.deltaY * factor,
+      zoom: this.viewport.zoom,
     };
     this.handlers.onViewportChange?.(this.viewport);
     this.render();
   };
 
+  /** Track active touches and drive two-finger pinch zoom/pan. */
+  private setTouches(event: TouchEvent): void {
+    const rect = this.canvas.getBoundingClientRect();
+    this.activeTouches = new Map(
+      Array.from(event.touches).map((touch) => [
+        touch.identifier,
+        { x: touch.clientX - rect.left, y: touch.clientY - rect.top },
+      ]),
+    );
+    if (this.activeTouches.size >= 2) this.updatePinch();
+    else this.endPinch();
+  }
+
+  private onTouchStart = (event: TouchEvent): void => {
+    this.setTouches(event);
+  };
+
+  private onTouchMove = (event: TouchEvent): void => {
+    if (event.touches.length >= 2) event.preventDefault();
+    this.setTouches(event);
+  };
+
+  private onTouchEnd = (event: TouchEvent): void => {
+    this.setTouches(event);
+  };
+
+  private onTouchCancel = (): void => {
+    this.activeTouches.clear();
+    this.endPinch();
+  };
+
+  /** Begin or update the two-finger pinch from the current touch positions. */
+  private updatePinch(): void {
+    const touches = [...this.activeTouches.values()];
+    const [a, b] = touches as [Point, Point];
+    const centroid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+    const distance = Math.hypot(a.x - b.x, a.y - b.y);
+
+    if (!this.pinchStart) {
+      // A second finger just landed: abandon any single-pointer gesture so the
+      // half-started stroke is cancelled, then anchor the pinch.
+      this.abandonGesture();
+      this.pinchStart = {
+        startZoom: this.viewport.zoom,
+        startDistance: distance,
+        startBoard: screenToBoard(this.viewport, centroid),
+      };
+      return;
+    }
+
+    const start = this.pinchStart;
+    const nextZoom = clampZoom(start.startZoom * (distance / start.startDistance));
+    // Keep the board point under the starting centroid under the moving one.
+    this.setViewport({
+      zoom: nextZoom,
+      x: centroid.x - start.startBoard.x * nextZoom,
+      y: centroid.y - start.startBoard.y * nextZoom,
+    });
+  }
+
+  private endPinch(): void {
+    this.pinchStart = null;
+  }
+
+  /** Drop any in-flight single-pointer gesture, like abandoning a tool. */
+  private abandonGesture(): void {
+    this.mode = 'idle';
+    this.start = null;
+    this.current = null;
+    this.panStart = null;
+    this.pendingCheckpoint = null;
+    this.pendingDuplicate = false;
+    this.dragBase.clear();
+    this.dragCloneIds = [];
+    this.dragShift = false;
+    this.pendingShiftDeselect = null;
+    this.appliedDelta = { x: 0, y: 0 };
+    this.anchorTargetId = null;
+    this.anchorPreview = null;
+    this.refreshCursor();
+    this.render();
+    this.settle();
+  }
+
+  private onGestureStart = (event: Event): void => {
+    const gesture = event as Event & { scale?: number };
+    event.preventDefault();
+    if (this.inlineEditor || this.mode !== 'idle') return;
+    this.safariGesture = {
+      startZoom: this.viewport.zoom,
+      startScale: gesture.scale ?? 1,
+    };
+  };
+
+  private onGestureChange = (event: Event): void => {
+    const gesture = event as Event & { scale?: number; clientX?: number; clientY?: number };
+    event.preventDefault();
+    if (!this.safariGesture) return;
+    const rect = this.canvas.getBoundingClientRect();
+    const screenPoint = {
+      x: (gesture.clientX ?? 0) - rect.left,
+      y: (gesture.clientY ?? 0) - rect.top,
+    };
+    const scale = gesture.scale ?? 1;
+    const nextZoom = clampZoom(
+      this.safariGesture.startZoom * (scale / this.safariGesture.startScale),
+    );
+    this.setViewport(zoomAt(this.viewport, screenPoint, nextZoom));
+  };
+
+  private onGestureEnd = (event: Event): void => {
+    event.preventDefault();
+    this.safariGesture = null;
+  };
+
   private onDown = (event: MouseEvent): void => {
     if (this.inlineEditor) return; // let the editor blur/commit first
     if (event.button !== 0) return; // left button only; right-click opens the menu
+    // A touch gesture owns the board; do not start a pointer draw underneath it.
+    if (this.activeTouches.size > 0) return;
     this.anchorTargetId = null;
     this.anchorPreview = null;
     const point = this.toPoint(event);
@@ -2349,6 +2544,7 @@ export class BoardCanvas {
       this.viewport = {
         x: this.panOrigin.x + (event.clientX - this.panStart.x),
         y: this.panOrigin.y + (event.clientY - this.panStart.y),
+        zoom: this.viewport.zoom,
       };
       this.handlers.onViewportChange?.(this.viewport);
       this.render();
@@ -2901,8 +3097,9 @@ export class BoardCanvas {
   }
 
   private hitHandle(point: Point): HandleSpec | null {
+    const hit = HANDLE_HIT / this.viewport.zoom;
     for (const spec of this.currentHandles()) {
-      if (distance(point, spec.position) <= HANDLE_HIT) return spec;
+      if (distance(point, spec.position) <= hit) return spec;
     }
     return null;
   }
@@ -2982,6 +3179,7 @@ export class BoardCanvas {
     ctx.fillRect(0, 0, this.canvas.width, this.canvas.height);
     ctx.save();
     ctx.translate(this.viewport.x, this.viewport.y);
+    ctx.scale(this.viewport.zoom, this.viewport.zoom);
     for (const element of this.board.elements) this.draw(element);
     if (this.tool === 'select' && !this.editing) {
       this.drawSelection();
@@ -2999,9 +3197,11 @@ export class BoardCanvas {
     // A lone line/arrow shows endpoint handles only; a bounding box is noise.
     if (elements.length === 1 && elements[0]?.type === 'line') return;
     const { ctx } = this;
+    const zoom = this.viewport.zoom;
+    const pad = 2 / zoom;
     ctx.save();
     ctx.strokeStyle = SELECTION_COLOR[this.canvasTheme];
-    ctx.lineWidth = 1.5;
+    ctx.lineWidth = 1.5 / zoom;
     ctx.setLineDash([]);
     for (const element of elements) {
       const b = elementBounds(element);
@@ -3013,7 +3213,7 @@ export class BoardCanvas {
         ctx.rotate(rad);
         ctx.translate(-centre.x, -centre.y);
       }
-      ctx.strokeRect(b.x - 2, b.y - 2, b.width + 4, b.height + 4);
+      ctx.strokeRect(b.x - pad, b.y - pad, b.width + pad * 2, b.height + pad * 2);
       ctx.restore();
     }
     ctx.restore();
@@ -3023,15 +3223,17 @@ export class BoardCanvas {
     const specs = this.currentHandles();
     if (specs.length === 0) return;
     const { ctx } = this;
+    const zoom = this.viewport.zoom;
+    const size = HANDLE_SIZE / zoom;
     ctx.save();
     ctx.fillStyle = HANDLE_FILL[this.canvasTheme];
     ctx.strokeStyle = SELECTION_COLOR[this.canvasTheme];
-    ctx.lineWidth = 1.5;
+    ctx.lineWidth = 1.5 / zoom;
     for (const spec of specs) {
-      const x = spec.position.x - HANDLE_SIZE / 2;
-      const y = spec.position.y - HANDLE_SIZE / 2;
-      ctx.fillRect(x, y, HANDLE_SIZE, HANDLE_SIZE);
-      ctx.strokeRect(x, y, HANDLE_SIZE, HANDLE_SIZE);
+      const x = spec.position.x - size / 2;
+      const y = spec.position.y - size / 2;
+      ctx.fillRect(x, y, size, size);
+      ctx.strokeRect(x, y, size, size);
     }
     ctx.restore();
   }
@@ -3050,6 +3252,8 @@ export class BoardCanvas {
     const hovered = this.anchorSideAt(target, this.current);
     const rad = isRotatable(target) ? rotationRad(target) : 0;
     const { ctx } = this;
+    const zoom = this.viewport.zoom;
+    const radius = ANCHOR_RADIUS / zoom;
     ctx.save();
     if (rad !== 0) {
       const centre = elementCentre(target);
@@ -3076,21 +3280,26 @@ export class BoardCanvas {
       ctx.fillRect(bounds.x, bounds.y, bounds.width, bounds.height);
     }
 
-    ctx.setLineDash([4, 3]);
+    ctx.setLineDash([4 / zoom, 3 / zoom]);
     ctx.strokeStyle = SELECTION_COLOR[this.canvasTheme];
-    ctx.lineWidth = 1;
-    ctx.strokeRect(bounds.x - 1, bounds.y - 1, bounds.width + 2, bounds.height + 2);
+    ctx.lineWidth = 1 / zoom;
+    ctx.strokeRect(
+      bounds.x - 1 / zoom,
+      bounds.y - 1 / zoom,
+      bounds.width + 2 / zoom,
+      bounds.height + 2 / zoom,
+    );
     ctx.setLineDash([]);
     for (const anchor of anchorPositions(bounds)) {
       ctx.beginPath();
-      ctx.arc(anchor.position.x, anchor.position.y, ANCHOR_RADIUS, 0, Math.PI * 2);
+      ctx.arc(anchor.position.x, anchor.position.y, radius, 0, Math.PI * 2);
       ctx.fillStyle =
         anchor.side === hovered
           ? SELECTION_COLOR[this.canvasTheme]
           : HANDLE_FILL[this.canvasTheme];
       ctx.fill();
       ctx.strokeStyle = SELECTION_COLOR[this.canvasTheme];
-      ctx.lineWidth = 1.5;
+      ctx.lineWidth = 1.5 / zoom;
       ctx.stroke();
     }
     ctx.restore();
@@ -3099,9 +3308,15 @@ export class BoardCanvas {
     if (this.anchorPreview) {
       ctx.save();
       ctx.beginPath();
-      ctx.arc(this.anchorPreview.x, this.anchorPreview.y, ANCHOR_RADIUS + 3, 0, Math.PI * 2);
+      ctx.arc(
+        this.anchorPreview.x,
+        this.anchorPreview.y,
+        (ANCHOR_RADIUS + 3) / zoom,
+        0,
+        Math.PI * 2,
+      );
       ctx.strokeStyle = SELECTION_COLOR[this.canvasTheme];
-      ctx.lineWidth = 1.5;
+      ctx.lineWidth = 1.5 / zoom;
       ctx.stroke();
       ctx.restore();
     }
@@ -3112,14 +3327,15 @@ export class BoardCanvas {
     const { ctx } = this;
     const from = this.start;
     const to = this.current;
+    const zoom = this.viewport.zoom;
 
     if (this.mode === 'marquee') {
       const r = normalize(from, to);
       ctx.save();
       ctx.strokeStyle = SELECTION_COLOR[this.canvasTheme];
       ctx.fillStyle = SELECTION_FILL[this.canvasTheme];
-      ctx.setLineDash([4, 4]);
-      ctx.lineWidth = 1;
+      ctx.setLineDash([4 / zoom, 4 / zoom]);
+      ctx.lineWidth = 1 / zoom;
       ctx.fillRect(r.x, r.y, r.width, r.height);
       ctx.strokeRect(r.x, r.y, r.width, r.height);
       ctx.restore();
@@ -3130,8 +3346,8 @@ export class BoardCanvas {
 
     ctx.save();
     ctx.strokeStyle = PREVIEW_STROKE[this.canvasTheme];
-    ctx.setLineDash([4, 4]);
-    ctx.lineWidth = 1;
+    ctx.setLineDash([4 / zoom, 4 / zoom]);
+    ctx.lineWidth = 1 / zoom;
     if (this.tool === 'rectangle') {
       const r = normalize(from, to);
       ctx.strokeRect(r.x, r.y, r.width, r.height);

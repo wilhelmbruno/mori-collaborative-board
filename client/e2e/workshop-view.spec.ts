@@ -1,0 +1,153 @@
+import { test, expect, type Page } from '@playwright/test';
+
+/**
+ * Zoomed camera core: pointer-anchored zoom (ctrl-wheel), screen-constant
+ * selection affordances, tablet two-finger touch pinch, and Safari trackpad
+ * gesture events. The board model and wire protocol are unchanged.
+ */
+
+interface BoardElement {
+  id: string;
+  type: string;
+  x?: number;
+  y?: number;
+  width?: number;
+  height?: number;
+  rotation?: number;
+}
+
+async function boardElements(page: Page): Promise<BoardElement[]> {
+  return page.evaluate(async () => {
+    const as = new URLSearchParams(location.search).get('as');
+    const q = as ? `?as=${encodeURIComponent(as)}` : '';
+    const boards = (await (await fetch(`/api/boards${q}`)).json()) as { id: string }[];
+    if (boards.length === 0) return [];
+    const board = (await (await fetch(`/api/boards/${boards[0]!.id}${q}`)).json()) as {
+      elements: BoardElement[];
+    };
+    return board.elements;
+  });
+}
+
+async function canvasBox(
+  page: Page,
+): Promise<{ x: number; y: number; width: number; height: number }> {
+  const box = await page.locator('canvas').boundingBox();
+  if (!box) throw new Error('canvas has no bounding box');
+  return box;
+}
+
+async function drawRect(
+  page: Page,
+  box: { x: number; y: number },
+  at: { x: number; y: number },
+  size = { width: 120, height: 80 },
+): Promise<void> {
+  await page.getByRole('button', { name: 'Rectangle' }).click();
+  await page.mouse.move(box.x + at.x, box.y + at.y);
+  await page.mouse.down();
+  await page.mouse.move(box.x + at.x + size.width, box.y + at.y + size.height, { steps: 5 });
+  await page.mouse.up();
+}
+
+function rects(page: Page): Promise<BoardElement[]> {
+  return boardElements(page).then((elements) =>
+    elements.filter((element) => element.type === 'rectangle'),
+  );
+}
+
+test('zooming at the pointer keeps the board point and drags in board units', async ({ page }) => {
+  await page.goto('/?as=zoom-pointer');
+  const box = await canvasBox(page);
+  await drawRect(page, box, { x: 200, y: 200 }, { width: 160, height: 80 });
+  await expect.poll(async () => (await rects(page)).length).toBe(1);
+
+  const centre = { x: 280, y: 240 };
+  await page.mouse.move(box.x + centre.x, box.y + centre.y);
+  await page.keyboard.down('Control');
+  await page.mouse.wheel(0, -100); // factor = exp(0.15)
+  await page.keyboard.up('Control');
+
+  // The grabbed board point stays under the pointer; dragging 100 screen px
+  // moves the shape 100 / exp(0.15) board units.
+  await page.mouse.move(box.x + centre.x, box.y + centre.y);
+  await page.mouse.down();
+  await page.mouse.move(box.x + centre.x + 100, box.y + centre.y, { steps: 5 });
+  await page.mouse.up();
+  const expectedX = Math.round(200 + 100 / Math.exp(0.15));
+  await expect
+    .poll(async () => Math.round((await rects(page))[0]!.x ?? 0))
+    .toBe(expectedX);
+});
+
+test('selection handles stay screen-sized and usable when zoomed', async ({ page }) => {
+  await page.goto('/?as=zoom-resize');
+  const box = await canvasBox(page);
+  await drawRect(page, box, { x: 200, y: 200 }, { width: 160, height: 80 });
+  await expect.poll(async () => (await rects(page)).length).toBe(1);
+
+  // Select the rectangle so its resize handles are shown (drawing does not
+  // auto-select), then zoom 4x around the top-left corner and drag that handle.
+  await page.mouse.click(box.x + 280, box.y + 240);
+  await page.mouse.move(box.x + 200, box.y + 200);
+  await page.keyboard.down('Control');
+  for (let i = 0; i < 12; i += 1) await page.mouse.wheel(0, -100);
+  await page.keyboard.up('Control');
+  await page.mouse.move(box.x + 200, box.y + 200);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 160, box.y + 160, { steps: 5 }); // -40 screen = -10 board
+  await page.mouse.up();
+  await expect
+    .poll(async () => {
+      const r = (await rects(page))[0]!;
+      return { x: Math.round(r.x ?? 0), y: Math.round(r.y ?? 0), width: Math.round(r.width ?? 0) };
+    })
+    .toEqual({ x: 190, y: 190, width: 170 });
+});
+
+test('two-finger touch pinch zooms around the centroid and cancels a half-started stroke', async ({ page }) => {
+  await page.goto('/?as=zoom-touch-pinch');
+  const box = await canvasBox(page);
+  const dispatch = (type: string, touches: Array<{ x: number; y: number }>) =>
+    page.evaluate(({ type, touches, left, top }) => {
+      const target = document.querySelector('canvas')!;
+      const list = touches.map((t, i) => new Touch({
+        identifier: i + 1, target, clientX: left + t.x, clientY: top + t.y,
+      }));
+      target.dispatchEvent(new TouchEvent(type, {
+        bubbles: true, cancelable: true, touches: list, targetTouches: list, changedTouches: list,
+      }));
+    }, { type, touches, left: box.x, top: box.y });
+
+  // Start a single-finger draw, then land a second finger: the draw is
+  // cancelled and the pinch (distance 100 → 200 = 2×) zooms around (350,300).
+  await page.mouse.move(box.x + 200, box.y + 200);
+  await page.mouse.down();
+  await dispatch('touchstart', [{ x: 300, y: 300 }, { x: 400, y: 300 }]);
+  await dispatch('touchmove', [{ x: 250, y: 300 }, { x: 450, y: 300 }]);
+  await dispatch('touchend', []);
+  await page.mouse.up();
+  await expect.poll(async () => (await boardElements(page)).length).toBe(0);
+
+  // Drawing now from the pinch centroid + 100 screen px gives 50 board units.
+  await drawRect(page, box, { x: 350, y: 300 }, { width: 100, height: 100 });
+  await expect.poll(async () => {
+    const r = (await rects(page))[0]!;
+    return { x: Math.round(r.x ?? 0), y: Math.round(r.y ?? 0), width: Math.round(r.width ?? 0) };
+  }).toEqual({ x: 350, y: 300, width: 50 });
+});
+
+test('Safari trackpad gesture events zoom around the gesture point', async ({ page }) => {
+  await page.goto('/?as=zoom-safari-gesture');
+  const box = await canvasBox(page);
+  await page.evaluate(({ x, y }) => {
+    const target = document.querySelector('canvas')!;
+    for (const [type, scale] of [['gesturestart', 1], ['gesturechange', 1.5], ['gestureend', 1.5]] as const) {
+      const event = new Event(type, { bubbles: true, cancelable: true });
+      Object.assign(event, { scale, clientX: x, clientY: y });
+      target.dispatchEvent(event);
+    }
+  }, { x: box.x + 350, y: box.y + 300 });
+  await drawRect(page, box, { x: 350, y: 300 }, { width: 150, height: 150 });
+  await expect.poll(async () => Math.round((await rects(page))[0]!.width ?? 0)).toBe(100);
+});
