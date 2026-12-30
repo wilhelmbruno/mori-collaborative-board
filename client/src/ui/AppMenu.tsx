@@ -2,6 +2,7 @@ import {
   Bot,
   Download,
   FilePlus,
+  Grid3x3,
   Keyboard,
   LayoutGrid,
   Link as LinkIcon,
@@ -15,6 +16,7 @@ import { Button } from '@/components/ui/button';
 import { menuItems } from '@/extensions/registry';
 import {
   DropdownMenu,
+  DropdownMenuCheckboxItem,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuLabel,
@@ -25,6 +27,7 @@ import {
 interface AppMenuProps {
   displayName: string;
   authMode: 'dev' | 'oidc';
+  gridVisible: boolean;
   onManageBoards: () => void;
   onNew: () => void;
   onRename: () => void;
@@ -33,11 +36,13 @@ interface AppMenuProps {
   onAgentToken: () => void;
   onAppearance: () => void;
   onShortcuts: () => void;
+  onToggleGrid: () => void;
 }
 
 export function AppMenu({
   displayName,
   authMode,
+  gridVisible,
   onManageBoards,
   onNew,
   onRename,
@@ -46,6 +51,7 @@ export function AppMenu({
   onAgentToken,
   onAppearance,
   onShortcuts,
+  onToggleGrid,
 }: AppMenuProps) {
   const signOut = () => {
     window.location.assign('/auth/logout');
@@ -98,6 +104,10 @@ export function AppMenu({
             <Palette className="h-4 w-4" />
             Appearance
           </DropdownMenuItem>
+          <DropdownMenuCheckboxItem checked={gridVisible} onCheckedChange={onToggleGrid}>
+            <Grid3x3 className="h-4 w-4" />
+            Show/hide grid
+          </DropdownMenuCheckboxItem>
           <DropdownMenuItem onSelect={onShortcuts}>
             <Keyboard className="h-4 w-4" />
             Shortcuts

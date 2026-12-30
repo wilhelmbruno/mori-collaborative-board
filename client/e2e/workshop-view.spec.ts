@@ -281,3 +281,27 @@ test('keyboard zoom and fit drawing work', async ({ page }) => {
   // Fit button is available with the same behaviour as 0.
   await expect(page.getByRole('button', { name: 'Fit drawing' })).toBeVisible();
 });
+
+test('the app menu toggles the grid and remembers it across reload', async ({ page }) => {
+  await page.goto('/?as=grid-toggle');
+  const box = await canvasBox(page);
+  const pixelAt = async (x: number, y: number) =>
+    page.evaluate(({ x, y }) => {
+      const canvas = document.querySelector('canvas')!;
+      const ctx = canvas.getContext('2d')!;
+      const rect = canvas.getBoundingClientRect();
+      const d = ctx.getImageData(x - rect.left, y - rect.top, 1, 1).data;
+      return `#${[d[0], d[1], d[2]].map((v) => v!.toString(16).padStart(2, '0')).join('')}`;
+    }, { x, y });
+
+  // Board-space (100,100) is a grid intersection at default camera.
+  expect(await pixelAt(box.x + 100, box.y + 100)).toBe('#ffffff');
+  await page.getByRole('button', { name: 'Menu' }).click();
+  const item = page.getByRole('menuitemcheckbox', { name: 'Show/hide grid' });
+  await item.click();
+  expect(await pixelAt(box.x + 100, box.y + 100)).not.toBe('#ffffff');
+
+  await page.reload();
+  await page.getByRole('button', { name: 'Menu' }).click();
+  await expect(page.getByRole('menuitemcheckbox', { name: 'Show/hide grid' })).toBeChecked();
+});

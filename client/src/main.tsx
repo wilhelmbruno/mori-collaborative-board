@@ -514,6 +514,14 @@ async function main(): Promise<void> {
           onExport={async (format) => {
             await exportBoard(canvas, format);
           }}
+          onToggleGrid={(enabled) => {
+            canvas.setGridEnabled(enabled);
+            try {
+              localStorage.setItem('mori.grid', enabled ? '1' : '0');
+            } catch {
+              /* storage may be unavailable (private mode) */
+            }
+          }}
         />
       </StrictMode>,
     );

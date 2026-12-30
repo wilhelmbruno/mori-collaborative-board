@@ -41,6 +41,7 @@ interface UiRootProps {
   onResetZoom: () => void;
   onFitView: () => void;
   onExport: (format: ExportFormat) => Promise<void>;
+  onToggleGrid: (enabled: boolean) => void;
 }
 
 export function UiRoot({
@@ -61,6 +62,7 @@ export function UiRoot({
   onResetZoom,
   onFitView,
   onExport,
+  onToggleGrid,
 }: UiRootProps) {
   const [tool, setTool] = useState<Tool>(controller.current);
   const [participants, setParticipants] = useState<Participant[]>(presence.current);
@@ -80,6 +82,13 @@ export function UiRoot({
     resolvedApp: theme.app,
     resolvedCanvas: theme.canvas,
   }));
+  const [gridVisible, setGridVisible] = useState(() => {
+    try {
+      return localStorage.getItem('mori.grid') === '1';
+    } catch {
+      return false;
+    }
+  });
 
   useEffect(() => controller.subscribe(setTool), [controller]);
   useEffect(() => presence.subscribe(setParticipants), [presence]);
@@ -129,11 +138,19 @@ export function UiRoot({
     return () => window.removeEventListener('keydown', onKey);
   }, []);
 
+  const toggleGrid = () => {
+    const next = !gridVisible;
+    setGridVisible(next);
+    onToggleGrid(next);
+  };
+
   return (
     <TooltipProvider delayDuration={200}>
       <AppMenu
         displayName={me.displayName}
         authMode={me.authMode}
+        gridVisible={gridVisible}
+        onToggleGrid={toggleGrid}
         onManageBoards={() => setBoardsOpen(true)}
         onNew={() => setNewOpen(true)}
         onRename={() => {

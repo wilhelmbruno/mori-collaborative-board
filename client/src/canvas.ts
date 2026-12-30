@@ -26,6 +26,7 @@ import {
 } from './viewport';
 import {
   CANVAS_BACKGROUND,
+  GRID_COLOR,
   HANDLE_FILL,
   PREVIEW_STROKE,
   SELECTION_COLOR,
@@ -35,6 +36,7 @@ import {
   transformStroke,
   type CanvasTheme,
 } from './theme/colors';
+import { gridStepForZoom } from './grid';
 import { DRAWING_FONT, resolveDrawingFont } from './fonts';
 import {
   boardUnchanged,
@@ -1041,6 +1043,8 @@ export class BoardCanvas {
   /** Non-null when the active tool is supplied by an extension. */
   private customTool: ToolExtension | null = null;
   private canvasTheme: CanvasTheme = 'light';
+  /** Whether the magnetic grid lines are drawn (per-user, persisted). */
+  private gridEnabled = false;
   private start: Point | null = null;
   private current: Point | null = null;
   private additive = false;
@@ -1117,6 +1121,14 @@ export class BoardCanvas {
     const ctx = this.canvas.getContext('2d');
     if (!ctx) throw new Error('Canvas 2D context unavailable');
     this.ctx = ctx;
+
+    // Per-user grid preference is restored before React mounts so the grid
+    // layer is drawn on the first paint after a reload.
+    try {
+      this.gridEnabled = window.localStorage.getItem('mori.grid') === '1';
+    } catch {
+      this.gridEnabled = false;
+    }
 
     this.setTool('rectangle');
     this.resize();
@@ -1309,6 +1321,17 @@ export class BoardCanvas {
 
   getCanvasTheme(): CanvasTheme {
     return this.canvasTheme;
+  }
+
+  /** Turn the magnetic grid layer on or off and re-render. */
+  setGridEnabled(enabled: boolean): void {
+    if (enabled === this.gridEnabled) return;
+    this.gridEnabled = enabled;
+    this.render();
+  }
+
+  isGridEnabled(): boolean {
+    return this.gridEnabled;
   }
 
   getBackgroundColor(): string {
@@ -3251,6 +3274,7 @@ export class BoardCanvas {
     ctx.save();
     ctx.translate(this.viewport.x, this.viewport.y);
     ctx.scale(this.viewport.zoom, this.viewport.zoom);
+    this.drawGrid();
     for (const element of this.board.elements) this.draw(element);
     if (this.tool === 'select' && !this.editing) {
       this.drawSelection();
@@ -3259,6 +3283,37 @@ export class BoardCanvas {
     this.drawPreview();
     this.drawAnchorHandles();
     this.customTool?.drawOverlay?.(ctx, this.toolContext());
+    ctx.restore();
+  }
+
+  /**
+   * Draw the magnetic grid behind every element, in board space. Lines are
+   * screen-constant 1px and cover only the visible range; at low zoom the step
+   * widens so the grid stays readable instead of a solid wash of lines.
+   */
+  private drawGrid(): void {
+    if (!this.gridEnabled) return;
+    const { ctx } = this;
+    const zoom = this.viewport.zoom;
+    const step = gridStepForZoom(zoom);
+    const left = -this.viewport.x / zoom;
+    const right = (this.canvas.width - this.viewport.x) / zoom;
+    const top = -this.viewport.y / zoom;
+    const bottom = (this.canvas.height - this.viewport.y) / zoom;
+
+    ctx.save();
+    ctx.strokeStyle = GRID_COLOR[this.canvasTheme];
+    ctx.lineWidth = 1 / zoom;
+    ctx.beginPath();
+    for (let x = Math.floor(left / step) * step; x <= right; x += step) {
+      ctx.moveTo(x, top);
+      ctx.lineTo(x, bottom);
+    }
+    for (let y = Math.floor(top / step) * step; y <= bottom; y += step) {
+      ctx.moveTo(left, y);
+      ctx.lineTo(right, y);
+    }
+    ctx.stroke();
     ctx.restore();
   }
 

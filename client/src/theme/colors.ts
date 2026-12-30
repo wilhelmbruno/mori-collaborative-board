@@ -36,6 +36,12 @@ export const PREVIEW_STROKE: Record<CanvasTheme, string> = {
   dark: '#a1a1aa',
 };
 
+/** Grid line color (drawn behind elements, in board space). */
+export const GRID_COLOR: Record<CanvasTheme, string> = {
+  light: '#e5e7eb',
+  dark: '#2f2f35',
+};
+
 interface Rgba {
   r: number;
   g: number;
