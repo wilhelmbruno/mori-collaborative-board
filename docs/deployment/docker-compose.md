@@ -150,9 +150,11 @@ docker compose run --rm migrate
 
 - The runtime image has **no shell**; use `docker compose logs`, host `curl`, and
   `docker compose exec postgres psql` rather than `docker compose exec mori`.
-- The server is a single writer for now. Run **one** `mori` replica; use Postgres
-  for durability. Horizontal scale-out needs a shared fanout/sticky sessions
-  (see `openshift.md`).
+- Default Compose is single-instance (no broker): run one `mori` replica with
+  Postgres for durability. Optional multi-replica mode requires `MORI_REDIS_URL`
+  (start the `valkey` service with `--profile fanout` or use an external broker)
+  and PostgreSQL; see `openshift.md` and ADR-0014. No sticky sessions are
+  required in distributed mode.
 - `docker compose down -v` wipes Postgres. Valid browser session cookies then
   have no user row; current sessions are rejected and you must log in again
   (new sessions can lazily recreate the user row).

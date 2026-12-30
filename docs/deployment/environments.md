@@ -142,6 +142,8 @@ If it fails in prod, roll back (below) and alert.
 | OIDC client | separate Entra app registration | separate app registration |
 | `MORI_SESSION_SECRET` | env-specific secret | env-specific secret |
 | `MORI_DATABASE_URL` | acc Postgres | prod Postgres |
+| `MORI_REDIS_URL` | Optional Valkey/Redis for multi-replica acc | Valkey/Redis for multi-replica prod (or unset for single replica) |
+| `MORI_DRAIN_DELAY_SECS` / `MORI_SHUTDOWN_GRACE_SECS` | Rolling-drain timings (defaults 5 / 5) | Rolling-drain timings (defaults 5 / 5) |
 | Secrets source | External/Sealed Secrets | External/Sealed Secrets |
 
 `acc` uses `oidc` (not `dev`) on purpose: the owner must exercise the real login

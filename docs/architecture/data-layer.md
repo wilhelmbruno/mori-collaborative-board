@@ -246,7 +246,7 @@ Two nested choices, both valid early on:
 | 0 (now) | SQLite (local dev) | Single file, runs inside the container image |
 | 1 (initial deploy) | Single Postgres instance (operator or managed) | Meets ~20 sessions comfortably |
 | 2 (growth) | Postgres + object storage for large snapshots, or an append-only edit log (post-1.0 preferred CRDT path — see `../../BACKLOG.md`) | Preserve the adapter boundary |
-| 3 (horizontal) | Shared Postgres + sticky-less fanout (see `../deployment/openshift.md`) | Documented as a separate ADR before adoption |
+| 3 (horizontal) | Shared Postgres + Redis/Valkey fanout (ADR-0014; see `../deployment/openshift.md`) | Implemented as optional distributed mode (`MORI_REDIS_URL`); Postgres row-locks board edits, Redis/Valkey carries ephemeral fanout/presence |
 
 ## Resolved decisions
 

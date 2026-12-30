@@ -14,7 +14,6 @@ and note them in `CHANGELOG.md`. Items we are actively building live in
 
 | Item | Why deferred | Start when |
 |---|---|---|
-| **Redis fanout** | One server replica comfortably covers the ~20-session target; a shared broker adds an operational dependency | We need more than one replica (HA or scale), or sticky sessions become painful |
 | **Freehand / brush** | Text and vector shapes cover the product; freehand would pull in a compact encoding, renderer, hit-testing and lossy export work | Users ask for sketching, or we have spare protocol/format budget |
 | **Remote MCP endpoint** | A network-facing MCP endpoint has a much larger security surface than the local stdio adapter | Hosted agents must attach without a local install |
 | **Excalidraw export** | draw.io, native JSON and PNG cover sharing out of Mori; Excalidraw's mapping and fidelity policy need their own work | Users or integrations need `.excalidraw` output (see below) |
@@ -22,25 +21,6 @@ and note them in `CHANGELOG.md`. Items we are actively building live in
 | **draw.io import** | Lowest value and highest mapping cost of the import targets | Enterprise migration demand justifies the bridge |
 | **Append-only edit log (CRDT path)** | Current snapshot + `board_edits` audit suffices at the ~20-session target; the substrate choice belongs with the future CRDT ADR | Offline/CRDT convergence or multi-replica ordering becomes a requirement — preferred path to an op-based CRDT (see below) |
 | **CRDT / offline support** | Changes the document model, persistence, protocol and undo semantics; the authoritative single-writer model is simpler and sufficient at this scale | Offline editing or multi-replica convergence becomes a product requirement (see the detailed note below) |
-
-## Redis fanout (multi-replica scale-out)
-
-**What.** Put edit and presence fan-out on a shared broker (Redis pub/sub or an
-equivalent) so several server replicas can serve the same board without sticky
-sessions. Each replica would publish edits/cursors to a per-board channel and
-subscribe to it; durable state stays in PostgreSQL.
-
-**Why deferred.** The capacity model is a single replica at ~20 simultaneous
-sessions (`docs/deployment/openshift.md`). Adding Redis buys nothing until we
-actually run more than one replica, and it introduces a new failure mode and
-operational dependency.
-
-**Prerequisites.** Idempotent edits (already true), an explicit per-board
-ordering decision across replicas, authorization on the fan-out path (a replica
-must not relay to a client that lost access), presence TTL/cleanup, and an ADR
-covering the ordering and delivery guarantees.
-
-**References.** `docs/architecture/protocol.md` (§ Presence), `docs/deployment/openshift.md`.
 
 ## Freehand / brush
 
@@ -255,8 +235,9 @@ shapes and connectors — **not** text labels, which are the hardest part.
 
 The 1.0 items that used to be listed here have shipped: batched agent edits,
 per-edit attribution and the audit log, agent token rate limiting,
-backup/restore, and the published board JSON Schema. New deferred work belongs in
-the sections above.
+backup/restore, and the published board JSON Schema. Optional Redis/Valkey
+multi-replica fanout shipped after 1.0 (ADR-0014); see `docs/decisions/`. New
+deferred work belongs in the sections above.
 
 CI/CD is intentionally **not** tracked here. GitHub Actions is the first runner
 adapter; the delivery model is documented in

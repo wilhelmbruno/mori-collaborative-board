@@ -22,6 +22,7 @@ Boards are **personal by default**: only the owner sees a drawing until they exp
 - **Magnetic grid** — **Menu → Show/hide grid** draws a subtle grid behind the board and gently snaps move/draw/resize gestures to the nearest 20-unit line within 8 screen pixels (Shift constraints win, and the radius scales with zoom). The grid is per user, remembered between sessions, and never exported.
 - **Wrapped, auto-fitting labels** — text inside shapes wraps and shrinks to fit; **Shift+Enter** inserts a line break in text and labels, and labels stay readable on the light fill palette. **Cmd/Ctrl+Shift+.** and **,** step the selected text or label up and down a font-size ladder.
 - **Live collaboration** — server-authoritative edits over WebSocket, presence roster, and remote cursors.
+- **Optional multi-replica fanout** — setting `MORI_REDIS_URL` (Redis or Valkey; PostgreSQL required) shares edits, presence, cursors, and board-close events across replicas, with rolling-drain readiness; unset keeps the zero-broker single-instance mode.
 - **Invitation links** — signed, expiring links grant collaborator access; the owner can reset them.
 - **OIDC authentication** — target Entra ID, works with any compliant provider. No passwords stored.
 - **Agent integration (MCP)** — a stdio adapter lets an AI agent read and edit boards as the user, through the same authoritative edit path; multi-element tool calls are sent as one atomic batch. Draw mode (`MORI_MCP_MODE=draw`) adds generic workshop helpers — `create_regions` for visual section/bucket boxes and `arrange_elements` for batch grid packing — used suggest-first: the agent proposes categories and only mutates after explicit confirmation.
@@ -41,7 +42,7 @@ flowchart TB
 
 - The **client** is vanilla TypeScript Canvas 2D for the board and React + Tailwind + shadcn/ui for the chrome (toolbar, menus, dialogs).
 - The **server** serves the client, owns the WebSocket protocol, enforces access control, keeps active boards in memory, and persists through the storage adapter.
-- **Redis pub/sub** for fanning out events across multiple server replicas is documented as the scale-out path; the current deployment runs a single server replica.
+- **Distributed mode** (`MORI_REDIS_URL`) serializes edits per board through PostgreSQL row locks and fans out APPLY/PRESENCE/CURSOR/delete events plus presence TTLs through Redis/Valkey; see [ADR-0014](docs/decisions/adr-0014-redis-fanout.md). Without that variable the single-process in-memory hub runs unchanged.
 
 ## Quick start (Docker Compose)
 
@@ -99,7 +100,10 @@ Key environment variables (see the docs for the full set):
 |---|---|
 | `MORI_AUTH_MODE` | `dev` (fixed test users) or `oidc`. Dev auth refuses to start with `MORI_ENV=production`. |
 | `MORI_ENV` | Set to `production` to guard against dev auth. |
-| `MORI_DATABASE_URL` | `sqlite://…` or `postgres://…`. |
+| `MORI_DATABASE_URL` | `sqlite://…` or `postgres://…`. Distributed mode requires PostgreSQL. |
+| `MORI_REDIS_URL` | Optional Redis/Valkey URL (`redis://` or `rediss://`) enabling multi-replica fanout; unset keeps single-instance in-memory mode. Distributed mode fails closed if broker health is lost. |
+| `MORI_RECONCILE_SECS` / `MORI_DRAIN_DELAY_SECS` | Distributed reconciliation interval (default `30`) and SIGTERM drain delay before closing sockets (default `5`). |
+| `MORI_REDIS_PRESENCE_TTL_SECS` / `MORI_REDIS_GAP_TIMEOUT_MS` / `MORI_REDIS_COMMAND_TIMEOUT_MS` / `MORI_SHUTDOWN_GRACE_SECS` | Optional tuning defaults: presence TTL `75`, gap timeout `2000`, command timeout `2000`, shutdown grace `5`. |
 | `MORI_BIND` | Listen address, e.g. `0.0.0.0:3000`. |
 | `MORI_STATIC_DIR` | Directory with the built client (`client/dist`). |
 | `MORI_PUBLIC_URL` | External base URL used for OIDC redirects, invite links, and downloads. |
