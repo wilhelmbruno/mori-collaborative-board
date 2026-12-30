@@ -160,7 +160,7 @@ async function main(): Promise<void> {
   const drawMode = process.env.MORI_MCP_MODE === 'draw';
 
   const server = new McpServer(
-    { name: 'mori', version: '1.1.2' },
+    { name: 'mori', version: '1.2.0' },
     { instructions: drawMode ? DRAW_INSTRUCTIONS : DIAGRAM_INSTRUCTIONS },
   );
 

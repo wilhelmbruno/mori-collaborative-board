@@ -10,6 +10,8 @@ features a minor bump, and fixes a patch release.
 
 ## [Unreleased]
 
+## [1.2.0] — 2026-12-30
+
 ### Added
 
 - **Client-local zoom.** A bounded camera (25%–100%) zooms around the pointer via
