@@ -10,6 +10,10 @@ features a minor bump, and fixes a patch release.
 
 ## [Unreleased]
 
+### Added
+
+- **Configurable JSON logs.** `MORI_LOG_FORMAT=json` emits structured JSON log lines to stdout for log aggregation; the default remains human-readable `text`, and invalid values fail startup with a clear error.
+
 ## [1.3.0] — 2026-12-30
 
 ### Added

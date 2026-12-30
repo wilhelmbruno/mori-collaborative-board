@@ -144,6 +144,7 @@ docker compose run --rm migrate
 | `MORI_AUTH_MODE` | `dev` | `dev` or `oidc` |
 | `MORI_PUBLIC_URL` | `http://localhost:${MORI_PORT}` | Public origin for OIDC/invite links |
 | `MORI_SESSION_SECRET` | dev placeholder | Session/invite signing key |
+| `MORI_LOG_FORMAT` | `text` | Log format (`text` or `json`) |
 | `RUST_LOG` | `info,mori_server=debug` | Logging |
 
 ## Notes

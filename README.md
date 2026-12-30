@@ -113,6 +113,7 @@ Key environment variables (see the docs for the full set):
 | `MORI_DEV_USER_ID` / `MORI_DEV_USER_NAME` | Fixed identity for dev auth. |
 | `MORI_AGENT_EDITS_PER_SEC` / `MORI_AGENT_EDIT_BURST` | Per-token edit throttle for agents (default `20`/`40`; `0` disables). |
 | `MORI_AUDIT_RETENTION_DAYS` | How long to keep the per-edit audit log (default `90`; `0` keeps forever). |
+| `MORI_LOG_FORMAT` | Log output format: `text` (default) or `json` (one JSON object per line to stdout). Invalid values fail startup. |
 | `RUST_LOG` | Tracing filter, e.g. `info,mori_server=debug`. |
 
 Copy [`.env-example`](.env-example) to `.env` for the Compose deployment and fill in the values you need.
