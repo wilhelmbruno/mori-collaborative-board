@@ -56,6 +56,33 @@ function rects(page: Page): Promise<BoardElement[]> {
   );
 }
 
+/** Dispatch synthetic touch events on the canvas (used for pinch and touch tests). */
+async function dispatchTouch(
+  page: Page,
+  box: { x: number; y: number },
+  type: string,
+  touches: Array<{ x: number; y: number }>,
+): Promise<void> {
+  await page.evaluate(
+    ({ type, touches, left, top }) => {
+      const target = document.querySelector('canvas')!;
+      const list = touches.map(
+        (t, i) => new Touch({ identifier: i + 1, target, clientX: left + t.x, clientY: top + t.y }),
+      );
+      target.dispatchEvent(
+        new TouchEvent(type, {
+          bubbles: true,
+          cancelable: true,
+          touches: list,
+          targetTouches: list,
+          changedTouches: list,
+        }),
+      );
+    },
+    { type, touches, left: box.x, top: box.y },
+  );
+}
+
 test('zooming at the pointer keeps the board point and drags in board units', async ({ page }) => {
   await page.goto('/?as=zoom-pointer');
   const box = await canvasBox(page);
@@ -108,24 +135,16 @@ test('selection handles stay screen-sized and usable when zoomed', async ({ page
 test('two-finger touch pinch zooms around the centroid and cancels a half-started stroke', async ({ page }) => {
   await page.goto('/?as=zoom-touch-pinch');
   const box = await canvasBox(page);
-  const dispatch = (type: string, touches: Array<{ x: number; y: number }>) =>
-    page.evaluate(({ type, touches, left, top }) => {
-      const target = document.querySelector('canvas')!;
-      const list = touches.map((t, i) => new Touch({
-        identifier: i + 1, target, clientX: left + t.x, clientY: top + t.y,
-      }));
-      target.dispatchEvent(new TouchEvent(type, {
-        bubbles: true, cancelable: true, touches: list, targetTouches: list, changedTouches: list,
-      }));
-    }, { type, touches, left: box.x, top: box.y });
 
-  // Start a single-finger draw, then land a second finger: the draw is
-  // cancelled and the pinch (distance 100 → 200 = 2×) zooms around (350,300).
+  // Start a single-finger draw: a touchstart followed by the browser's synthetic
+  // mousedown. Then land a second finger: the draw is cancelled and the pinch
+  // (distance 100 → 200 = 2×) zooms around the centroid (350,300).
   await page.mouse.move(box.x + 200, box.y + 200);
+  await dispatchTouch(page, box, 'touchstart', [{ x: 200, y: 200 }]);
   await page.mouse.down();
-  await dispatch('touchstart', [{ x: 300, y: 300 }, { x: 400, y: 300 }]);
-  await dispatch('touchmove', [{ x: 250, y: 300 }, { x: 450, y: 300 }]);
-  await dispatch('touchend', []);
+  await dispatchTouch(page, box, 'touchstart', [{ x: 300, y: 300 }, { x: 400, y: 300 }]);
+  await dispatchTouch(page, box, 'touchmove', [{ x: 250, y: 300 }, { x: 450, y: 300 }]);
+  await dispatchTouch(page, box, 'touchend', []);
   await page.mouse.up();
   await expect.poll(async () => (await boardElements(page)).length).toBe(0);
 
@@ -135,6 +154,26 @@ test('two-finger touch pinch zooms around the centroid and cancels a half-starte
     const r = (await rects(page))[0]!;
     return { x: Math.round(r.x ?? 0), y: Math.round(r.y ?? 0), width: Math.round(r.width ?? 0) };
   }).toEqual({ x: 350, y: 300, width: 50 });
+});
+
+test('a single-finger touch still starts a draw through the mouse path', async ({ page }) => {
+  await page.goto('/?as=zoom-single-touch');
+  const box = await canvasBox(page);
+
+  // A single-finger touchstart is followed by the browser's synthetic mouse
+  // events. The draw must start (the pinch guard must not suppress it).
+  await page.mouse.move(box.x + 200, box.y + 200);
+  await dispatchTouch(page, box, 'touchstart', [{ x: 200, y: 200 }]);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 360, box.y + 280, { steps: 5 });
+  await page.mouse.up();
+  await dispatchTouch(page, box, 'touchend', []);
+
+  await expect.poll(async () => (await rects(page)).length).toBe(1);
+  await expect.poll(async () => {
+    const r = (await rects(page))[0]!;
+    return { x: Math.round(r.x ?? 0), y: Math.round(r.y ?? 0), width: Math.round(r.width ?? 0) };
+  }).toEqual({ x: 200, y: 200, width: 160 });
 });
 
 test('Safari trackpad gesture events zoom around the gesture point', async ({ page }) => {

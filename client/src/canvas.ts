@@ -2281,6 +2281,7 @@ export class BoardCanvas {
   }
 
   private onTouchStart = (event: TouchEvent): void => {
+    if (event.touches.length >= 2) event.preventDefault();
     this.setTouches(event);
   };
 
@@ -2333,12 +2334,26 @@ export class BoardCanvas {
 
   /** Drop any in-flight single-pointer gesture, like abandoning a tool. */
   private abandonGesture(): void {
+    // Undo any element the in-flight gesture mutated (move/resize/rotate) and
+    // drop a duplicate copy created mid-drag, so the board returns to its
+    // pre-gesture state before settle() flushes pending applies.
+    this.restoreElements(this.dragOrigin);
+    this.restoreElements(this.rotateConnectorOrigins);
+    if (this.dragCloneIds.length > 0) {
+      const cloneIds = new Set(this.dragCloneIds);
+      this.board.elements = this.board.elements.filter((element) => !cloneIds.has(element.id));
+      this.syncGroups();
+      this.restoreElements(this.dragBase);
+    }
+    this.reflowConnectors();
+
     this.mode = 'idle';
     this.start = null;
     this.current = null;
     this.panStart = null;
     this.pendingCheckpoint = null;
     this.pendingDuplicate = false;
+    this.dragOrigin.clear();
     this.dragBase.clear();
     this.dragCloneIds = [];
     this.dragShift = false;
@@ -2346,6 +2361,16 @@ export class BoardCanvas {
     this.appliedDelta = { x: 0, y: 0 };
     this.anchorTargetId = null;
     this.anchorPreview = null;
+    this.rotateCentre = null;
+    this.rotateStartAngle = null;
+    this.rotateAnchorStart = 0;
+    this.rotateConnectorOrigins.clear();
+    this.rotateChanged = false;
+    this.resizeKind = null;
+    this.resizeHandle = null;
+    this.resizeOrigin = null;
+    this.resizeLineId = null;
+    this.resizeLineIndex = null;
     this.refreshCursor();
     this.render();
     this.settle();
@@ -2385,8 +2410,10 @@ export class BoardCanvas {
   private onDown = (event: MouseEvent): void => {
     if (this.inlineEditor) return; // let the editor blur/commit first
     if (event.button !== 0) return; // left button only; right-click opens the menu
-    // A touch gesture owns the board; do not start a pointer draw underneath it.
-    if (this.activeTouches.size > 0) return;
+    // A two-finger pinch owns the board: do not start a pointer draw underneath
+    // it. A single-finger touch must still flow through the mouse path here,
+    // because the browser synthesizes a mousedown for it.
+    if (this.activeTouches.size >= 2) return;
     this.anchorTargetId = null;
     this.anchorPreview = null;
     const point = this.toPoint(event);
@@ -2681,7 +2708,7 @@ export class BoardCanvas {
   }
 
   /** Restore an id→origin map's elements into the board. */
-  private restoreElements(origins: Map<string, Element>): void {
+  private restoreElements(origins: ReadonlyMap<string, Element>): void {
     for (const [id, origin] of origins) {
       const idx = this.board.elements.findIndex((e) => e.id === id);
       if (idx >= 0) this.board.elements[idx] = origin;
