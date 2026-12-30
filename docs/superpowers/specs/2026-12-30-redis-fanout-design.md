@@ -92,16 +92,34 @@ pod (which reconnect to healthy replicas) rather than all sessions at once.
   pod, subscribe to `mori:board:{id}` first, then load the board snapshot from
   Postgres; buffer events arriving during the load, set `last_seq` to the
   loaded revision, drop queued events `<= last_seq`, and require contiguous
-  delivery from `last_seq + 1`. Later local connections reuse the pod's board
-  mirror/cached snapshot while the subscription is healthy; WELCOME still
-  reflects the latest delivered state.
+  delivery from `last_seq + 1`. WELCOME for every new connection is loaded from
+  Postgres (the existing handle-socket read), not trusted from a possibly stale
+  mirror; if the snapshot revision exceeds the room's `last_seq`, the room
+  closes/rebases existing local connections so stale clients resync rather than
+  skipping an edit.
+- **Periodic reconciliation (lost events):** a per-active-board timer
+  (configurable, default ~30s) compares the room's `last_seq` with the
+  authoritative Postgres revision for that board. This catches a committed edit
+  whose publisher crashed/lost Redis before publishing and no later edit
+  revealed a seq gap, plus a missed subscription event with no command error. If
+  the DB revision is greater than `last_seq`, close local sockets for that board
+  (reconnectable normal close) so clients resync via WELCOME. If the board row
+  is gone, close with `board deleted` and drop the room. Storage errors during
+  reconciliation are logged/retried (and fail readiness through the storage
+  health path), never treated as deletion.
 - Cursors are ephemeral: enrich with identity as today and publish
   `CURSOR` events on the board channel; every pod forwards them to local sockets
   (clients ignore their own `connectionId`). No persistence/sequence.
 - Board deletion: after the REST delete succeeds, publish a `board_deleted`
   control event for the board; every pod closes local sockets on that board
   with the existing `board deleted` close reason and removes its local board
-  room/subscription. Local delete also triggers this immediately.
+  room/subscription. Local delete also triggers this immediately. In
+  distributed mode, delete and edit transactions both serialize through the
+  same board row lock: if an edit commits first the delete runs after it; if
+  the delete wins, the edit finds no board row and fails without writing. A
+  lost `board_deleted` publish is caught by periodic reconciliation (missing
+  board row closes sockets with the deletion reason), so deletion is not
+  assumed to be delivered exactly once.
 - Internal Redis envelope is JSON with a type (`apply`, `presence`, `cursor`,
   `board_deleted`) and the payload; it carries the existing protocol frame
   payloads rather than introducing a new client wire format.
@@ -130,11 +148,21 @@ pod (which reconnect to healthy replicas) rather than all sessions at once.
   when configured; 503 if either fails. `/healthz` stays process liveness.
 - Startup in distributed mode fails fast if Redis/Valkey cannot be reached or
   the database is SQLite.
-- Runtime Redis/Valkey failure: fail closed. Mark not-ready, stop applying
-  edits/publishing (return/close rather than local-only), close live WebSockets
-  with a normal close so clients reconnect when healthy; background reconnect
-  restores subscriptions. On subscription reconnect/resubscribe, resync board
-  state via snapshot and fresh WELCOME (or close/reconnect local sockets).
+- Runtime Redis/Valkey failure: fail closed. **Unhealthy means either the
+  command connection fails/times out or the pub/sub subscriber connection is
+  lost/errors** — a healthy PING alone is not enough. On any such loss: mark
+  not-ready, reject new `/ws` upgrades, stop applying edits/publishing (never
+  fall back to local-only), and close local WebSockets with a normal
+  reconnectable close so clients reconnect to healthy pods/resync. A transient
+  blip may close this pod's sockets (clients reconnect); other pods are
+  unaffected by this pod's connection loss. Background reconnect restores the
+  command/subscriber health; new subscriptions/reconnects resync via snapshot
+  and a fresh WELCOME.
+- If a Postgres edit commit succeeds but the subsequent Redis publish fails,
+  the pod is unhealthy/fail-closed as above and closes the editing connection
+  (no APPLY echo is invented); the committed edit is recovered on reconnect via
+  WELCOME snapshot and, on other pods, via seq gaps/reconciliation. Do not
+  silently continue serving local clients without fanout.
 - Do not allow an automatic fallback to local in-process fanout in distributed
   mode: that would silently split a board across pods.
 
@@ -185,7 +213,10 @@ pod (which reconnect to healthy replicas) rather than all sessions at once.
   - presence roster/cursors are visible across pods and disappear on
     disconnect/expiry;
   - board delete closes sockets on both pods;
-  - Redis outage flips readiness to 503/closed behavior and recovers cleanly;
+  - Redis outage (command or subscriber loss) flips readiness to 503/closed
+    behavior and recovers cleanly;
+  - a committed edit whose publish is lost is detected by periodic
+    reconciliation and clients resync; a concurrent delete/edit order is safe;
   - one pod's drain/reconnect leaves sessions on another pod working and
     clients resync cleanly.
 - Provide a way to run the distributed check locally (Compose profile/script);
@@ -203,6 +234,20 @@ pod (which reconnect to healthy replicas) rather than all sessions at once.
     single-writer/fanout statements change;
   - `README.md` env var/configuration and `CHANGELOG.md` `[Unreleased]`;
   - remove Redis fanout from `BACKLOG.md` when shipped (and note the ADR).
+
+## Calls made during builder review
+
+- Committed-but-unpublished edits (and deleted boards) are bounded by a
+  periodic per-active-board Postgres revision/existence reconciliation default
+  ~30s; mismatches close local sockets for reconnect/resync rather than
+  skipping or reconstructing missing edits.
+- Both edit and delete transactions serialize on the board row; deletion is
+  not assumed to be delivered exactly once.
+- Distributed health requires both the Redis command connection and pub/sub
+  subscriber to be healthy; either loss or a post-commit publish failure is
+  fail-closed (pod unready, local sockets closed, no local fallback). A
+  transient pod-local outage may reconnect this pod's clients; other pods keep
+  serving.
 
 ## What is left to the builder
 

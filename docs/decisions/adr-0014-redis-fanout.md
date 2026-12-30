@@ -36,10 +36,15 @@ control bus**:
   roster snapshots and cursor updates are fanned out on the same board bus.
 - Board deletion publishes a control event so every pod closes local sockets
   for that board.
-- If Redis/Valkey is configured but unavailable, the pod fails closed: readiness
-  fails, new edits/connections are not served, and live sockets are closed so
-  clients reconnect and resync from a snapshot. It never silently falls back to
-  local-only fanout.
+- If Redis/Valkey is configured but unavailable (command or subscriber
+  connection), the pod fails closed: readiness fails, new edits/connections are
+  not served, and live sockets are closed so clients reconnect and resync from a
+  snapshot. It never silently falls back to local-only fanout.
+- Active boards are periodically reconciled against the authoritative Postgres
+  revision, so a committed edit whose fanout publish was lost (or a lost
+  deletion event) eventually closes affected local sockets to resync rather
+  than leaving them stale indefinitely. Board delete and edit transactions
+  serialize through the same board row lock.
 - **Without `MORI_REDIS_URL`**, the server keeps the current single-process
   in-memory rooms and broadcast path unchanged (SQLite or PostgreSQL). This is
   the default for local development, tests, and single-replica installs.
