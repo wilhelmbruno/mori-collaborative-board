@@ -14,6 +14,7 @@
 
 - Zoom bounds: `MIN_ZOOM = 0.25`, `MAX_ZOOM = 4`, default `1`; client-local and not persisted.
 - Camera mapping: `screen = board * zoom + {x, y}`; wire/model stay in board coordinates.
+- Pinch zooming must work on macOS trackpad (ctrl-wheel in Chrome/Firefox/Edge, Safari `gesture*` events) and tablet touchscreens (two-finger touch pinch with centroid pan; `touch-action: none` on canvas; cancel an active single-touch gesture when the second finger lands). Browser page zoom/scroll must be prevented.
 - Grid: `GRID_SIZE = 20` board units, `SNAP_RADIUS = 8` screen pixels; magnetic only (no hard quantisation); default off; persisted in `localStorage` under `mori.grid` (`'1'`/`'0'` or remove).
 - Grid toggle is an app-menu item labelled exactly **`Show/hide grid`**, with checked state (`menuitemcheckbox`), not a toolbar button.
 - Existing Shift constraints win over magnetic snapping for that step.
@@ -23,6 +24,7 @@
 ## Review Focus
 
 - Pointer-anchored zoom and hit-testing at extreme zoom (clicking/dragging/resizing the right element at 25% and 400%).
+- Mac trackpad pinch (ctrl-wheel and Safari gesture events) and tablet two-finger pinch/pan, including cancelling a half-started gesture.
 - Screen-constant selection handles and hit targets at every zoom.
 - Inline text/label editors match the element at non-100% zoom, including rotated editors.
 - Remote cursors map board coordinates through the camera and stay screen-sized.
@@ -108,10 +110,61 @@ test('selection handles stay screen-sized and usable when zoomed', async ({ page
 });
 ```
 
+Also add pinch tests:
+
+```ts
+test('two-finger touch pinch zooms around the centroid and cancels a half-started stroke', async ({ page }) => {
+  await page.goto('/?as=zoom-touch-pinch');
+  const box = await canvasBox(page);
+  const dispatch = (type: string, touches: Array<{ x: number; y: number }>) =>
+    page.evaluate(({ type, touches, left, top }) => {
+      const target = document.querySelector('canvas')!;
+      const list = touches.map((t, i) => new Touch({
+        identifier: i + 1, target, clientX: left + t.x, clientY: top + t.y,
+      }));
+      target.dispatchEvent(new TouchEvent(type, {
+        bubbles: true, cancelable: true, touches: list, targetTouches: list, changedTouches: list,
+      }));
+    }, { type, touches, left: box.x, top: box.y });
+
+  // Start a single-finger draw, then land a second finger: the draw is
+  // cancelled and the pinch (distance 100 → 200 = 2×) zooms around (350,300).
+  await page.mouse.move(box.x + 200, box.y + 200);
+  await page.mouse.down();
+  await dispatch('touchstart', [{ x: 300, y: 300 }, { x: 400, y: 300 }]);
+  await dispatch('touchmove', [{ x: 250, y: 300 }, { x: 450, y: 300 }]);
+  await dispatch('touchend', []);
+  await page.mouse.up();
+  await expect.poll(async () => (await boardElements(page)).length).toBe(0);
+
+  // Drawing now from the pinch centroid + 100 screen px gives 50 board units.
+  await drawRect(page, box, { x: 350, y: 300 }, { width: 100, height: 100 });
+  await expect.poll(async () => {
+    const r = (await rects(page))[0]!;
+    return { x: Math.round(r.x ?? 0), y: Math.round(r.y ?? 0), width: Math.round(r.width ?? 0) };
+  }).toEqual({ x: 350, y: 300, width: 50 });
+});
+
+test('Safari trackpad gesture events zoom around the gesture point', async ({ page }) => {
+  await page.goto('/?as=zoom-safari-gesture');
+  const box = await canvasBox(page);
+  await page.evaluate(({ x, y }) => {
+    const target = document.querySelector('canvas')!;
+    for (const [type, scale] of [['gesturestart', 1], ['gesturechange', 1.5], ['gestureend', 1.5]] as const) {
+      const event = new Event(type, { bubbles: true, cancelable: true });
+      Object.assign(event, { scale, clientX: x, clientY: y });
+      target.dispatchEvent(event);
+    }
+  }, { x: box.x + 350, y: box.y + 300 });
+  await drawRect(page, box, { x: 350, y: 300 }, { width: 150, height: 150 });
+  await expect.poll(async () => Math.round((await rects(page))[0]!.width ?? 0)).toBe(100);
+});
+```
+
 - [ ] **Step 2: Run the new tests and verify they fail**
 
 Run: `cd client && npx playwright test e2e/workshop-view.spec.ts`  
-Expected: FAIL (viewport has no zoom / tests time out or geometry is unzoomed).
+Expected: FAIL (viewport has no zoom / pinch and gesture tests time out or geometry is unzoomed).
 
 - [ ] **Step 3: Implement `viewport.ts` and canvas camera**
 
@@ -123,6 +176,8 @@ In `client/src/canvas.ts`:
 - `render()` translates by `(viewport.x, viewport.y)` then scales by `viewport.zoom`; draw elements/preview/custom overlays in board space.
 - Keep screen affordances constant: selection border `1.5/zoom`, handle size/hit `HANDLE_SIZE/zoom`/`HANDLE_HIT/zoom`, anchor radius/hit `ANCHOR_RADIUS/zoom`/`ANCHOR_HIT/zoom`, edge band `EDGE_BAND/zoom`, preview line widths/dashes adjusted by `1/zoom`. Handle cursor hit-testing uses board pointer and scaled hit radius.
 - Plain wheel pans by screen pixels as today; `ctrlKey` wheel (pinch) zooms around the pointer using `zoomAt`; ignore ctrl-wheel while an inline editor is open or a gesture is active (existing guard).
+- **Mac Safari gestures:** listen for `gesturestart`/`gesturechange`/`gestureend` on the canvas with `{ passive: false }`; track starting zoom/scale and call `zoomAt` around the gesture's `clientX`/`clientY` on change (suppress duplicate ctrl-wheel handling while a gesture is active). Prevent default so Safari does not zoom the page.
+- **Tablet touch pinch:** set `canvas.style.touchAction = 'none'`. Add canvas `touchstart`/`touchmove`/`touchend`/`touchcancel` listeners (`{ passive: false }`) tracking two touches: when two touches are present, `preventDefault()`, cancel any current single-pointer gesture (reset mode/start/current/pending checkpoint like tool abandonment), and update the viewport from the pinch start distance and centroid so `zoom = clamp(startZoom * currentDistance/startDistance)` with the starting board point under the starting centroid staying under the moving centroid (pinch + pan). Keep suppressing drawing until all touches end; single-touch paths continue through existing mouse handling.
 - `centerOnContent()` keeps existing 100% centre behaviour for this task (`zoom = 1`, centre bounds; empty `{0,0,1}`).
 - Inline editors (`startInlineEdit`) multiply left/top/size/font/padding/wrap/rotation-origin coordinates by `zoom` and add viewport offset, matching canvas rendering; recenter/resize keep the scaling.
 - Emit the full `Viewport` on pan/zoom/center changes.

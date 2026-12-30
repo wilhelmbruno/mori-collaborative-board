@@ -68,6 +68,18 @@ features are generic canvas and MCP capabilities, not a special workshop mode.
   - `Ctrl/Cmd + wheel` and trackpad pinch (`ctrlKey` wheel) zoom around the
     pointer, keeping the board point under the pointer fixed; plain wheel/
     two-finger scrolling still pans.
+  - **Mac trackpad pinch:** Chrome/Firefox/Edge deliver it as `ctrlKey` wheel;
+    Safari emits `gesturestart`/`gesturechange`/`gestureend` with a cumulative
+    `scale`. Handle the gesture events too (zooming around the gesture point)
+    so pinch works in Safari without also letting the browser zoom the page.
+  - **Tablet touch pinch:** track two active touches on the canvas
+    (`touchstart`/`touchmove`/`touchend`/`touchcancel`, with `touch-action:
+    none` on the canvas so the browser does not zoom/scroll the page).
+    Two-finger pinch zooms around the moving centroid and allows simultaneous
+    two-finger pan; starting a two-finger pinch cancels any in-progress
+    single-touch gesture and suppresses accidental drawing until fingers lift.
+    Single-finger drawing/selection continues through the existing pointer
+    path.
   - A compact zoom group in the toolbar: `−`, current percentage/reset-to-100%,
     `+` (zoom around viewport centre). The existing centre-view button/`0`
     becomes **Fit drawing**: fit all content with padding, capped at 100% and
@@ -181,8 +193,10 @@ made of ordinary rectangles + header text, with no special app behaviour.
 
 ### Testing and docs
 
-- Playwright coverage for zoom bounds, pointer-anchored zoom, pan, toolbar and
-  keyboard zoom/fit, hit-testing/drag/resize/rotate/connectors/inline editing at
+- Playwright coverage for zoom bounds, pointer-anchored zoom, wheel/pinch and
+  synthetic two-finger touch pinch (including centroid anchoring and cancelling
+  an active gesture), Safari gesture events, pan, toolbar and keyboard
+  zoom/fit, hit-testing/drag/resize/rotate/connectors/inline editing at
   non-100% zoom, remote-cursor positioning, app-menu grid toggle persistence,
   magnetic snap in/out of range, move/draw/resize and low-zoom grid density;
   exports unchanged when zoomed/grid on.
