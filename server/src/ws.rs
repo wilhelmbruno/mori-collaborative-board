@@ -4,17 +4,13 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use axum::extract::ws::{CloseFrame, Message, Utf8Bytes, WebSocket};
-use chrono::Utc;
 use uuid::Uuid;
 
 use crate::app::AppState;
 use crate::auth::{Credential, Principal};
-use crate::edits::apply_edit;
 use crate::protocol::{
-    self, msg, ActorKind, Apply, CursorPresence, CursorUpdate, Edit, ErrorMsg, Frame, Participant,
-    Welcome,
+    self, msg, ActorKind, CursorPresence, CursorUpdate, Edit, ErrorMsg, Frame, Participant, Welcome,
 };
-use crate::storage::EditAudit;
 
 /// Classify a connection by how it authenticated: API tokens are agents,
 /// everything else is a human browser session.
@@ -33,36 +29,41 @@ pub async fn handle_socket(
     state: Arc<AppState>,
     mut shutdown: tokio::sync::watch::Receiver<bool>,
 ) {
-    let stored = match state.storage.get_board(board_id, principal.user_id).await {
-        Ok(Some(stored)) => stored,
+    // One id per connection; used to distinguish tabs and filter cursor echoes.
+    let connection_id = Uuid::new_v4();
+    let participant = Participant {
+        connection_id,
+        user_id: principal.user_id,
+        display_name: principal.display_name.clone(),
+        kind: actor_kind(&principal),
+    };
+    let joined = match state
+        .hub
+        .join(board_id, principal.user_id, participant)
+        .await
+    {
+        Ok(Some(joined)) => joined,
         Ok(None) => {
             tracing::warn!(%board_id, "board not found or access denied");
             return;
         }
         Err(err) => {
-            tracing::error!(%board_id, error = %err, "failed to load board");
+            tracing::error!(%board_id, error = %err, "failed to join board hub");
             return;
         }
     };
-
-    let room = state.rooms.get_or_create(stored).await;
-    let mut rx = room.tx.subscribe();
-    let mut closed = room.closed.subscribe();
+    let crate::hub::JoinedBoard {
+        board,
+        mut frames,
+        mut close,
+    } = joined;
     let (mut sink, mut stream) = socket.split();
 
-    // One id per connection; used to distinguish tabs and filter cursor echoes.
-    let connection_id = Uuid::new_v4();
-
-    // Send WELCOME with the current snapshot.
-    let welcome = {
-        let s = room.state.lock().await;
-        Welcome {
-            server_version: protocol::PROTOCOL_VERSION,
-            connection_id,
-            board: s.board.clone(),
-        }
+    let welcome = Welcome {
+        server_version: protocol::PROTOCOL_VERSION,
+        connection_id,
+        board,
     };
-
     use futures_util::{SinkExt, StreamExt};
 
     if let Err(err) = sink
@@ -72,18 +73,9 @@ pub async fn handle_socket(
         .await
     {
         tracing::debug!(error = %err, "failed to send welcome");
+        state.hub.leave(board_id, connection_id).await;
         return;
     }
-
-    // Presence is per connection (a user may have several tabs open). The join
-    // broadcast includes this connection's own roster snapshot.
-    room.add_participant(Participant {
-        connection_id,
-        user_id: principal.user_id,
-        display_name: principal.display_name.clone(),
-        kind: actor_kind(&principal),
-    })
-    .await;
 
     // Keepalive: proxies close idle WebSockets, and dead peers should not linger.
     let mut heartbeat = tokio::time::interval_at(
@@ -100,6 +92,10 @@ pub async fn handle_socket(
                     tracing::debug!(%board_id, connection_id = %connection_id, "closing idle websocket");
                     break;
                 }
+                if let Err(err) = state.hub.heartbeat(board_id, connection_id).await {
+                    tracing::warn!(%board_id, connection_id = %connection_id, error = %err, "hub heartbeat failed");
+                    break;
+                }
                 if sink
                     .send(Message::Binary(Frame::empty(msg::PING).encode().into()))
                     .await
@@ -109,15 +105,17 @@ pub async fn handle_socket(
                 }
             }
             _ = shutdown.changed() => break,
-            _ = closed.changed() => {
-                // The board was deleted: close with a reason the client maps to
-                // "go home" instead of reconnecting to a missing board.
-                let _ = sink
-                    .send(Message::Close(Some(CloseFrame {
-                        code: 1000,
-                        reason: Utf8Bytes::from_static("board deleted"),
-                    })))
-                    .await;
+            _ = close.changed() => {
+                // Board deleted clients leave instead of reconnecting; a
+                // reconnectable close lets clients resync through WELCOME.
+                if matches!(*close.borrow(), Some(crate::hub::CloseReason::BoardDeleted)) {
+                    let _ = sink
+                        .send(Message::Close(Some(CloseFrame {
+                            code: 1000,
+                            reason: Utf8Bytes::from_static("board deleted"),
+                        })))
+                        .await;
+                }
                 break;
             }
             incoming = stream.next() => {
@@ -126,9 +124,14 @@ pub async fn handle_socket(
                     Some(Ok(Message::Binary(bytes))) => {
                         match Frame::decode(&bytes) {
                             Ok(frame) => {
+                                if frame.msg_type == msg::PONG {
+                                    if let Err(err) = state.hub.heartbeat(board_id, connection_id).await {
+                                        tracing::warn!(%board_id, connection_id = %connection_id, error = %err, "hub heartbeat failed");
+                                    }
+                                }
                                 if let Err(err) = handle_frame(
                                     &frame,
-                                    &room,
+                                    board_id,
                                     &state,
                                     &mut sink,
                                     connection_id,
@@ -153,7 +156,7 @@ pub async fn handle_socket(
                     _ => {}
                 }
             }
-            broadcast = rx.recv() => {
+            broadcast = frames.recv() => {
                 match broadcast {
                     Ok(bytes) => {
                         if sink.send(Message::Binary(bytes.into())).await.is_err() {
@@ -161,21 +164,33 @@ pub async fn handle_socket(
                         }
                     }
                     Err(broadcast::error::RecvError::Lagged(_)) => continue,
-                    Err(broadcast::error::RecvError::Closed) => break,
+                    Err(broadcast::error::RecvError::Closed) => {
+                        // The room was removed; if it was deleted, send the
+                        // same reason even if the channel closed won the race.
+                        if matches!(*close.borrow(), Some(crate::hub::CloseReason::BoardDeleted)) {
+                            let _ = sink
+                                .send(Message::Close(Some(CloseFrame {
+                                    code: 1000,
+                                    reason: Utf8Bytes::from_static("board deleted"),
+                                })))
+                                .await;
+                        }
+                        break;
+                    }
                 }
             }
         }
     }
 
     let _ = sink.send(Message::Close(None)).await;
-    room.remove_participant(connection_id).await;
+    state.hub.leave(board_id, connection_id).await;
 }
 
 use tokio::sync::broadcast;
 
 async fn handle_frame(
     frame: &Frame,
-    room: &Arc<crate::rooms::BoardRoom>,
+    board_id: Uuid,
     state: &Arc<AppState>,
     sink: &mut futures_util::stream::SplitSink<WebSocket, Message>,
     connection_id: Uuid,
@@ -224,42 +239,16 @@ async fn handle_frame(
                 )
                 .into());
             }
-            let encoded = {
-                let mut s = room.state.lock().await;
-                let seq = s.revision + 1;
-                // Apply to a copy and commit only after a successful save: a
-                // failed persist must not leave the in-memory board ahead of
-                // storage, and a batch is all-or-nothing for peers.
-                let mut board = s.board.clone();
-                apply_edit(&mut board, &edit);
-                board.updated_at = Utc::now();
-                let audit = EditAudit {
-                    seq,
-                    user_id: principal.user_id,
-                    token_id: principal.token_id,
-                    origin: match actor_kind(principal) {
-                        ActorKind::User => "user",
-                        ActorKind::Agent => "agent",
-                    }
-                    .to_string(),
-                    op: edit.op_name().to_string(),
-                    payload: serde_json::to_value(&edit)?,
-                    created_at: Utc::now(),
-                };
-                state
-                    .storage
-                    .save_board_with_audit(&board, seq, &audit)
-                    .await?;
-                s.board = board;
-                s.revision = seq;
-                let apply = Apply {
-                    seq: seq as u64,
-                    edit: edit.clone(),
-                    origin: actor_kind(principal),
-                };
-                Frame::json(msg::APPLY, &apply).encode()
+            let actor = crate::edits::EditActor {
+                user_id: principal.user_id,
+                token_id: principal.token_id,
+                origin: match actor_kind(principal) {
+                    ActorKind::User => "user",
+                    ActorKind::Agent => "agent",
+                }
+                .to_string(),
             };
-            let _ = room.tx.send(encoded);
+            state.hub.edit(board_id, edit, actor).await?;
             Ok(())
         }
         msg::CURSOR => {
@@ -274,7 +263,7 @@ async fn handle_frame(
                 y: update.y,
                 selection: update.selection,
             };
-            let _ = room.tx.send(Frame::json(msg::CURSOR, &cursor).encode());
+            state.hub.cursor(board_id, cursor).await?;
             Ok(())
         }
         other => {

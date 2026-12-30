@@ -8,9 +8,9 @@ use uuid::Uuid;
 
 use mori_server::app::{self, AppState};
 use mori_server::auth::{discover, AuthConfig, AuthMode, OidcConfig, SessionSigner};
+use mori_server::hub::{BoardHub, LocalBoardHub};
 use mori_server::limits::{AgentLimits, AgentRateLimiter};
 use mori_server::pg_storage::PostgresStorage;
-use mori_server::rooms::Rooms;
 use mori_server::storage::{SqliteStorage, Storage, User};
 
 /// Default fixed identity for the dev auth mode.
@@ -183,9 +183,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             .await?;
     }
 
+    let hub: Arc<dyn BoardHub> = Arc::new(LocalBoardHub::new(storage.clone()));
     let state = Arc::new(AppState {
         storage,
-        rooms: Rooms::default(),
+        hub,
         auth: AuthConfig {
             mode: auth_mode,
             default_user_id,

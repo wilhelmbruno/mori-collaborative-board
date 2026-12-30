@@ -21,18 +21,18 @@ use crate::auth::{
     generate_api_token, hash_api_token, AuthConfig, Credential, CurrentUser, OidcProvider,
     Principal, SessionSigner,
 };
+use crate::hub::BoardHub;
 use crate::invite;
 use crate::limits::AgentRateLimiter;
 use crate::model::Board;
 use crate::oidc;
-use crate::rooms::Rooms;
 use crate::storage::{ApiTokenSummary, BoardSummary, Storage};
 use crate::ws;
 
 /// Shared application state.
 pub struct AppState {
     pub storage: Arc<dyn Storage>,
-    pub rooms: Rooms,
+    pub hub: Arc<dyn BoardHub>,
     pub auth: AuthConfig,
     /// Present when `MORI_AUTH_MODE=oidc`; provider discovered at startup.
     pub oidc: Option<Arc<OidcProvider>>,
@@ -314,24 +314,14 @@ async fn delete_board(
     let board_id = parse_board_id(&id)?;
     require_owner(&state, board_id, principal.user_id).await?;
 
-    // Hold the live room's state lock while deleting so a concurrent edit cannot
-    // be persisted after the board is gone. Then close the room so every
-    // connection leaves with a reason.
-    let room = state.rooms.get(board_id).await;
-    let guard = match &room {
-        Some(room) => Some(room.state.lock().await),
-        None => None,
-    };
     let deleted = state
-        .storage
+        .hub
         .delete_board(board_id, principal.user_id)
         .await
         .map_err(internal)?;
-    drop(guard);
     if !deleted {
         return Err((StatusCode::NOT_FOUND, "board not found".to_string()));
     }
-    state.rooms.close(board_id).await;
     Ok(StatusCode::NO_CONTENT)
 }
 
