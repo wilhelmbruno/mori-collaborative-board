@@ -10,6 +10,20 @@ features a minor bump, and fixes a patch release.
 
 ## [Unreleased]
 
+### Added
+
+- **Client-local zoom.** A bounded camera (25%–400%) zooms around the pointer via
+  **Ctrl/Cmd+wheel** (trackpad pinch), Safari `gesture*` events, and two-finger
+  touch pinch; a toolbar zoom group (−, percentage, +) and **Fit drawing** (`0`
+  or `Cmd/Ctrl+0`) fit the content with padding, capped at 100%. The camera is
+  per client, never persisted, and never exported.
+- **Magnetic grid snapping.** A per-user **Show/hide grid** menu item (persisted
+  in `localStorage`) draws a subtle theme-aware grid behind the board and gently
+  snaps move/draw/resize gestures to the nearest 20-unit line within 8 screen
+  pixels. Shift constraints win for that step, the magnetic radius scales with
+  zoom, and the grid thins out at low zoom. Grid lines are view chrome and never
+  exported.
+
 ### Changed
 
 - **Smaller rotation cursor.** Scale the custom Q-drag rotation cursor SVG (and

@@ -44,9 +44,12 @@ export function snapPointToGrid(point: Point, threshold: number): Point {
 }
 
 /**
- * Adjust a translation delta so the moved box's top-left corner lands on the
- * grid when it is already within `threshold` board units of an intersection.
- * Returns the (possibly unchanged) delta.
+ * Adjust a translation delta so a moved box edge lands on the grid when it is
+ * already within `threshold` board units of a line. The x axis evaluates the
+ * moved left/right edges and the y axis the top/bottom edges, each choosing the
+ * smallest-magnitude adjustment (an edge already on a line contributes 0).
+ * Ties are broken by scanning left, then right (and top, then bottom), keeping
+ * the first strict minimum. Returns the (possibly unchanged) delta.
  */
 export function snapBoxDelta(
   bounds: DragRect,
@@ -54,6 +57,32 @@ export function snapBoxDelta(
   dy: number,
   threshold: number,
 ): { dx: number; dy: number } {
-  const target = snapPointToGrid({ x: bounds.x + dx, y: bounds.y + dy }, threshold);
-  return { dx: target.x - bounds.x, dy: target.y - bounds.y };
+  const left = bounds.x + dx;
+  const right = bounds.x + bounds.width + dx;
+  const top = bounds.y + dy;
+  const bottom = bounds.y + bounds.height + dy;
+  return {
+    dx: dx + nearestEdgeAdjustment([left, right], threshold),
+    dy: dy + nearestEdgeAdjustment([top, bottom], threshold),
+  };
+}
+
+/**
+ * The snap adjustment for the edge among `edges` that is nearest a grid line,
+ * scanning left-to-right and keeping the first strict minimum. Edges outside
+ * the threshold are skipped; an edge already on a line yields 0.
+ */
+function nearestEdgeAdjustment(edges: number[], threshold: number): number {
+  let best = 0;
+  let bestMagnitude = Infinity;
+  for (const edge of edges) {
+    const snapped = Math.round(edge / GRID_SIZE) * GRID_SIZE;
+    const adjustment = snapped - edge;
+    const magnitude = Math.abs(adjustment);
+    if (magnitude <= threshold && magnitude < bestMagnitude) {
+      best = adjustment;
+      bestMagnitude = magnitude;
+    }
+  }
+  return best;
 }

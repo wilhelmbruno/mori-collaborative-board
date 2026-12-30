@@ -36,7 +36,13 @@ import {
   transformStroke,
   type CanvasTheme,
 } from './theme/colors';
-import { gridStepForZoom } from './grid';
+import {
+  gridStepForZoom,
+  snapBoxDelta,
+  snapPointToGrid,
+  snapValue,
+  SNAP_RADIUS,
+} from './grid';
 import { DRAWING_FONT, resolveDrawingFont } from './fonts';
 import {
   boardUnchanged,
@@ -2512,10 +2518,23 @@ export class BoardCanvas {
       }
       default:
         this.mode = 'draw';
-        this.start = point;
-        this.current = this.constrainDraw(point, point, this.tool, event.shiftKey);
+        this.start = this.snapDrawPoint(point, event.shiftKey);
+        this.current = this.constrainDraw(this.start, point, this.tool, event.shiftKey);
+        if (this.gridEnabled && !event.shiftKey) {
+          this.current = snapPointToGrid(this.current, this.gridThreshold());
+        }
     }
   };
+
+  /** The magnetic snap threshold in board units for the current zoom. */
+  private gridThreshold(): number {
+    return SNAP_RADIUS / this.viewport.zoom;
+  }
+
+  /** Snap a draw start point to the grid unless Shift holds an existing constraint. */
+  private snapDrawPoint(point: Point, shift: boolean): Point {
+    return this.gridEnabled && !shift ? snapPointToGrid(point, this.gridThreshold()) : point;
+  }
 
   /** Apply Shift constraints: squares/circles for boxes, 45° snapping for lines. */
   private constrainDraw(from: Point, to: Point, tool: Tool, shift: boolean): Point {
@@ -2662,6 +2681,9 @@ export class BoardCanvas {
     }
     if (this.mode === 'draw' && this.start) {
       this.current = this.constrainDraw(this.start, point, this.tool, event.shiftKey);
+      if (this.gridEnabled && !event.shiftKey) {
+        this.current = snapPointToGrid(this.current, this.gridThreshold());
+      }
     } else {
       this.current = point;
     }
@@ -2762,7 +2784,16 @@ export class BoardCanvas {
     if (!this.start) return;
     let dx = point.x - this.start.x;
     let dy = point.y - this.start.y;
-    if (constrain) ({ dx, dy } = constrainToDirections(dx, dy));
+    if (constrain) {
+      ({ dx, dy } = constrainToDirections(dx, dy));
+    } else if (this.gridEnabled) {
+      // Snap the moved selection's nearest edge; the originals (dragBase) give
+      // the bounds, so an Option-duplicate's copies follow the same delta.
+      const bounds = unionBounds([...this.dragBase.values()]);
+      if (bounds) {
+        ({ dx, dy } = snapBoxDelta(bounds, dx, dy, this.gridThreshold()));
+      }
+    }
 
     // Option held: clone the selection from its start state on the first real
     // movement and drag the clones from then on. The originals never move.
@@ -3055,9 +3086,14 @@ export class BoardCanvas {
       // Two ends on the same element stay free so the line is not collapsed.
       const otherBinding = index === 0 ? element.endBinding : element.startBinding;
       const resolved = this.resolveEndpoint(raw, otherPoint, otherBinding?.elementId);
+      // A free endpoint still gets magnetic grid snapping; attachment wins.
+      const finalPoint =
+        !shift && this.gridEnabled && !resolved.binding
+          ? snapPointToGrid(resolved.point, this.gridThreshold())
+          : resolved.point;
 
       const points: [Point, Point] = [{ ...element.points[0] }, { ...element.points[1] }];
-      points[index] = resolved.point;
+      points[index] = finalPoint;
       const next: Line = { ...element, points };
       if (resolved.binding) {
         if (index === 0) next.startBinding = resolved.binding;
@@ -3069,7 +3105,7 @@ export class BoardCanvas {
       }
       this.board.elements[idx] = next;
       this.anchorTargetId = resolved.targetId;
-      this.anchorPreview = resolved.binding ? resolved.point : null;
+      this.anchorPreview = resolved.binding ? finalPoint : null;
       this.reflowConnectors();
       return;
     }
@@ -3078,15 +3114,39 @@ export class BoardCanvas {
       if (!this.resizeHandle || !this.resizeOrigin || !this.start) return;
       const dx = point.x - this.start.x;
       const dy = point.y - this.start.y;
-      const target = shift
+      let target = shift
         ? constrainResize(this.resizeOrigin, this.resizeHandle, point)
         : resizeBounds(this.resizeOrigin, this.resizeHandle, dx, dy);
+      if (!shift && this.gridEnabled) target = this.snapResizeBounds(target, this.resizeHandle);
       for (const [id, origin] of this.dragOrigin) {
         const idx = this.board.elements.findIndex((e) => e.id === id);
         if (idx >= 0) this.board.elements[idx] = scaleElement(origin, this.resizeOrigin, target);
       }
       this.reflowConnectors();
     }
+  }
+
+  /**
+   * Snap the moved edge(s) of a resize to the grid. Each handle moves one or two
+   * edges (e.g. `se` moves right and bottom); the moving edge position is snapped
+   * with `snapValue`, so only in-range edges move.
+   */
+  private snapResizeBounds(target: DragRect, handle: Handle): DragRect {
+    const threshold = this.gridThreshold();
+    let { x, y, width, height } = target;
+    if (handle.includes('e')) width = snapValue(x + width, threshold) - x;
+    if (handle.includes('w')) {
+      const left = snapValue(x, threshold);
+      width = x + width - left;
+      x = left;
+    }
+    if (handle.includes('s')) height = snapValue(y + height, threshold) - y;
+    if (handle.includes('n')) {
+      const top = snapValue(y, threshold);
+      height = y + height - top;
+      y = top;
+    }
+    return { x, y, width: Math.max(MIN_SIZE, width), height: Math.max(MIN_SIZE, height) };
   }
 
   private finishResize(): void {

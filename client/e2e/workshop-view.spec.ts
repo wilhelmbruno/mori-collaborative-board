@@ -1,9 +1,15 @@
 import { test, expect, type Page } from '@playwright/test';
+import { readFile } from 'node:fs/promises';
 
 /**
  * Zoomed camera core: pointer-anchored zoom (ctrl-wheel), screen-constant
  * selection affordances, tablet two-finger touch pinch, and Safari trackpad
  * gesture events. The board model and wire protocol are unchanged.
+ *
+ * Magnetic snapping: move/draw/resize snap to the 20-unit grid within
+ * `SNAP_RADIUS` screen pixels, Shift bypasses snapping, the magnetic radius
+ * scales with zoom, the grid thins out at low zoom, and exports stay
+ * camera/grid independent.
  */
 
 interface BoardElement {
@@ -304,4 +310,387 @@ test('the app menu toggles the grid and remembers it across reload', async ({ pa
   await page.reload();
   await page.getByRole('button', { name: 'Menu' }).click();
   await expect(page.getByRole('menuitemcheckbox', { name: 'Show/hide grid' })).toBeChecked();
+});
+
+/** Turn the magnetic grid on (it defaults to off). */
+async function enableGrid(page: Page): Promise<void> {
+  await page.getByRole('button', { name: 'Menu' }).click();
+  await page.getByRole('menuitemcheckbox', { name: 'Show/hide grid' }).click();
+}
+
+/**
+ * Zoom by `factor` around the current pointer position (ctrl+wheel, the
+ * trackpad-pinch path). `deltaY` is chosen so `exp(-deltaY * 0.0015) == factor`,
+ * matching the canvas wheel handler.
+ */
+async function zoomBy(page: Page, factor: number): Promise<void> {
+  const deltaY = Math.round(-Math.log(factor) / 0.0015);
+  await page.keyboard.down('Control');
+  await page.mouse.wheel(0, deltaY);
+  await page.keyboard.up('Control');
+}
+
+/** Export the board as native JSON and return the parsed document. */
+async function exportNativeJson(page: Page): Promise<Record<string, unknown>> {
+  await page.getByRole('button', { name: 'Menu' }).click();
+  await page.getByRole('menuitem', { name: 'Export' }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('button', { name: /Native JSON/ }).click();
+  const downloadPromise = page.waitForEvent('download');
+  await dialog.getByRole('button', { name: 'Export' }).click();
+  const path = await (await downloadPromise).path();
+  if (!path) throw new Error('native JSON export produced no file');
+  return JSON.parse(await readFile(path, 'utf8')) as Record<string, unknown>;
+}
+
+/** Export the board as draw.io XML. */
+async function exportDrawio(page: Page): Promise<string> {
+  await page.getByRole('button', { name: 'Menu' }).click();
+  await page.getByRole('menuitem', { name: 'Export' }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('button', { name: /draw\.io/ }).click();
+  const downloadPromise = page.waitForEvent('download');
+  await dialog.getByRole('button', { name: 'Export' }).click();
+  const path = await (await downloadPromise).path();
+  if (!path) throw new Error('draw.io export produced no file');
+  return readFile(path, 'utf8');
+}
+
+/** Export the board as a PNG and return its bytes. */
+async function exportPng(page: Page): Promise<Buffer> {
+  await page.getByRole('button', { name: 'Menu' }).click();
+  await page.getByRole('menuitem', { name: 'Export' }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('button', { name: /PNG image/ }).click();
+  const downloadPromise = page.waitForEvent('download');
+  await dialog.getByRole('button', { name: 'Export' }).click();
+  const path = await (await downloadPromise).path();
+  if (!path) throw new Error('PNG export produced no file');
+  return readFile(path);
+}
+
+/** True when any pixel in the given canvas region is darker than the paper. */
+async function hasGridPixel(
+  page: Page,
+  xFrom: number,
+  xTo: number,
+  yFrom: number,
+  yTo: number,
+): Promise<boolean> {
+  return page.evaluate(
+    ({ xFrom, xTo, yFrom, yTo }) => {
+      const canvas = document.querySelector('canvas')!;
+      const ctx = canvas.getContext('2d')!;
+      const rect = canvas.getBoundingClientRect();
+      const data = ctx.getImageData(
+        xFrom - rect.left,
+        yFrom - rect.top,
+        xTo - xFrom + 1,
+        yTo - yFrom + 1,
+      ).data;
+      for (let i = 0; i < data.length; i += 4) {
+        // Grid colour (#e5e7eb) and its antialiased blends sum well below the
+        // white paper (#ffffff, sum 765).
+        if ((data[i] ?? 0) + (data[i + 1] ?? 0) + (data[i + 2] ?? 0) < 750) return true;
+      }
+      return false;
+    },
+    { xFrom, xTo, yFrom, yTo },
+  );
+}
+
+test('moving snaps to the grid inside the magnetic radius', async ({ page }) => {
+  await page.goto('/?as=snap-move-in');
+  const box = await canvasBox(page);
+  await drawRect(page, box, { x: 202, y: 202 });
+  await expect.poll(async () => (await rects(page)).length).toBe(1);
+  await enableGrid(page);
+
+  // Drag the selection (+80,+80): the moved bounds land on (280,280).
+  await page.mouse.move(box.x + 262, box.y + 242);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 342, box.y + 322, { steps: 5 });
+  await page.mouse.up();
+  await expect
+    .poll(async () => {
+      const r = (await rects(page))[0]!;
+      return { x: Math.round(r.x ?? 0), y: Math.round(r.y ?? 0) };
+    })
+    .toEqual({ x: 280, y: 280 });
+});
+
+test('moving stays free outside the magnetic radius', async ({ page }) => {
+  await page.goto('/?as=snap-move-out');
+  const box = await canvasBox(page);
+  await drawRect(page, box, { x: 210, y: 210 });
+  await expect.poll(async () => (await rects(page)).length).toBe(1);
+  await enableGrid(page);
+
+  await page.mouse.move(box.x + 270, box.y + 250);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 350, box.y + 330, { steps: 5 });
+  await page.mouse.up();
+  await expect
+    .poll(async () => {
+      const r = (await rects(page))[0]!;
+      return { x: Math.round(r.x ?? 0), y: Math.round(r.y ?? 0) };
+    })
+    .toEqual({ x: 290, y: 290 });
+});
+
+test('move snapping aligns the nearest moved edge, not just the top-left corner', async ({ page }) => {
+  await page.goto('/?as=snap-move-edge');
+  const box = await canvasBox(page);
+  // Width 150 is not a multiple of 20, so the left and right edges cannot both
+  // sit on the grid. +7 puts the right edge (357) 3 units from 360 and the left
+  // edge (207) 7 units from 200: the right edge wins and the box lands on 210.
+  await drawRect(page, box, { x: 200, y: 200 }, { width: 150, height: 80 });
+  await expect.poll(async () => (await rects(page)).length).toBe(1);
+  await enableGrid(page);
+
+  await page.mouse.move(box.x + 275, box.y + 240);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 282, box.y + 240, { steps: 3 });
+  await page.mouse.up();
+  await expect.poll(async () => Math.round((await rects(page))[0]!.x ?? 0)).toBe(210);
+});
+
+test('move snapping tie-breaks to the first (left/top) edge', async ({ page }) => {
+  await page.goto('/?as=snap-move-tie');
+  const box = await canvasBox(page);
+  // +5 puts the left edge 5 from 200 and the right edge 5 from 360: an exact
+  // tie, so the left edge wins and the box stays on x=200.
+  await drawRect(page, box, { x: 200, y: 200 }, { width: 150, height: 80 });
+  await expect.poll(async () => (await rects(page)).length).toBe(1);
+  await enableGrid(page);
+
+  await page.mouse.move(box.x + 275, box.y + 240);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 280, box.y + 240, { steps: 3 });
+  await page.mouse.up();
+  await expect.poll(async () => Math.round((await rects(page))[0]!.x ?? 0)).toBe(200);
+});
+
+test('drawing snaps the start and end points to the grid', async ({ page }) => {
+  await page.goto('/?as=snap-draw');
+  const box = await canvasBox(page);
+  await enableGrid(page);
+
+  await page.getByRole('button', { name: 'Rectangle' }).click();
+  await page.mouse.move(box.x + 204, box.y + 204);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 313, box.y + 267, { steps: 5 });
+  await page.mouse.up();
+  await expect
+    .poll(async () => {
+      const r = (await rects(page))[0]!;
+      return {
+        x: Math.round(r.x ?? 0),
+        y: Math.round(r.y ?? 0),
+        width: Math.round(r.width ?? 0),
+        height: Math.round(r.height ?? 0),
+      };
+    })
+    .toEqual({ x: 200, y: 200, width: 120, height: 60 });
+});
+
+test('resizing snaps the moved handle to the grid', async ({ page }) => {
+  await page.goto('/?as=snap-resize');
+  const box = await canvasBox(page);
+  await drawRect(page, box, { x: 200, y: 200 }, { width: 160, height: 80 });
+  await expect.poll(async () => (await rects(page)).length).toBe(1);
+  await enableGrid(page);
+
+  // Select so the handles appear, then drag the SE handle 14px toward (380,300).
+  await page.mouse.click(box.x + 280, box.y + 240);
+  await page.mouse.move(box.x + 360, box.y + 280);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 374, box.y + 294, { steps: 3 });
+  await page.mouse.up();
+  await expect
+    .poll(async () => {
+      const r = (await rects(page))[0]!;
+      return { width: Math.round(r.width ?? 0), height: Math.round(r.height ?? 0) };
+    })
+    .toEqual({ width: 180, height: 100 });
+});
+
+test('Shift bypasses magnetic snapping while drawing', async ({ page }) => {
+  await page.goto('/?as=snap-shift');
+  const box = await canvasBox(page);
+  await enableGrid(page);
+
+  await page.getByRole('button', { name: 'Ellipse' }).click();
+  await page.mouse.move(box.x + 204, box.y + 204);
+  await page.keyboard.down('Shift');
+  await page.mouse.down();
+  await page.mouse.move(box.x + 300, box.y + 300, { steps: 5 });
+  await page.mouse.up();
+  await page.keyboard.up('Shift');
+  await expect
+    .poll(async () => {
+      const e = (await boardElements(page)).find((el) => el.type === 'ellipse')!;
+      return {
+        x: Math.round(e.x ?? 0),
+        y: Math.round(e.y ?? 0),
+        width: Math.round(e.width ?? 0),
+        height: Math.round(e.height ?? 0),
+      };
+    })
+    .toEqual({ x: 204, y: 204, width: 96, height: 96 });
+});
+
+test('magnetic radius scales with zoom: a near edge snaps at 400%', async ({ page }) => {
+  await page.goto('/?as=snap-zoom-left');
+  const box = await canvasBox(page);
+  await drawRect(page, box, { x: 202, y: 203 }, { width: 160, height: 80 });
+  await expect.poll(async () => (await rects(page)).length).toBe(1);
+
+  // Zoom 4× around the rectangle centre (282,243); the centre stays under the pointer.
+  await page.mouse.move(box.x + 282, box.y + 243);
+  await zoomBy(page, 4);
+  await enableGrid(page);
+
+  // Drag left 4 screen px = −1 board: x=201 is 1 board unit from 200, within the
+  // 8/4 = 2 board-unit threshold, so it snaps.
+  await page.mouse.move(box.x + 282, box.y + 243);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 278, box.y + 243, { steps: 3 });
+  await page.mouse.up();
+  await expect.poll(async () => Math.round((await rects(page))[0]!.x ?? 0)).toBe(200);
+});
+
+test('magnetic radius scales with zoom: a far edge stays free at 400%', async ({ page }) => {
+  await page.goto('/?as=snap-zoom-right');
+  const box = await canvasBox(page);
+  await drawRect(page, box, { x: 202, y: 203 }, { width: 160, height: 80 });
+  await expect.poll(async () => (await rects(page)).length).toBe(1);
+
+  await page.mouse.move(box.x + 282, box.y + 243);
+  await zoomBy(page, 4);
+  await enableGrid(page);
+
+  // Drag right 4 screen px = +1 board: x=203 is 3 board units from 200, beyond the
+  // 2 board-unit threshold, so it stays put.
+  await page.mouse.move(box.x + 282, box.y + 243);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 286, box.y + 243, { steps: 3 });
+  await page.mouse.up();
+  await expect.poll(async () => Math.round((await rects(page))[0]!.x ?? 0)).toBe(203);
+});
+
+test('the grid thins out at low zoom (80-unit lines, not 20)', async ({ page }) => {
+  await page.goto('/?as=grid-low-zoom');
+  const box = await canvasBox(page);
+  await enableGrid(page);
+
+  // Zoom to 25% around a point near the board origin (1,1), so the 80-unit line
+  // lands near screen x≈21 while the 40-unit position (no line) is near x≈11.
+  // Sample a narrow band between two horizontal lines so only a vertical line
+  // can match.
+  await page.mouse.move(box.x + 1, box.y + 1);
+  await zoomBy(page, 0.25);
+
+  await expect.poll(() => hasGridPixel(page, 19, 23, 25, 37)).toBe(true);
+  expect(await hasGridPixel(page, 9, 13, 25, 37)).toBe(false);
+});
+
+test('exports are unchanged by the grid and zoom', async ({ page }) => {
+  await page.goto('/?as=export-grid-zoom');
+  const box = await canvasBox(page);
+  await drawRect(page, box, { x: 200, y: 200 }, { width: 160, height: 80 });
+  await expect.poll(async () => (await rects(page)).length).toBe(1);
+
+  await page.mouse.dblclick(box.x + 280, box.y + 240);
+  const editor = page.locator('textarea');
+  await expect(editor).toBeVisible();
+  await editor.fill('Grid test');
+  await editor.press('Enter');
+  await expect(editor).toHaveCount(0);
+
+  const beforeJson = await exportNativeJson(page);
+  const beforeDrawio = await exportDrawio(page);
+  const beforePng = await exportPng(page);
+
+  // Turning the grid on and zooming must not leak into any export format.
+  await enableGrid(page);
+  await page.mouse.move(box.x + 280, box.y + 240);
+  await zoomBy(page, 2);
+  // The zoom re-renders the React chrome (root.render); give the app menu a
+  // beat to settle before driving it again.
+  await page.waitForTimeout(300);
+
+  const afterJson = await exportNativeJson(page);
+  const afterDrawio = await exportDrawio(page);
+  const afterPng = await exportPng(page);
+
+  expect(afterJson).toEqual(beforeJson);
+  // draw.io embeds an export-time `modified` timestamp; everything else must match.
+  const normalizeDrawio = (xml: string) => xml.replace(/modified="[^"]*"/g, 'modified=""');
+  expect(normalizeDrawio(afterDrawio)).toBe(normalizeDrawio(beforeDrawio));
+  // Byte-identical PNG proves grid lines and the zoomed camera never enter the raster.
+  expect(Buffer.compare(beforePng, afterPng)).toBe(0);
+});
+
+test('a shape-label editor matches the zoomed element bounds at 400%', async ({ page }) => {
+  await page.goto('/?as=editor-zoom');
+  const box = await canvasBox(page);
+  await drawRect(page, box, { x: 200, y: 200 }, { width: 160, height: 80 });
+  await expect.poll(async () => (await rects(page)).length).toBe(1);
+
+  await page.mouse.move(box.x + 280, box.y + 240);
+  await zoomBy(page, 4);
+
+  await page.mouse.dblclick(box.x + 280, box.y + 240);
+  const editor = page.locator('textarea');
+  await expect(editor).toBeVisible();
+  const editorBox = await editor.boundingBox();
+  expect(editorBox).not.toBeNull();
+  // Centred on the (zoom-anchored) element centre, and scaled up 4×.
+  expect(Math.abs(editorBox!.x + editorBox!.width / 2 - (box.x + 280))).toBeLessThan(3);
+  expect(Math.abs(editorBox!.y + editorBox!.height / 2 - (box.y + 240))).toBeLessThan(3);
+  expect(editorBox!.width).toBeGreaterThan(500);
+  expect(editorBox!.width).toBeLessThan(700);
+});
+
+test('remote cursors map through the zoom and stay screen-sized', async ({ browser }) => {
+  const aliceContext = await browser.newContext();
+  const alice = await aliceContext.newPage();
+  await alice.goto('/');
+  await alice.getByRole('button', { name: 'Menu' }).click();
+  await alice.getByRole('menuitem', { name: 'Invite link' }).click();
+  const inviteUrl = new URL(
+    await alice.getByRole('textbox', { name: 'Invite link' }).inputValue(),
+  );
+  // Close the invite dialog so it does not hide the toolbar (aria-hidden) later.
+  await alice.keyboard.press('Escape');
+
+  const bobContext = await browser.newContext();
+  const bob = await bobContext.newPage();
+  inviteUrl.searchParams.set('as', 'bob');
+  await bob.goto(inviteUrl.toString());
+  await expect(bob.getByRole('button', { name: 'Rectangle' })).toBeVisible();
+
+  // Both zoom to 200% around the same screen point, so their cameras match.
+  for (const page of [alice, bob]) {
+    await page.mouse.move(100, 100);
+    await zoomBy(page, 2);
+    await expect(page.getByRole('button', { name: 'Reset zoom' })).toHaveText('200%');
+  }
+
+  // Alice's board point under screen (200,100) is (150,100); Bob maps it back
+  // through his 200% camera, so the cursor tip lands at (200,100).
+  await alice.mouse.move(200, 100);
+
+  const svg = bob.locator('[data-testid="remote-cursor"] svg').first();
+  await expect(svg).toBeVisible();
+  const svgBox = await svg.boundingBox();
+  expect(svgBox).not.toBeNull();
+  expect(svgBox!.width).toBeCloseTo(22, 0);
+  expect(svgBox!.height).toBeCloseTo(22, 0);
+  expect(svgBox!.x).toBeCloseTo(200, 0);
+  expect(svgBox!.y).toBeCloseTo(100, 0);
+
+  await aliceContext.close();
+  await bobContext.close();
 });

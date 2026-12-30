@@ -106,6 +106,7 @@ export function ShortcutsDialog({ open, onOpenChange, tools }: ShortcutsDialogPr
               <Row keys={['Two-finger scroll']}>Pan the board</Row>
               <Row keys={[mod, '=']}>Zoom in</Row>
               <Row keys={[mod, '-']}>Zoom out</Row>
+              <Row keys={['0']}>Fit drawing</Row>
               <Row keys={[mod, '0']}>Fit drawing</Row>
               <Row keys={['?']}>Show this list</Row>
             </Section>

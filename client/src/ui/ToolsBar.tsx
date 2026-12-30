@@ -26,6 +26,9 @@ export function ToolsBar({
   onFitView,
 }: ToolsBarProps) {
   const percent = Math.round(zoom * 100);
+  // Zoom shortcuts use the platform modifier, never a bare `-`/`+` (those keep
+  // their z-order meaning).
+  const mod = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl';
   return (
     <div className="fixed left-1/2 top-3 z-10 flex -translate-x-1/2 gap-1 rounded-lg border bg-background/95 p-1.5 shadow-md backdrop-blur">
       {tools.map((def) => {
@@ -68,7 +71,7 @@ export function ToolsBar({
         </TooltipTrigger>
         <TooltipContent>
           <span className="font-medium">Zoom out</span>
-          <span className="ml-2 uppercase opacity-70">−</span>
+          <span className="ml-2 uppercase opacity-70">{mod} −</span>
         </TooltipContent>
       </Tooltip>
       <Tooltip>
@@ -102,7 +105,7 @@ export function ToolsBar({
         </TooltipTrigger>
         <TooltipContent>
           <span className="font-medium">Zoom in</span>
-          <span className="ml-2 uppercase opacity-70">+</span>
+          <span className="ml-2 uppercase opacity-70">{mod} +</span>
         </TooltipContent>
       </Tooltip>
 
