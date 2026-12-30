@@ -24,7 +24,7 @@ Boards are **personal by default**: only the owner sees a drawing until they exp
 - **Live collaboration** — server-authoritative edits over WebSocket, presence roster, and remote cursors.
 - **Invitation links** — signed, expiring links grant collaborator access; the owner can reset them.
 - **OIDC authentication** — target Entra ID, works with any compliant provider. No passwords stored.
-- **Agent integration (MCP)** — a stdio adapter lets an AI agent read and edit boards as the user, through the same authoritative edit path; multi-element tool calls are sent as one atomic batch.
+- **Agent integration (MCP)** — a stdio adapter lets an AI agent read and edit boards as the user, through the same authoritative edit path; multi-element tool calls are sent as one atomic batch. Draw mode (`MORI_MCP_MODE=draw`) adds generic workshop helpers — `create_regions` for visual section/bucket boxes and `arrange_elements` for batch grid packing — used suggest-first: the agent proposes categories and only mutates after explicit confirmation.
 - **Swappable storage** — SQLite for local development, PostgreSQL in production/Compose.
 - **Single container image** — static musl server + client bundle on `distroless/static`, targeting Kubernetes/OpenShift.
 
@@ -130,6 +130,7 @@ Create a token in the app (**menu → Agent token**), then configure your agent 
 | `MORI_URL` | Server base URL, e.g. `http://localhost:3000` |
 | `MORI_API_TOKEN` | `mori_pat_…` token (required) |
 | `MORI_BOARD_ID` | Default board id (optional) |
+| `MORI_MCP_MODE` | `diagram` (default) or `draw` (adds element primitives and the workshop helpers `create_regions` / `arrange_elements`) |
 | `MORI_MCP_DEBUG` | `1` for transport diagnostics |
 
 See [`mcp/README.md`](mcp/README.md) for Zed/Claude Desktop configuration and the tool list, and [`docs/architecture/agent-integration.md`](docs/architecture/agent-integration.md) for the design.

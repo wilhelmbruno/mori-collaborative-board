@@ -56,7 +56,7 @@ Environment:
 | `MORI_URL` | no | Server base URL (default `http://127.0.0.1:3000`) |
 | `MORI_API_TOKEN` | **yes** | Token from step 1 |
 | `MORI_BOARD_ID` | no | Default board for **reads** (writes always take an explicit `boardId`) |
-| `MORI_MCP_MODE` | no | `diagram` (default) exposes the authoring contract; `draw` adds the element primitives. See **Tools**. |
+| `MORI_MCP_MODE` | no | `diagram` (default) exposes the authoring contract; `draw` adds the element primitives and workshop helpers (`create_regions`, `arrange_elements`). See **Tools**. |
 | `MORI_MCP_DEBUG` | no | `1` for transport diagnostics on stderr |
 
 ### Zed
@@ -132,7 +132,7 @@ the server also sends a short recipe as MCP `instructions`.
 |---|---|
 | `list_boards` | List accessible boards (auto-selects if exactly one) |
 | `create_board` | Create a board and select it |
-| `get_board` | Read the board snapshot (`summary: true` returns `{ id, type, label, bounds, groupId, diagramId, container }` per element — use `diagramId` to find a diagram's elements) |
+| `get_board` | Read the board snapshot (`summary: true` returns `{ id, type, label, bounds, groupId, diagramId, container, regionId, regionLabel }` per element — use `diagramId` to find a diagram's elements and `regionId`/`regionLabel` to identify region boxes and headers) |
 | `create_diagram` | Author a whole diagram in one call, including named containers |
 | `edit_diagram` | Change a diagram by node name (add, rename, remove, rewire) |
 | `import_mermaid` | Import a Mermaid flowchart instead |
@@ -140,11 +140,16 @@ the server also sends a short recipe as MCP `instructions`.
 
 ### Draw mode (`MORI_MCP_MODE=draw`)
 
-Adds the element primitives, for adjusting an existing board or freeform work:
-`use_board`, `add_rectangle` / `add_ellipse`, `add_line`, `add_elements`,
-`add_text`, `update_element`, `delete_element`, `move_element`, `place_beside`,
-`align_elements`, `bring_to_front` / `send_to_back`, `group_elements` /
-`ungroup_elements`.
+Adds the element primitives and workshop helpers, for adjusting an existing
+board, freeform work, or board setup/arrangement: `use_board`, `add_rectangle` /
+`add_ellipse`, `add_line`, `add_elements`, `add_text`, `update_element`,
+`delete_element`, `move_element`, `place_beside`, `align_elements`,
+`bring_to_front` / `send_to_back`, `group_elements` / `ungroup_elements`,
+`create_regions`, `arrange_elements`.
+
+`create_regions` and `arrange_elements` are draw-mode only; diagram mode and its
+defaults are unchanged. See **Workshop regions and arrangement** below for their
+contracts and the suggest-first workflow.
 
 Resources (both modes): `mori://boards` and `mori://board/{id}`.
 
@@ -327,6 +332,77 @@ coordinates:
 own bounding box. Both tools reflow attached connectors and report the ids they
 touched. `set_label` labels any element (`{ "id", "text", "fontSize?" }`); an
 empty `text` clears a shape or connector label.
+
+## Workshop regions and arrangement
+
+> Both tools are **draw-mode** tools (`MORI_MCP_MODE=draw`). They are generic
+> whiteboard helpers — not post-it-specific; any element type can be arranged or
+> placed alongside/in a region.
+
+### Visual regions (`create_regions`)
+
+Create sections or categorisation buckets as **ordinary background rectangles
+plus standalone header text**, grouped together. Regions are visual boxes only:
+no element becomes a member, and nothing is automatically grouped with them.
+
+```jsonc
+// create_regions
+{
+  "boardId": "<board-id>",
+  "regions": [
+    { "label": "Group A", "x": 0, "y": 80, "width": 600, "height": 400 },
+    { "label": "Ideas", "x": 660, "y": 80, "width": 600, "height": 400,
+      "strokeColor": "#1e1e1e", "fillColor": "transparent" }
+  ]
+}
+// → { "regions": [{ "label", "rectangleId", "headerId", "groupId", "bounds" }] }
+```
+
+- Each region's header text sits just above the box's top-left edge; box and
+  header share a `groupId` and carry `meta.regionId` / `meta.regionLabel`.
+- One call is one batch: the box and header are upserted and sent to the **back**
+  of the z-order (box before header), so existing notes stay above and selectable.
+- `get_board({ summary: true })` includes `regionId` and `regionLabel` when
+  present. Membership is not stored — infer which elements are inside a region
+  geometrically from their bounds.
+
+### Batch arrangement (`arrange_elements`)
+
+```jsonc
+// arrange_elements — pack elements row-major into a uniform grid
+{
+  "boardId": "<board-id>",
+  "ids": ["<note-1>", "<note-2>", "<note-3>"],
+  "x": 40,
+  "y": 160,
+  "columns": 2,
+  "gapX": 20,
+  "gapY": 20
+}
+// → { "placed": [{ "id", "x", "y" }], "bounds": { "x", "y", "width", "height" } }
+```
+
+- `ids` is the placement order (row-major, left-to-right/top-to-bottom); `x`/`y`
+  is the top-left of the whole packed block.
+- Cells are uniform, sized to the largest selected element's width and height;
+  each element is top-left aligned in its cell. `columns` defaults to
+  `ceil(sqrt(n))`; `gapX` and `gapY` default to `20` board units.
+- Works on any element type, reflows attached connectors in the same batch, and
+  returns each final position plus the block bounds.
+- Empty `ids` arrays or an id that is not on the board are errors, never a
+  silent no-op.
+
+### Suggest first, mutate on request
+
+Agents should organise a board in two steps:
+
+1. **Read and propose (no mutations).** Read the board (`get_board` summary) and
+   reply with a text proposal: categories, bucket headers, element ids and
+   suggested positions/assignments.
+2. **Apply only after explicit confirmation.** Once the facilitator explicitly
+   confirms, call `create_regions` and `arrange_elements` to apply the proposal.
+   Each call is a batch (one undo step), and a human can revert an agent batch
+   with Cmd/Ctrl+Z.
 
 ## Board selection
 
