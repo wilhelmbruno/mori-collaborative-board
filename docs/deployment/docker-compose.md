@@ -41,6 +41,14 @@ cache mounts keep subsequent rebuilds fast.
 |---|---|
 | `mori` | The single image. `read_only` root FS, `tmpfs` at `/tmp`, non-root distroless, all capabilities dropped. |
 | `postgres` | `postgres:16-alpine`, healthchecked, data in the `postgres-data` volume. |
+| `valkey` | Optional local Redis-compatible broker under the `fanout` profile (`docker compose --profile fanout up -d valkey`); not started by default. |
+
+The default stack stays single-instance without Redis/Valkey. For local
+multi-replica fanout testing, start the optional broker and run
+`MORI_TEST_POSTGRES_URL=postgres://mori:mori@127.0.0.1:5432/mori
+MORI_TEST_REDIS_URL=redis://127.0.0.1:6379 make fanout-e2e`, or run two
+`mori-server` processes with `MORI_REDIS_URL` pointing at Valkey. Distributed
+mode requires PostgreSQL and fails closed if Redis/Valkey is unreachable.
 
 `MORI_DATABASE_URL` is set to `postgres://mori:mori@postgres:5432/mori` inside the
 Compose network. The Postgres port is published as `${POSTGRES_PORT:-5432}` for

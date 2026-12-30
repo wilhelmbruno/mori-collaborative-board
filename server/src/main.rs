@@ -233,6 +233,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
 
     let drain_delay = parse_secs(env::var("MORI_DRAIN_DELAY_SECS").ok().as_deref(), 5, 0);
+    let shutdown_grace = parse_secs(env::var("MORI_SHUTDOWN_GRACE_SECS").ok().as_deref(), 5, 0);
     let draining = Arc::new(AtomicBool::new(false));
     let state = Arc::new(AppState {
         storage,
@@ -256,9 +257,27 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let listener = TcpListener::bind(&bind).await?;
     tracing::info!(%bind, "mori server listening");
 
-    axum::serve(listener, app)
-        .with_graceful_shutdown(shutdown_signal(shutdown_tx, draining, drain_delay))
-        .await?;
+    let mut shutdown_observer = shutdown_tx.subscribe();
+    let server = async move {
+        axum::serve(listener, app)
+            .with_graceful_shutdown(shutdown_signal(shutdown_tx.clone(), draining, drain_delay))
+            .await
+    };
+    tokio::pin!(server);
+    tokio::select! {
+        result = &mut server => result?,
+        _ = async {
+            if shutdown_observer.changed().await.is_err() {
+                std::future::pending::<()>().await;
+            }
+            tokio::time::sleep(shutdown_grace).await;
+        } => {
+            tracing::warn!(
+                grace_secs = shutdown_grace.as_secs(),
+                "graceful shutdown timed out; exiting"
+            );
+        }
+    }
     Ok(())
 }
 

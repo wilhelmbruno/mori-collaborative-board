@@ -788,17 +788,19 @@ impl BoardHub for RedisBoardHub {
 
     async fn leave(&self, board_id: Uuid, connection_id: Uuid) {
         let room = self.rooms.lock().await.get(&board_id).cloned();
-        let Some(room) = room else { return };
-        let removed = room.local.lock().await.remove(&connection_id).is_some();
-        if !removed {
-            return;
+        if let Some(room) = &room {
+            room.local.lock().await.remove(&connection_id);
         }
-        self.remove_presence_for(board_id, Some(&room), connection_id)
+        // Remove presence even when fail-closed already drained the local room,
+        // otherwise reconnects see stale participants until the TTL expires.
+        self.remove_presence_for(board_id, room.as_ref(), connection_id)
             .await;
-        let empty = room.local.lock().await.is_empty();
-        if empty {
-            self.close_room(board_id, &room, CloseReason::Reconnect, true)
-                .await;
+        if let Some(room) = room {
+            let empty = room.local.lock().await.is_empty();
+            if empty {
+                self.close_room(board_id, &room, CloseReason::Reconnect, true)
+                    .await;
+            }
         }
     }
 
@@ -807,7 +809,8 @@ impl BoardHub for RedisBoardHub {
         if !deleted {
             return Ok(false);
         }
-        if let Some(room) = self.rooms.lock().await.get(&board_id).cloned() {
+        let room = { self.rooms.lock().await.get(&board_id).cloned() };
+        if let Some(room) = room {
             self.close_room(board_id, &room, CloseReason::BoardDeleted, true)
                 .await;
         }

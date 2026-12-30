@@ -7,6 +7,17 @@ x-mori-image: &mori-image
   image: mori:compose
 
 services:
+  valkey:
+    image: valkey/valkey:8-alpine
+    profiles: ["fanout"]
+    healthcheck:
+      test: ["CMD", "valkey-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    ports:
+      - "${VALKEY_PORT:-6379}:6379"
+
   postgres:
     image: postgres:16-alpine
     environment:
