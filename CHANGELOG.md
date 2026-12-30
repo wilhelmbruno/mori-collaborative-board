@@ -10,6 +10,11 @@ features a minor bump, and fixes a patch release.
 
 ## [Unreleased]
 
+### Changed
+
+- **Smaller rotation cursor.** Scale the custom Q-drag rotation cursor SVG (and
+  its hotspot) to 75% so it sits closer to the stock cursor sizes.
+
 ## [1.1.2] — 2026-12-29
 
 ### Fixed

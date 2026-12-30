@@ -1011,13 +1011,13 @@ const CURSORS: Record<BuiltInTool, string> = {
 
 /** Circular-arrow cursor shown while Q (rotation) is active. */
 const ROTATE_CURSOR_SVG =
-  '<svg xmlns="http://www.w3.org/2000/svg" width="28" height="28" viewBox="0 0 24 24" fill="none" stroke-linecap="round" stroke-linejoin="round">' +
+  '<svg xmlns="http://www.w3.org/2000/svg" width="21" height="21" viewBox="0 0 24 24" fill="none" stroke-linecap="round" stroke-linejoin="round">' +
   '<path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8" stroke="#fff" stroke-width="5"/>' +
   '<path d="M21 3v5h-5" stroke="#fff" stroke-width="5"/>' +
   '<path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8" stroke="#111" stroke-width="2.5"/>' +
   '<path d="M21 3v5h-5" stroke="#111" stroke-width="2.5"/>' +
   '</svg>';
-const ROTATE_CURSOR = `url("data:image/svg+xml,${encodeURIComponent(ROTATE_CURSOR_SVG)}") 12 12, grab`;
+const ROTATE_CURSOR = `url("data:image/svg+xml,${encodeURIComponent(ROTATE_CURSOR_SVG)}") 9 9, grab`;
 
 export class BoardCanvas {
   private canvas: HTMLCanvasElement;
