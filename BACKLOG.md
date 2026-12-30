@@ -19,6 +19,7 @@ and note them in `CHANGELOG.md`. Items we are actively building live in
 | **Excalidraw export** | draw.io, native JSON and PNG cover sharing out of Mori; Excalidraw's mapping and fidelity policy need their own work | Users or integrations need `.excalidraw` output (see below) |
 | **Excalidraw import** | Sharing out is covered by draw.io/native JSON/PNG; import needs a careful, lossy mapping | Users need to migrate existing `.excalidraw` files in |
 | **draw.io import** | Lowest value and highest mapping cost of the import targets | Enterprise migration demand justifies the bridge |
+| **Example Kubernetes manifests** | `openshift.md` and ADR-0014 document the multi-replica topology; checked-in manifests add deployment surface and force platform/secret/provisioning choices | Users want a copyable multi-replica deployment reference instead of prose guidance |
 | **Append-only edit log (CRDT path)** | Current snapshot + `board_edits` audit suffices at the ~20-session target; the substrate choice belongs with the future CRDT ADR | Offline/CRDT convergence or multi-replica ordering becomes a requirement — preferred path to an op-based CRDT (see below) |
 | **CRDT / offline support** | Changes the document model, persistence, protocol and undo semantics; the authoritative single-writer model is simpler and sufficient at this scale | Offline editing or multi-replica convergence becomes a product requirement (see the detailed note below) |
 
@@ -113,6 +114,36 @@ common “hand the diagram to a draw.io user” case.
 mxGraph style model to approximate.
 
 **References.** `docs/architecture/data-layer.md` (§ Export targets).
+
+## Example Kubernetes manifests
+
+**What.** Checked-in, commented example manifests (plain YAML, Kustomize, or
+Helm) for a production-shaped multi-replica Mori deployment: Deployment using
+`/healthz` and `/readyz`, RollingUpdate `maxUnavailable: 0` / `maxSurge: 1`,
+PodDisruptionBudget, probes and `terminationGracePeriodSeconds` above
+`MORI_DRAIN_DELAY_SECS` + `MORI_SHUTDOWN_GRACE_SECS`, PostgreSQL and
+Redis/Valkey wiring (`MORI_REDIS_URL`), ConfigMap/Secret, migration Job, and
+Service plus Ingress or OpenShift Route.
+
+**Why deferred.** `docs/deployment/openshift.md`, `environments.md`, and
+ADR-0014 already document the topology, env vars, probes, and rolling-update
+guidance, while Docker Compose covers local evaluation. Maintaining manifests
+adds deployment surface and requires decisions about target platform, secret
+handling, and database/broker provisioning.
+
+**Start when.** Users need a copyable multi-replica starting point rather than
+prose guidance, or we want a cluster example to exercise rolling updates and
+fail-closed readiness.
+
+**Prerequisites.** Decide plain YAML vs Kustomize/Helm and OpenShift vs vanilla
+Kubernetes, secret/credential handling, PostgreSQL and Redis/Valkey provisioning
+expectations, image digest/GitOps handoff per ADR-0013, and a dry-run or
+kind/cluster smoke test covering `/readyz` and drain.
+
+**References.** `docs/deployment/openshift.md`,
+`docs/deployment/environments.md`,
+`docs/decisions/adr-0014-redis-fanout.md`, `docs/deployment/image.md`,
+`docs/deployment/docker-compose.md`.
 
 ## Append-only edit log (CRDT path)
 
