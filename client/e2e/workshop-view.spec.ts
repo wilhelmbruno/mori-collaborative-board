@@ -14,6 +14,7 @@ interface BoardElement {
   width?: number;
   height?: number;
   rotation?: number;
+  points?: { x: number; y: number }[];
 }
 
 async function boardElements(page: Page): Promise<BoardElement[]> {
@@ -174,6 +175,64 @@ test('a single-finger touch still starts a draw through the mouse path', async (
     const r = (await rects(page))[0]!;
     return { x: Math.round(r.x ?? 0), y: Math.round(r.y ?? 0), width: Math.round(r.width ?? 0) };
   }).toEqual({ x: 200, y: 200, width: 160 });
+});
+
+test('pinch during a line-endpoint resize restores the line geometry', async ({ page }) => {
+  await page.goto('/?as=zoom-line-resize-abandon');
+  const box = await canvasBox(page);
+
+  // Draw a line (200,300) → (300,400) and select it.
+  await page.getByRole('button', { name: 'Line' }).click();
+  await page.mouse.move(box.x + 200, box.y + 300);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 300, box.y + 400, { steps: 5 });
+  await page.mouse.up();
+  await page.mouse.click(box.x + 250, box.y + 350);
+
+  // Grab the end handle and drag it, then land a second finger: the pinch
+  // abandons the resize and must roll the endpoint back.
+  await page.mouse.move(box.x + 300, box.y + 400);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 350, box.y + 350, { steps: 5 });
+  await dispatchTouch(page, box, 'touchstart', [{ x: 500, y: 300 }, { x: 600, y: 300 }]);
+  await dispatchTouch(page, box, 'touchend', []);
+  await page.mouse.up();
+
+  // The line is still selected. Drag its body by (50,50): the persisted
+  // geometry reveals whether the abandoned resize was rolled back.
+  await page.mouse.move(box.x + 250, box.y + 350);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 300, box.y + 400, { steps: 5 });
+  await page.mouse.up();
+
+  await expect.poll(async () => {
+    const line = (await boardElements(page)).find((e) => e.type === 'line');
+    return line?.points?.map((p) => ({ x: Math.round(p.x), y: Math.round(p.y) }));
+  }).toEqual([{ x: 250, y: 350 }, { x: 350, y: 450 }]);
+});
+
+test('pinch during an alt-duplicate drag restores selection to the originals', async ({ page }) => {
+  await page.goto('/?as=zoom-alt-abandon');
+  const box = await canvasBox(page);
+  await drawRect(page, box, { x: 200, y: 200 }, { width: 160, height: 80 });
+  await expect.poll(async () => (await rects(page)).length).toBe(1);
+
+  // Select it, then start an Alt-drag that creates a duplicate.
+  await page.mouse.click(box.x + 280, box.y + 240);
+  await page.keyboard.down('Alt');
+  await page.mouse.move(box.x + 280, box.y + 240);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 330, box.y + 240, { steps: 5 });
+  // Land a second finger: the pinch abandons the drag, dropping the copy.
+  await dispatchTouch(page, box, 'touchstart', [{ x: 500, y: 300 }, { x: 600, y: 300 }]);
+  await dispatchTouch(page, box, 'touchend', []);
+  await page.mouse.up();
+  await page.keyboard.up('Alt');
+
+  // Only the original remains, and it is selected again: Delete removes it.
+  await expect.poll(async () => (await rects(page)).length).toBe(1);
+  await page.keyboard.press('Delete');
+  await expect.poll(async () => (await rects(page)).length).toBe(0);
 });
 
 test('Safari trackpad gesture events zoom around the gesture point', async ({ page }) => {

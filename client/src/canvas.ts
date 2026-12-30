@@ -2344,6 +2344,9 @@ export class BoardCanvas {
       this.board.elements = this.board.elements.filter((element) => !cloneIds.has(element.id));
       this.syncGroups();
       this.restoreElements(this.dragBase);
+      // The selection was pointing at the now-removed clones; restore it to the
+      // originals so the user keeps their selection after the gesture is dropped.
+      this.selected = new Set(this.dragBase.keys());
     }
     this.reflowConnectors();
 
@@ -2487,6 +2490,9 @@ export class BoardCanvas {
         this.resizeLineIndex = handle.id === 'start' ? 0 : 1;
         this.start = point;
         this.current = point;
+        // Record the original line so an abandoned gesture can restore it.
+        this.dragOrigin.clear();
+        this.dragOrigin.set(only.id, only);
         return;
       }
       const bounds = unionBounds(elements);
