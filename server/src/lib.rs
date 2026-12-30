@@ -12,6 +12,7 @@ pub mod model;
 pub mod oidc;
 pub mod pg_storage;
 pub mod protocol;
+pub mod redis_hub;
 pub mod rooms;
 pub mod storage;
 pub mod ws;

@@ -22,6 +22,7 @@ pub fn presence_key(board_id: Uuid) -> String {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
+#[allow(clippy::large_enum_variant)]
 pub enum FanoutEvent {
     Apply { apply: Apply },
     Presence { presence: Presence },
