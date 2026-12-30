@@ -90,9 +90,10 @@ features are generic canvas and MCP capabilities, not a special workshop mode.
 
 ### Magnetic grid
 
-- A per-user toggle in the toolbar (pressed state, tooltip, `aria-pressed`),
-  persisted in `localStorage` (default off). Turning it on shows a subtle
-  theme-aware grid behind all elements and enables snapping; off hides both.
+- A per-user app-menu item labelled **“Show/hide grid”** (in the hamburger
+  menu, with a checked state), persisted in `localStorage` (default off).
+  Turning it on shows a subtle theme-aware grid behind all elements and
+  enables snapping; off hides both.
 - Grid cells are `GRID_SIZE = 20` board units. Snapping is **magnetic**:
   `SNAP_RADIUS = 8` screen pixels (converted to `8 / zoom` board units). A
   candidate within that radius snaps to the nearest grid line; otherwise it
@@ -182,9 +183,9 @@ made of ordinary rectangles + header text, with no special app behaviour.
 
 - Playwright coverage for zoom bounds, pointer-anchored zoom, pan, toolbar and
   keyboard zoom/fit, hit-testing/drag/resize/rotate/connectors/inline editing at
-  non-100% zoom, remote-cursor positioning, grid toggle persistence, magnetic
-  snap in/out of range, move/draw/resize and low-zoom grid density; exports
-  unchanged when zoomed/grid on.
+  non-100% zoom, remote-cursor positioning, app-menu grid toggle persistence,
+  magnetic snap in/out of range, move/draw/resize and low-zoom grid density;
+  exports unchanged when zoomed/grid on.
 - MCP tests for `create_regions` (element/group creation, batch/undo, generic
   use), `arrange_elements` (packing, connectors, batch), and agent guidance;
   existing diagram-mode tools remain unchanged.
