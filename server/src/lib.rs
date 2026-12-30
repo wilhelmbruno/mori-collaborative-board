@@ -3,6 +3,7 @@
 pub mod app;
 pub mod auth;
 pub mod edits;
+pub mod fanout;
 pub mod hub;
 pub mod invite;
 pub mod limits;
