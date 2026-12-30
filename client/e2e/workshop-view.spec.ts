@@ -249,3 +249,35 @@ test('Safari trackpad gesture events zoom around the gesture point', async ({ pa
   await drawRect(page, box, { x: 350, y: 300 }, { width: 150, height: 150 });
   await expect.poll(async () => Math.round((await rects(page))[0]!.width ?? 0)).toBe(100);
 });
+
+test('toolbar zoom controls clamp to 25% and 400% and can reset', async ({ page }) => {
+  await page.goto('/?as=zoom-toolbar');
+  const zoomIn = page.getByRole('button', { name: 'Zoom in' });
+  const zoomOut = page.getByRole('button', { name: 'Zoom out' });
+  const reset = page.getByRole('button', { name: 'Reset zoom' });
+
+  for (let i = 0; i < 15; i += 1) await zoomIn.click();
+  await expect(reset).toHaveText('400%');
+  for (let i = 0; i < 30; i += 1) await zoomOut.click();
+  await expect(reset).toHaveText('25%');
+  await reset.click();
+  await expect(reset).toHaveText('100%');
+});
+
+test('keyboard zoom and fit drawing work', async ({ page }) => {
+  await page.goto('/?as=zoom-keys');
+  const box = await canvasBox(page);
+  await drawRect(page, box, { x: 200, y: 200 }, { width: 160, height: 80 });
+  await expect.poll(async () => (await rects(page)).length).toBe(1);
+
+  await page.keyboard.press('Control+Equal');
+  await expect(page.getByRole('button', { name: 'Reset zoom' })).toHaveText('125%');
+  await page.keyboard.press('Control+Minus');
+  await expect(page.getByRole('button', { name: 'Reset zoom' })).toHaveText('100%');
+  await page.keyboard.press('Control+Equal');
+  await page.keyboard.press('Control+0');
+  await expect(page.getByRole('button', { name: 'Reset zoom' })).toHaveText('100%');
+
+  // Fit button is available with the same behaviour as 0.
+  await expect(page.getByRole('button', { name: 'Fit drawing' })).toBeVisible();
+});

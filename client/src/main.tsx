@@ -300,6 +300,11 @@ async function main(): Promise<void> {
     for (const element of reflowed) send({ op: 'upsert_element', element });
   };
 
+  // The camera zoom is mirrored into React state (for the toolbar percentage);
+  // `renderUi` re-renders the chrome when it changes.
+  let zoom = 1;
+  let renderUi: (() => void) | null = null;
+
   const canvas = new BoardCanvas({
     onCreate: (intent) => {
       const element = buildElement(intent);
@@ -376,7 +381,13 @@ async function main(): Promise<void> {
       });
     },
     onToolChange: (tool) => tools.set(tool),
-    onViewportChange: (viewport) => cursors.setViewport(viewport),
+    onViewportChange: (viewport) => {
+      cursors.setViewport(viewport);
+      if (viewport.zoom !== zoom) {
+        zoom = viewport.zoom;
+        renderUi?.();
+      }
+    },
   });
 
   const applyEdit = (edit: Edit, reflow = true): void => {
@@ -472,34 +483,42 @@ async function main(): Promise<void> {
     })();
   };
 
-  createRoot(document.getElementById('app')!).render(
-    <StrictMode>
-      <UiRoot
-        controller={tools}
-        presence={presence}
-        connection={connection}
-        theme={theme}
-        boardId={board.id}
-        me={me}
-        getTitle={() => boardTitle}
-        onNewDrawing={async (title) => {
-          const created = await createBoard(title);
-          window.location.assign(boardLink(created.id));
-        }}
-        onRenameDrawing={async (title) => {
-          const updated = await renameBoard(board.id, title);
-          boardTitle = normalizeTitle(updated.title);
-          document.title = browserTitle(boardTitle);
-        }}
-        onOpenBoard={(id) => window.location.assign(boardLink(id))}
-        onBoardDeleted={leaveToAnotherBoard}
-        onCenterView={() => canvas.centerOnContent()}
-        onExport={async (format) => {
-          await exportBoard(canvas, format);
-        }}
-      />
-    </StrictMode>,
-  );
+  const root = createRoot(document.getElementById('app')!);
+  renderUi = () => {
+    root.render(
+      <StrictMode>
+        <UiRoot
+          controller={tools}
+          presence={presence}
+          connection={connection}
+          theme={theme}
+          boardId={board.id}
+          me={me}
+          getTitle={() => boardTitle}
+          onNewDrawing={async (title) => {
+            const created = await createBoard(title);
+            window.location.assign(boardLink(created.id));
+          }}
+          onRenameDrawing={async (title) => {
+            const updated = await renameBoard(board.id, title);
+            boardTitle = normalizeTitle(updated.title);
+            document.title = browserTitle(boardTitle);
+          }}
+          onOpenBoard={(id) => window.location.assign(boardLink(id))}
+          onBoardDeleted={leaveToAnotherBoard}
+          zoom={zoom}
+          onZoomIn={() => canvas.zoomBy(1.25)}
+          onZoomOut={() => canvas.zoomBy(0.8)}
+          onResetZoom={() => canvas.resetZoom()}
+          onFitView={() => canvas.fitToContent()}
+          onExport={async (format) => {
+            await exportBoard(canvas, format);
+          }}
+        />
+      </StrictMode>,
+    );
+  };
+  renderUi();
 
   const scheduleReconnect = (): void => {
     if (reconnectTimer !== null) return;

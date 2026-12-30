@@ -59,6 +59,9 @@ const ANCHOR_RADIUS = 4;
 const EDGE_BAND = 10;
 const MIN_SIZE = 4;
 
+/** Screen-pixel padding left around the drawing when fitting it to the view. */
+const FIT_PADDING = 48;
+
 /** Embedded-label layout: wrap to the container's interior and shrink to fit. */
 const LABEL_MIN_FONT = 6;
 const LABEL_LINE_HEIGHT = 1.2;
@@ -1198,8 +1201,13 @@ export class BoardCanvas {
     return isBuiltInTool(tool) ? CURSORS[tool] : 'default';
   }
 
-  /** Center the viewport on the drawing's bounding box (no zoom). */
-  centerOnContent(): void {
+  /**
+   * Fit the whole drawing into the viewport, padded by `FIT_PADDING` screen
+   * pixels on every side. The zoom is capped at 100% (small drawings stay at
+   * their real size) and clamped to `MIN_ZOOM`; an empty board resets the
+   * camera to `{0, 0, 1}`. The fitted content is centred.
+   */
+  fitToContent(): void {
     // Cancel any in-flight gesture so stale pan/draw state cannot undo this.
     this.mode = 'idle';
     this.start = null;
@@ -1208,15 +1216,24 @@ export class BoardCanvas {
     this.refreshCursor();
 
     const bounds = unionBounds(this.board.elements);
-    this.viewport = bounds
-      ? {
-          x: this.canvas.width / 2 - (bounds.x + bounds.width / 2),
-          y: this.canvas.height / 2 - (bounds.y + bounds.height / 2),
-          zoom: 1,
-        }
-      : { x: 0, y: 0, zoom: 1 };
-    this.handlers.onViewportChange?.(this.viewport);
-    this.render();
+    if (!bounds) {
+      this.setViewport({ x: 0, y: 0, zoom: 1 });
+      return;
+    }
+
+    const availableW = Math.max(1, this.canvas.width - FIT_PADDING * 2);
+    const availableH = Math.max(1, this.canvas.height - FIT_PADDING * 2);
+    const scaleX = bounds.width > 0 ? availableW / bounds.width : 1;
+    const scaleY = bounds.height > 0 ? availableH / bounds.height : 1;
+    // Cap at 100% (never zoom in to fit) and clamp the lower bound to MIN_ZOOM.
+    const zoom = clampZoom(Math.min(scaleX, scaleY, 1));
+    const centreX = bounds.x + bounds.width / 2;
+    const centreY = bounds.y + bounds.height / 2;
+    this.setViewport({
+      zoom,
+      x: this.canvas.width / 2 - centreX * zoom,
+      y: this.canvas.height / 2 - centreY * zoom,
+    });
   }
 
   /** Bounds of all elements, or null for an empty board (used by exports). */
@@ -1247,6 +1264,16 @@ export class BoardCanvas {
       y: this.canvas.height / 2,
     };
     this.setViewport(zoomAt(this.viewport, anchor, this.viewport.zoom * factor));
+  }
+
+  /**
+   * Return to 100% zoom, keeping the board point under the viewport centre
+   * fixed (zoom out/in around the middle of the screen).
+   */
+  resetZoom(): void {
+    this.setViewport(
+      zoomAt(this.viewport, { x: this.canvas.width / 2, y: this.canvas.height / 2 }, 1),
+    );
   }
 
   /**
@@ -1741,13 +1768,24 @@ export class BoardCanvas {
         } else if (!event.shiftKey && key === 'v' && this.clipboard.length > 0) {
           event.preventDefault();
           this.paste();
+        } else if (key === '=' || key === '+' || event.code === 'Equal') {
+          // Cmd/Ctrl + = (or +) zooms in. Covered by both `event.key` (for `=`
+          // and `+`) and `event.code` (for layouts where `=` is elsewhere).
+          event.preventDefault();
+          this.zoomBy(1.25);
+        } else if (key === '-' || key === '_' || event.code === 'Minus') {
+          event.preventDefault();
+          this.zoomBy(0.8);
+        } else if (key === '0' || event.code === 'Digit0') {
+          event.preventDefault();
+          this.fitToContent();
         }
       }
       return;
     }
     if (event.key === '0') {
       event.preventDefault();
-      this.centerOnContent();
+      this.fitToContent();
       return;
     }
     if (this.tool !== 'select') return;

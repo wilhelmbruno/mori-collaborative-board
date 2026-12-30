@@ -34,7 +34,12 @@ interface UiRootProps {
   onOpenBoard: (id: string) => void;
   /** The current board was deleted: leave it and open another (or a new one). */
   onBoardDeleted: () => void;
-  onCenterView: () => void;
+  /** Current camera zoom factor (`1` is 100%). */
+  zoom: number;
+  onZoomIn: () => void;
+  onZoomOut: () => void;
+  onResetZoom: () => void;
+  onFitView: () => void;
   onExport: (format: ExportFormat) => Promise<void>;
 }
 
@@ -50,7 +55,11 @@ export function UiRoot({
   onRenameDrawing,
   onOpenBoard,
   onBoardDeleted,
-  onCenterView,
+  zoom,
+  onZoomIn,
+  onZoomOut,
+  onResetZoom,
+  onFitView,
   onExport,
 }: UiRootProps) {
   const [tool, setTool] = useState<Tool>(controller.current);
@@ -147,7 +156,11 @@ export function UiRoot({
         tool={tool}
         tools={controller.tools}
         onChange={(next) => controller.set(next)}
-        onCenterView={onCenterView}
+        zoom={zoom}
+        onZoomIn={onZoomIn}
+        onZoomOut={onZoomOut}
+        onResetZoom={onResetZoom}
+        onFitView={onFitView}
       />
       <ColorMenu canvasTheme={themeState.resolvedCanvas} />
 
