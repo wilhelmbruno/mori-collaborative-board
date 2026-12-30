@@ -21,6 +21,8 @@ interface BoardElement {
   height?: number;
   rotation?: number;
   points?: { x: number; y: number }[];
+  startBinding?: { elementId: string; side?: string; anchor?: { x: number; y: number } };
+  endBinding?: { elementId: string; side?: string; anchor?: { x: number; y: number } };
 }
 
 async function boardElements(page: Page): Promise<BoardElement[]> {
@@ -308,6 +310,12 @@ test('the app menu toggles the grid and remembers it across reload', async ({ pa
   expect(await pixelAt(box.x + 100, box.y + 100)).not.toBe('#ffffff');
 
   await page.reload();
+  // The grid still renders after reload: the canvas restores the per-user
+  // preference and the checkbox mirrors it from the canvas (one owner, so the
+  // UI state and the rendered grid cannot desync). Wait for the app to boot
+  // and create the canvas before sampling a grid line.
+  await page.locator('canvas').waitFor({ state: 'attached' });
+  expect(await pixelAt(box.x + 100, box.y + 100)).not.toBe('#ffffff');
   await page.getByRole('button', { name: 'Menu' }).click();
   await expect(page.getByRole('menuitemcheckbox', { name: 'Show/hide grid' })).toBeChecked();
 });
@@ -538,6 +546,47 @@ test('Shift bypasses magnetic snapping while drawing', async ({ page }) => {
       };
     })
     .toEqual({ x: 204, y: 204, width: 96, height: 96 });
+});
+
+test('grid on: a connector end over an off-grid shape edge attaches, a free end still snaps', async ({ page }) => {
+  await page.goto('/?as=snap-draw-attach');
+  const box = await canvasBox(page);
+
+  // Draw the target rectangle with the grid off so its left edge (x=405) sits
+  // off-grid: the nearest grid line (400) is 5 units away, inside the magnetic
+  // radius. A grid-snapped endpoint would land at x=400, just outside the shape.
+  // (Coordinates stay right of/below the app menu, which remains open after the
+  // grid toggle, so the draw is not swallowed by it.)
+  await drawRect(page, box, { x: 405, y: 405 });
+  await expect.poll(async () => (await rects(page)).length).toBe(1);
+  const target = (await rects(page))[0]!;
+  await enableGrid(page);
+
+  // Arrow from a free, off-grid start (304,444) to the target's left-edge
+  // midpoint (405,445). Attachment must win over grid snapping on the end, while
+  // the free start endpoint still snaps to the grid.
+  await page.getByRole('button', { name: 'Arrow' }).click();
+  await page.mouse.move(box.x + 304, box.y + 444);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 405, box.y + 445, { steps: 5 });
+  await page.mouse.up();
+
+  await expect
+    .poll(async () => {
+      const line = (await boardElements(page)).find((e) => e.type === 'line');
+      if (!line) return null;
+      const [start, end] = line.points ?? [];
+      return {
+        start: start ? { x: Math.round(start.x), y: Math.round(start.y) } : null,
+        end: end ? { x: Math.round(end.x), y: Math.round(end.y) } : null,
+        endBinding: line.endBinding ?? null,
+      };
+    })
+    .toEqual({
+      start: { x: 300, y: 440 },
+      end: { x: 405, y: 445 },
+      endBinding: { elementId: target.id, side: 'left' },
+    });
 });
 
 test('magnetic radius scales with zoom: a near edge snaps at 400%', async ({ page }) => {

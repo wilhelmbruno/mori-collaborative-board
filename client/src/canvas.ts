@@ -1063,6 +1063,8 @@ export class BoardCanvas {
   private dragCloneIds: string[] = [];
   /** Shift is held during the current move/rotate gesture (applied live). */
   private dragShift = false;
+  /** Shift is held during the current draw gesture (applied live). */
+  private drawShift = false;
   /** Option/Alt is held before any movement: duplicate on the first real move. */
   private pendingDuplicate = false;
   /** Ids a Shift-click would toggle off; applied on release only if it was a click. */
@@ -2518,11 +2520,12 @@ export class BoardCanvas {
       }
       default:
         this.mode = 'draw';
+        this.drawShift = event.shiftKey;
         this.start = this.snapDrawPoint(point, event.shiftKey);
-        this.current = this.constrainDraw(this.start, point, this.tool, event.shiftKey);
-        if (this.gridEnabled && !event.shiftKey) {
-          this.current = snapPointToGrid(this.current, this.gridThreshold());
-        }
+        this.current = this.snapDrawCurrent(
+          this.constrainDraw(this.start, point, this.tool, event.shiftKey),
+          event.shiftKey,
+        );
     }
   };
 
@@ -2531,9 +2534,45 @@ export class BoardCanvas {
     return SNAP_RADIUS / this.viewport.zoom;
   }
 
-  /** Snap a draw start point to the grid unless Shift holds an existing constraint. */
+  /** Snap a draw start point to the grid unless Shift holds an existing
+   * constraint. Line/arrow starts stay raw so their attachment can be resolved
+   * against the pointer before grid snapping nudges them off a target. */
   private snapDrawPoint(point: Point, shift: boolean): Point {
+    if (this.tool === 'line' || this.tool === 'arrow') return point;
     return this.gridEnabled && !shift ? snapPointToGrid(point, this.gridThreshold()) : point;
+  }
+
+  /** Snap a draw current point to the grid unless Shift is held. Line/arrow ends
+   * stay raw for the same reason as their starts: attachment is resolved first. */
+  private snapDrawCurrent(point: Point, shift: boolean): Point {
+    if (this.tool === 'line' || this.tool === 'arrow') return point;
+    return this.gridEnabled && !shift ? snapPointToGrid(point, this.gridThreshold()) : point;
+  }
+
+  /**
+   * Resolve a line/arrow that is being drawn against its targets, then snap any
+   * endpoint that stays free to the grid. Attachment wins: the raw pointer point
+   * decides the target before magnetic snapping can nudge an over-the-edge
+   * endpoint off the shape.
+   */
+  private resolveDrawConnector(
+    from: Point,
+    to: Point,
+    shift: boolean,
+  ): {
+    from: Point;
+    to: Point;
+    startBinding?: ConnectorBinding;
+    endBinding?: ConnectorBinding;
+    targetId: string | null;
+  } {
+    const resolved = this.resolveNewConnector(from, to);
+    if (!shift && this.gridEnabled) {
+      const threshold = this.gridThreshold();
+      if (!resolved.startBinding) resolved.from = snapPointToGrid(resolved.from, threshold);
+      if (!resolved.endBinding) resolved.to = snapPointToGrid(resolved.to, threshold);
+    }
+    return resolved;
   }
 
   /** Apply Shift constraints: squares/circles for boxes, 45° snapping for lines. */
@@ -2680,10 +2719,11 @@ export class BoardCanvas {
       return;
     }
     if (this.mode === 'draw' && this.start) {
-      this.current = this.constrainDraw(this.start, point, this.tool, event.shiftKey);
-      if (this.gridEnabled && !event.shiftKey) {
-        this.current = snapPointToGrid(this.current, this.gridThreshold());
-      }
+      this.drawShift = event.shiftKey;
+      this.current = this.snapDrawCurrent(
+        this.constrainDraw(this.start, point, this.tool, event.shiftKey),
+        event.shiftKey,
+      );
     } else {
       this.current = point;
     }
@@ -2691,7 +2731,7 @@ export class BoardCanvas {
     if (this.mode === 'draw' && (this.tool === 'line' || this.tool === 'arrow') && this.start) {
       // Show the anchor handles of whatever the free end is currently over, plus
       // a preview ring where the endpoint would attach.
-      const resolved = this.resolveNewConnector(this.start, this.current);
+      const resolved = this.resolveDrawConnector(this.start, this.current, this.drawShift);
       this.anchorTargetId = resolved.targetId;
       this.anchorPreview = resolved.targetId ? resolved.to : null;
     }
@@ -2742,6 +2782,7 @@ export class BoardCanvas {
     this.mode = 'idle';
     this.start = null;
     this.current = null;
+    this.drawShift = false;
     this.panStart = null;
     this.dragOrigin.clear();
     this.resizeKind = null;
@@ -2766,7 +2807,7 @@ export class BoardCanvas {
       }
     } else if (this.tool === 'line' || this.tool === 'arrow') {
       if (distance(from, to) >= 2) {
-        const end = this.resolveNewConnector(from, to);
+        const end = this.resolveDrawConnector(from, to, this.drawShift);
         this.handlers.onCreate({
           kind: 'line',
           from: end.from,
@@ -3543,7 +3584,7 @@ export class BoardCanvas {
       ctx.ellipse(r.x + r.width / 2, r.y + r.height / 2, r.width / 2, r.height / 2, 0, 0, Math.PI * 2);
       ctx.stroke();
     } else if (this.tool === 'line' || this.tool === 'arrow') {
-      const snapped = this.resolveNewConnector(from, to);
+      const snapped = this.resolveDrawConnector(from, to, this.drawShift);
       ctx.beginPath();
       ctx.moveTo(snapped.from.x, snapped.from.y);
       ctx.lineTo(snapped.to.x, snapped.to.y);

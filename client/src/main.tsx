@@ -514,6 +514,7 @@ async function main(): Promise<void> {
           onExport={async (format) => {
             await exportBoard(canvas, format);
           }}
+          initialGridVisible={canvas.isGridEnabled()}
           onToggleGrid={(enabled) => {
             canvas.setGridEnabled(enabled);
             try {

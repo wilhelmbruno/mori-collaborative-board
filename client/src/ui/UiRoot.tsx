@@ -42,6 +42,8 @@ interface UiRootProps {
   onFitView: () => void;
   onExport: (format: ExportFormat) => Promise<void>;
   onToggleGrid: (enabled: boolean) => void;
+  /** Grid visibility at mount, sourced from the canvas (the single owner). */
+  initialGridVisible: boolean;
 }
 
 export function UiRoot({
@@ -63,6 +65,7 @@ export function UiRoot({
   onFitView,
   onExport,
   onToggleGrid,
+  initialGridVisible,
 }: UiRootProps) {
   const [tool, setTool] = useState<Tool>(controller.current);
   const [participants, setParticipants] = useState<Participant[]>(presence.current);
@@ -82,13 +85,10 @@ export function UiRoot({
     resolvedApp: theme.app,
     resolvedCanvas: theme.canvas,
   }));
-  const [gridVisible, setGridVisible] = useState(() => {
-    try {
-      return localStorage.getItem('mori.grid') === '1';
-    } catch {
-      return false;
-    }
-  });
+  // The canvas is the single owner of grid visibility (it restores the
+  // per-user preference from localStorage before React mounts). This state is
+  // just the checkbox mirror, seeded from the canvas so the two cannot desync.
+  const [gridVisible, setGridVisible] = useState<boolean>(initialGridVisible);
 
   useEffect(() => controller.subscribe(setTool), [controller]);
   useEffect(() => presence.subscribe(setParticipants), [presence]);
