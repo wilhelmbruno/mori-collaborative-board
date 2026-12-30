@@ -29,9 +29,9 @@ features a minor bump, and fixes a patch release.
   sent to the back of z-order. `arrange_elements` packs any selected elements
   into a uniform-cell grid (default `columns = ceil(sqrt(n))`, `gapX`/`gapY` =
   20) in one batch with connector reflow. Both are draw-mode only; no membership or
-  post-it-specific behaviour is added. `get_board({ summary: true })` now
-  includes `regionId` and `regionLabel` per element so agents can infer
-  containment geometrically.
+  post-it-specific behaviour is added. `get_board({ summary: true })` now always
+  includes `regionId` and `regionLabel` keys per element (`null` when the element
+  is not in a region) so agents can infer containment geometrically.
 
 ### Changed
 

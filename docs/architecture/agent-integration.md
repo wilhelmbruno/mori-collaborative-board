@@ -116,8 +116,9 @@ behaviour.
   to the back of z-order (box before header) so existing content stays
   selectable and above newly created buckets. It returns
   `{ regions: [{ label, rectangleId, headerId, groupId, bounds }] }`.
-- **Reading a board for suggestions.** `get_board({ summary: true })` includes
-  `regionId` and `regionLabel` when present, alongside the other summary fields.
+- **Reading a board for suggestions.** `get_board({ summary: true })` always
+  includes `regionId` and `regionLabel` per element (`null` when the element is
+  not in a region), alongside the other summary fields.
   Agents infer which elements lie inside a region **geometrically** from bounds,
   because region membership is not linked.
 - **Arranging any elements.** `arrange_elements` takes `boardId`, `ids` in

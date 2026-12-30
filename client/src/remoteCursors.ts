@@ -43,7 +43,7 @@ export class RemoteCursors {
 
     // Screen-space layer holding every cursor; positioned per-entry below.
     this.world = document.createElement('div');
-    this.world.className = 'absolute left-0 top-0 will-change-transform';
+    this.world.className = 'absolute left-0 top-0';
     this.container.appendChild(this.world);
 
     document.body.appendChild(this.container);

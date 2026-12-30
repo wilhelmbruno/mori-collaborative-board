@@ -362,9 +362,9 @@ no element becomes a member, and nothing is automatically grouped with them.
   header share a `groupId` and carry `meta.regionId` / `meta.regionLabel`.
 - One call is one batch: the box and header are upserted and sent to the **back**
   of the z-order (box before header), so existing notes stay above and selectable.
-- `get_board({ summary: true })` includes `regionId` and `regionLabel` when
-  present. Membership is not stored — infer which elements are inside a region
-  geometrically from their bounds.
+- `get_board({ summary: true })` always includes `regionId` and `regionLabel` per
+  element (`null` when the element is not in a region). Membership is not stored —
+  infer which elements are inside a region geometrically from their bounds.
 
 ### Batch arrangement (`arrange_elements`)
 

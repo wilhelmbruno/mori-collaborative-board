@@ -148,12 +148,26 @@ export function arrangeElements(
     throw new Error('arrangeElements requires a non-empty ids array');
   }
 
+  const seen = new Set<string>();
+  for (const id of ids) {
+    if (seen.has(id)) {
+      throw new Error(`duplicate id: ${id}`);
+    }
+    seen.add(id);
+  }
+
   const columns = options.columns ?? Math.ceil(Math.sqrt(ids.length));
   if (!Number.isInteger(columns) || columns <= 0) {
     throw new Error('columns must be a positive integer');
   }
   const gapX = options.gapX ?? DEFAULT_GAP;
   const gapY = options.gapY ?? DEFAULT_GAP;
+  if (!Number.isFinite(gapX) || gapX < 0) {
+    throw new Error('gapX must be a non-negative finite number');
+  }
+  if (!Number.isFinite(gapY) || gapY < 0) {
+    throw new Error('gapY must be a non-negative finite number');
+  }
 
   const byId = new Map(boardElements.map((element) => [String(element.id), element]));
   const selected: ElementRecord[] = ids.map((id) => {

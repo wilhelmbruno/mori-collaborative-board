@@ -206,13 +206,13 @@ async function main(): Promise<void> {
     'get_board',
     {
       description:
-        'Read a board snapshot as native Mori JSON. Pass summary:true for a compact per-element list (id, type, label, bounds, groupId, diagramId, container) — cheaper to read on a large board, and a way to find a diagram id (elements of one diagram share a diagramId).',
+        'Read a board snapshot as native Mori JSON. Pass summary:true for a compact per-element list (id, type, label, bounds, groupId, diagramId, container, regionId, regionLabel) — cheaper to read on a large board, a way to find a diagram id (elements of one diagram share a diagramId), and how to identify region boxes and headers.',
       inputSchema: {
         boardId: optionalBoardId,
         summary: z
           .boolean()
           .optional()
-          .describe('Return { id, type, label, bounds, groupId } per element instead of full JSON'),
+          .describe('Return { id, type, label, bounds, groupId, diagramId, container, regionId, regionLabel } per element instead of full JSON (diagramId, container, regionId and regionLabel are null when the element has no diagram/container/region)'),
       },
       annotations: { readOnlyHint: true },
     },
@@ -1249,7 +1249,7 @@ async function main(): Promise<void> {
     'arrange_elements',
     {
       description:
-        'Pack elements into a uniform grid in one batch (reflowing attached connectors). The order in `ids` is the placement order, row-major left-to-right/top-to-bottom; `x`/`y` is the top-left of the whole block; every cell is sized to the largest selected element\'s width and height, and each element is top-left aligned in its cell. `columns` defaults to ceil(sqrt(n)); gaps default to 20 board units. Works on any element type. Returns each element\'s final position and the block bounds. Propose the arrangement first and only apply after the facilitator explicitly confirms.',
+        'Pack elements into a uniform grid in one batch (reflowing attached connectors). The order in `ids` is the placement order, row-major left-to-right/top-to-bottom; `x`/`y` is the top-left of the whole block; every cell is sized to the largest selected element\'s width and height, and each element is top-left aligned in its cell. `columns` defaults to ceil(sqrt(n)); gaps default to 20 board units. Works on any element type. For rotated elements, `placed` x/y is the rendered (axis-aligned) footprint\'s top-left, not the stored geometry origin. Returns each element\'s final position and the block bounds. Propose the arrangement first and only apply after the facilitator explicitly confirms.',
       inputSchema: {
         boardId,
         ids: z.array(z.string()).min(1).describe('Element ids to arrange, in placement order'),

@@ -59,6 +59,24 @@ test('arrangeElements honours explicit columns/gaps and fails loudly on bad ids'
   assert.throws(() => arrangeElements(elements, { ids: ['a'], x: 0, y: 0, columns: 0 }), /columns/);
 });
 
+test('arrangeElements rejects duplicate ids', () => {
+  const elements = [
+    { id: 'a', type: 'rectangle', x: 0, y: 0, width: 10, height: 10 },
+    { id: 'b', type: 'rectangle', x: 0, y: 0, width: 10, height: 10 },
+  ];
+  assert.throws(() => arrangeElements(elements, { ids: ['a', 'b', 'a'], x: 0, y: 0 }), /duplicate id: a/);
+});
+
+test('arrangeElements rejects negative or non-finite gaps', () => {
+  const elements = [
+    { id: 'a', type: 'rectangle', x: 0, y: 0, width: 10, height: 10 },
+  ];
+  assert.throws(() => arrangeElements(elements, { ids: ['a'], x: 0, y: 0, gapX: -1 }), /gapX/);
+  assert.throws(() => arrangeElements(elements, { ids: ['a'], x: 0, y: 0, gapX: NaN }), /gapX/);
+  assert.throws(() => arrangeElements(elements, { ids: ['a'], x: 0, y: 0, gapY: -0.5 }), /gapY/);
+  assert.throws(() => arrangeElements(elements, { ids: ['a'], x: 0, y: 0, gapY: Infinity }), /gapY/);
+});
+
 test('arrangeElements clones selected elements without mutating input', () => {
   const elements = [
     { id: 'a', type: 'rectangle', x: 5, y: 5, width: 10, height: 10 },
