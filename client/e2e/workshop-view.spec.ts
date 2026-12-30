@@ -101,16 +101,16 @@ test('zooming at the pointer keeps the board point and drags in board units', as
   const centre = { x: 280, y: 240 };
   await page.mouse.move(box.x + centre.x, box.y + centre.y);
   await page.keyboard.down('Control');
-  await page.mouse.wheel(0, -100); // factor = exp(0.15)
+  await page.mouse.wheel(0, 100); // zoom out: factor = exp(-0.15)
   await page.keyboard.up('Control');
 
   // The grabbed board point stays under the pointer; dragging 100 screen px
-  // moves the shape 100 / exp(0.15) board units.
+  // moves the shape 100 / exp(-0.15) board units.
   await page.mouse.move(box.x + centre.x, box.y + centre.y);
   await page.mouse.down();
   await page.mouse.move(box.x + centre.x + 100, box.y + centre.y, { steps: 5 });
   await page.mouse.up();
-  const expectedX = Math.round(200 + 100 / Math.exp(0.15));
+  const expectedX = Math.round(200 + 100 / Math.exp(-0.15));
   await expect
     .poll(async () => Math.round((await rects(page))[0]!.x ?? 0))
     .toBe(expectedX);
@@ -123,22 +123,20 @@ test('selection handles stay screen-sized and usable when zoomed', async ({ page
   await expect.poll(async () => (await rects(page)).length).toBe(1);
 
   // Select the rectangle so its resize handles are shown (drawing does not
-  // auto-select), then zoom 4x around the top-left corner and drag that handle.
+  // auto-select), then zoom out to 50% around the top-left corner and drag that handle.
   await page.mouse.click(box.x + 280, box.y + 240);
   await page.mouse.move(box.x + 200, box.y + 200);
-  await page.keyboard.down('Control');
-  for (let i = 0; i < 12; i += 1) await page.mouse.wheel(0, -100);
-  await page.keyboard.up('Control');
+  await zoomBy(page, 0.5);
   await page.mouse.move(box.x + 200, box.y + 200);
   await page.mouse.down();
-  await page.mouse.move(box.x + 160, box.y + 160, { steps: 5 }); // -40 screen = -10 board
+  await page.mouse.move(box.x + 160, box.y + 160, { steps: 5 }); // -40 screen = -80 board
   await page.mouse.up();
   await expect
     .poll(async () => {
       const r = (await rects(page))[0]!;
       return { x: Math.round(r.x ?? 0), y: Math.round(r.y ?? 0), width: Math.round(r.width ?? 0) };
     })
-    .toEqual({ x: 190, y: 190, width: 170 });
+    .toEqual({ x: 120, y: 120, width: 240 });
 });
 
 test('two-finger touch pinch zooms around the centroid and cancels a half-started stroke', async ({ page }) => {
@@ -147,22 +145,22 @@ test('two-finger touch pinch zooms around the centroid and cancels a half-starte
 
   // Start a single-finger draw: a touchstart followed by the browser's synthetic
   // mousedown. Then land a second finger: the draw is cancelled and the pinch
-  // (distance 100 → 200 = 2×) zooms around the centroid (350,300).
+  // (distance 200 → 100 = 0.5×) zooms around the centroid (350,300).
   await page.mouse.move(box.x + 200, box.y + 200);
   await dispatchTouch(page, box, 'touchstart', [{ x: 200, y: 200 }]);
   await page.mouse.down();
-  await dispatchTouch(page, box, 'touchstart', [{ x: 300, y: 300 }, { x: 400, y: 300 }]);
-  await dispatchTouch(page, box, 'touchmove', [{ x: 250, y: 300 }, { x: 450, y: 300 }]);
+  await dispatchTouch(page, box, 'touchstart', [{ x: 250, y: 300 }, { x: 450, y: 300 }]);
+  await dispatchTouch(page, box, 'touchmove', [{ x: 300, y: 300 }, { x: 400, y: 300 }]);
   await dispatchTouch(page, box, 'touchend', []);
   await page.mouse.up();
   await expect.poll(async () => (await boardElements(page)).length).toBe(0);
 
-  // Drawing now from the pinch centroid + 100 screen px gives 50 board units.
+  // Drawing now from the pinch centroid + 100 screen px gives 200 board units.
   await drawRect(page, box, { x: 350, y: 300 }, { width: 100, height: 100 });
   await expect.poll(async () => {
     const r = (await rects(page))[0]!;
     return { x: Math.round(r.x ?? 0), y: Math.round(r.y ?? 0), width: Math.round(r.width ?? 0) };
-  }).toEqual({ x: 350, y: 300, width: 50 });
+  }).toEqual({ x: 350, y: 300, width: 200 });
 });
 
 test('a single-finger touch still starts a draw through the mouse path', async ({ page }) => {
@@ -248,26 +246,27 @@ test('Safari trackpad gesture events zoom around the gesture point', async ({ pa
   const box = await canvasBox(page);
   await page.evaluate(({ x, y }) => {
     const target = document.querySelector('canvas')!;
-    for (const [type, scale] of [['gesturestart', 1], ['gesturechange', 1.5], ['gestureend', 1.5]] as const) {
+    for (const [type, scale] of [['gesturestart', 1], ['gesturechange', 0.5], ['gestureend', 0.5]] as const) {
       const event = new Event(type, { bubbles: true, cancelable: true });
       Object.assign(event, { scale, clientX: x, clientY: y });
       target.dispatchEvent(event);
     }
   }, { x: box.x + 350, y: box.y + 300 });
   await drawRect(page, box, { x: 350, y: 300 }, { width: 150, height: 150 });
-  await expect.poll(async () => Math.round((await rects(page))[0]!.width ?? 0)).toBe(100);
+  await expect.poll(async () => Math.round((await rects(page))[0]!.width ?? 0)).toBe(300);
 });
 
-test('toolbar zoom controls clamp to 25% and 400% and can reset', async ({ page }) => {
+test('toolbar zoom controls clamp to 25% and 100% and can reset', async ({ page }) => {
   await page.goto('/?as=zoom-toolbar');
   const zoomIn = page.getByRole('button', { name: 'Zoom in' });
   const zoomOut = page.getByRole('button', { name: 'Zoom out' });
   const reset = page.getByRole('button', { name: 'Reset zoom' });
 
-  for (let i = 0; i < 15; i += 1) await zoomIn.click();
-  await expect(reset).toHaveText('400%');
-  for (let i = 0; i < 30; i += 1) await zoomOut.click();
+  await expect(zoomIn).toBeDisabled();
+  await expect(reset).toHaveText('100%');
+  for (let i = 0; i < 7; i += 1) await zoomOut.click();
   await expect(reset).toHaveText('25%');
+  await expect(zoomOut).toBeDisabled();
   await reset.click();
   await expect(reset).toHaveText('100%');
 });
@@ -279,10 +278,12 @@ test('keyboard zoom and fit drawing work', async ({ page }) => {
   await expect.poll(async () => (await rects(page)).length).toBe(1);
 
   await page.keyboard.press('Control+Equal');
-  await expect(page.getByRole('button', { name: 'Reset zoom' })).toHaveText('125%');
-  await page.keyboard.press('Control+Minus');
   await expect(page.getByRole('button', { name: 'Reset zoom' })).toHaveText('100%');
+  await page.keyboard.press('Control+Minus');
+  await expect(page.getByRole('button', { name: 'Reset zoom' })).toHaveText('80%');
   await page.keyboard.press('Control+Equal');
+  await expect(page.getByRole('button', { name: 'Reset zoom' })).toHaveText('100%');
+  await page.keyboard.press('Control+Minus');
   await page.keyboard.press('Control+0');
   await expect(page.getByRole('button', { name: 'Reset zoom' })).toHaveText('100%');
 
@@ -589,43 +590,45 @@ test('grid on: a connector end over an off-grid shape edge attaches, a free end 
     });
 });
 
-test('magnetic radius scales with zoom: a near edge snaps at 400%', async ({ page }) => {
+test('magnetic radius scales with zoom: a 9-unit offset snaps at 50%', async ({ page }) => {
   await page.goto('/?as=snap-zoom-left');
   const box = await canvasBox(page);
-  await drawRect(page, box, { x: 202, y: 203 }, { width: 160, height: 80 });
+  await drawRect(page, box, { x: 209, y: 205 }, { width: 160, height: 80 });
   await expect.poll(async () => (await rects(page)).length).toBe(1);
 
-  // Zoom 4× around the rectangle centre (282,243); the centre stays under the pointer.
-  await page.mouse.move(box.x + 282, box.y + 243);
-  await zoomBy(page, 4);
+  // Zoom out to 50% around the rectangle centre (289,245); the centre stays under the pointer.
+  await page.mouse.move(box.x + 289, box.y + 245);
+  await zoomBy(page, 0.5);
   await enableGrid(page);
 
-  // Drag left 4 screen px = −1 board: x=201 is 1 board unit from 200, within the
-  // 8/4 = 2 board-unit threshold, so it snaps.
-  await page.mouse.move(box.x + 282, box.y + 243);
+  // Drag right 1 screen px = +2 board: x=211 is 9 board units from 220, within
+  // the 8/0.5 = 16 board-unit threshold, so it snaps to 220.
+  await page.mouse.move(box.x + 289, box.y + 245);
   await page.mouse.down();
-  await page.mouse.move(box.x + 278, box.y + 243, { steps: 3 });
+  await page.mouse.move(box.x + 290, box.y + 245, { steps: 3 });
   await page.mouse.up();
-  await expect.poll(async () => Math.round((await rects(page))[0]!.x ?? 0)).toBe(200);
+  await expect.poll(async () => Math.round((await rects(page))[0]!.x ?? 0)).toBe(220);
 });
 
-test('magnetic radius scales with zoom: a far edge stays free at 400%', async ({ page }) => {
+test('magnetic radius scales with zoom: the same offset stays free at 100%', async ({ page }) => {
   await page.goto('/?as=snap-zoom-right');
   const box = await canvasBox(page);
-  await drawRect(page, box, { x: 202, y: 203 }, { width: 160, height: 80 });
+  await drawRect(page, box, { x: 209, y: 205 }, { width: 160, height: 80 });
   await expect.poll(async () => (await rects(page)).length).toBe(1);
-
-  await page.mouse.move(box.x + 282, box.y + 243);
-  await zoomBy(page, 4);
   await enableGrid(page);
 
-  // Drag right 4 screen px = +1 board: x=203 is 3 board units from 200, beyond the
-  // 2 board-unit threshold, so it stays put.
-  await page.mouse.move(box.x + 282, box.y + 243);
+  // Drag right 1 screen px = +1 board: x=210 is 10 board units from 200, beyond
+  // the 8 board-unit threshold at 100%, so it stays put (while y snaps).
+  await page.mouse.move(box.x + 289, box.y + 245);
   await page.mouse.down();
-  await page.mouse.move(box.x + 286, box.y + 243, { steps: 3 });
+  await page.mouse.move(box.x + 290, box.y + 245, { steps: 3 });
   await page.mouse.up();
-  await expect.poll(async () => Math.round((await rects(page))[0]!.x ?? 0)).toBe(203);
+  await expect
+    .poll(async () => {
+      const r = (await rects(page))[0]!;
+      return { x: Math.round(r.x ?? 0), y: Math.round(r.y ?? 0) };
+    })
+    .toEqual({ x: 210, y: 200 });
 });
 
 test('the grid thins out at low zoom (80-unit lines, not 20)', async ({ page }) => {
@@ -664,7 +667,7 @@ test('exports are unchanged by the grid and zoom', async ({ page }) => {
   // Turning the grid on and zooming must not leak into any export format.
   await enableGrid(page);
   await page.mouse.move(box.x + 280, box.y + 240);
-  await zoomBy(page, 2);
+  await zoomBy(page, 0.5);
   // The zoom re-renders the React chrome (root.render); give the app menu a
   // beat to settle before driving it again.
   await page.waitForTimeout(300);
@@ -681,25 +684,25 @@ test('exports are unchanged by the grid and zoom', async ({ page }) => {
   expect(Buffer.compare(beforePng, afterPng)).toBe(0);
 });
 
-test('a shape-label editor matches the zoomed element bounds at 400%', async ({ page }) => {
+test('a shape-label editor matches the zoomed element bounds at 50%', async ({ page }) => {
   await page.goto('/?as=editor-zoom');
   const box = await canvasBox(page);
   await drawRect(page, box, { x: 200, y: 200 }, { width: 160, height: 80 });
   await expect.poll(async () => (await rects(page)).length).toBe(1);
 
   await page.mouse.move(box.x + 280, box.y + 240);
-  await zoomBy(page, 4);
+  await zoomBy(page, 0.5);
 
   await page.mouse.dblclick(box.x + 280, box.y + 240);
   const editor = page.locator('textarea');
   await expect(editor).toBeVisible();
   const editorBox = await editor.boundingBox();
   expect(editorBox).not.toBeNull();
-  // Centred on the (zoom-anchored) element centre, and scaled up 4×.
+  // Centred on the (zoom-anchored) element centre, and scaled down 2×.
   expect(Math.abs(editorBox!.x + editorBox!.width / 2 - (box.x + 280))).toBeLessThan(3);
   expect(Math.abs(editorBox!.y + editorBox!.height / 2 - (box.y + 240))).toBeLessThan(3);
-  expect(editorBox!.width).toBeGreaterThan(500);
-  expect(editorBox!.width).toBeLessThan(700);
+  expect(editorBox!.width).toBeGreaterThan(60);
+  expect(editorBox!.width).toBeLessThan(110);
 });
 
 test('remote cursors map through the zoom and stay screen-sized', async ({ browser }) => {
@@ -720,15 +723,15 @@ test('remote cursors map through the zoom and stay screen-sized', async ({ brows
   await bob.goto(inviteUrl.toString());
   await expect(bob.getByRole('button', { name: 'Rectangle' })).toBeVisible();
 
-  // Both zoom to 200% around the same screen point, so their cameras match.
+  // Both zoom to 50% around the same screen point, so their cameras match.
   for (const page of [alice, bob]) {
     await page.mouse.move(100, 100);
-    await zoomBy(page, 2);
-    await expect(page.getByRole('button', { name: 'Reset zoom' })).toHaveText('200%');
+    await zoomBy(page, 0.5);
+    await expect(page.getByRole('button', { name: 'Reset zoom' })).toHaveText('50%');
   }
 
-  // Alice's board point under screen (200,100) is (150,100); Bob maps it back
-  // through his 200% camera, so the cursor tip lands at (200,100).
+  // Alice's board point under screen (200,100) is (300,100); Bob maps it back
+  // through his 50% camera, so the cursor tip lands at (200,100).
   await alice.mouse.move(200, 100);
 
   const svg = bob.locator('[data-testid="remote-cursor"] svg').first();

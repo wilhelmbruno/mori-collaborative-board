@@ -64,6 +64,7 @@ export function ToolsBar({
             variant="ghost"
             size="icon"
             aria-label="Zoom out"
+            disabled={zoom <= 0.25}
             onClick={onZoomOut}
           >
             <ZoomOut className="h-5 w-5" />
@@ -98,6 +99,7 @@ export function ToolsBar({
             variant="ghost"
             size="icon"
             aria-label="Zoom in"
+            disabled={zoom >= 1}
             onClick={onZoomIn}
           >
             <ZoomIn className="h-5 w-5" />

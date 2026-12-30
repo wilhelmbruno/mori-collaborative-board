@@ -12,7 +12,7 @@
 
 ## Global Constraints
 
-- Zoom bounds: `MIN_ZOOM = 0.25`, `MAX_ZOOM = 4`, default `1`; client-local and not persisted.
+- Zoom bounds: `MIN_ZOOM = 0.25`, `MAX_ZOOM = 1`, default `1`; client-local and not persisted.
 - Camera mapping: `screen = board * zoom + {x, y}`; wire/model stay in board coordinates.
 - Pinch zooming must work on macOS trackpad (ctrl-wheel in Chrome/Firefox/Edge, Safari `gesture*` events) and tablet touchscreens (two-finger touch pinch with centroid pan; `touch-action: none` on canvas; cancel an active single-touch gesture when the second finger lands). Browser page zoom/scroll must be prevented.
 - Grid: `GRID_SIZE = 20` board units, `SNAP_RADIUS = 8` screen pixels; magnetic only (no hard quantisation); default off; persisted in `localStorage` under `mori.grid` (`'1'`/`'0'` or remove).
@@ -23,7 +23,7 @@
 
 ## Review Focus
 
-- Pointer-anchored zoom and hit-testing at extreme zoom (clicking/dragging/resizing the right element at 25% and 400%).
+- Pointer-anchored zoom and hit-testing when zoomed (clicking/dragging/resizing the right element at 25% and 50%).
 - Mac trackpad pinch (ctrl-wheel and Safari gesture events) and tablet two-finger pinch/pan, including cancelling a half-started gesture.
 - Screen-constant selection handles and hit targets at every zoom.
 - Inline text/label editors match the element at non-100% zoom, including rotated editors.
@@ -45,7 +45,7 @@
 - Consumes: existing `Point`/`DragRect` types in `client/src/model/board.ts`/`canvas.ts`.
 - Produces:
   - `export interface Viewport { x: number; y: number; zoom: number }`
-  - `export const MIN_ZOOM = 0.25; export const MAX_ZOOM = 4;`
+  - `export const MIN_ZOOM = 0.25; export const MAX_ZOOM = 1;`
   - `export function boardToScreen(viewport: Viewport, point: Point): Point`
   - `export function screenToBoard(viewport: Viewport, point: Point): Point`
   - `export function zoomAt(viewport: Viewport, screenPoint: Point, nextZoom: number): Viewport` (clamps and keeps the board point under `screenPoint` fixed)
@@ -92,7 +92,7 @@ test('selection handles stay screen-sized and usable when zoomed', async ({ page
   await drawRect(page, box, { x: 200, y: 200 }, { width: 160, height: 80 });
   await expect.poll(async () => (await rects(page)).length).toBe(1);
 
-  // Zoom 4x around the top-left corner (200,200), then drag that handle.
+  // Zoom out to 50% around the top-left corner (200,200), then drag that handle.
   await page.mouse.move(box.x + 200, box.y + 200);
   await page.keyboard.down('Control');
   for (let i = 0; i < 12; i += 1) await page.mouse.wheel(0, -100);
@@ -223,16 +223,17 @@ git commit -m "feat(client): add zoomed canvas camera"
 Add to `workshop-view.spec.ts`:
 
 ```ts
-test('toolbar zoom controls clamp to 25% and 400% and can reset', async ({ page }) => {
+test('toolbar zoom controls clamp to 25% and 100% and can reset', async ({ page }) => {
   await page.goto('/?as=zoom-toolbar');
   const zoomIn = page.getByRole('button', { name: 'Zoom in' });
   const zoomOut = page.getByRole('button', { name: 'Zoom out' });
   const reset = page.getByRole('button', { name: 'Reset zoom' });
 
-  for (let i = 0; i < 15; i += 1) await zoomIn.click();
-  await expect(reset).toHaveText('400%');
-  for (let i = 0; i < 30; i += 1) await zoomOut.click();
+  await expect(zoomIn).toBeDisabled();
+  await expect(reset).toHaveText('100%');
+  for (let i = 0; i < 7; i += 1) await zoomOut.click();
   await expect(reset).toHaveText('25%');
+  await expect(zoomOut).toBeDisabled();
   await reset.click();
   await expect(reset).toHaveText('100%');
 });
@@ -379,10 +380,10 @@ Add tests for:
 - Draw snap: with grid on, rectangle drag from `204,204` to `313,267` yields bounds `{x:200,y:200,width:120,height:60}`.
 - Resize snap: rectangle `200,200,160,80`, drag SE handle from `(360,280)` to `(374,294)` (within 8px of `380,300`) → `width:180,height:100`.
 - Shift bypass: grid on, Shift-drag ellipse from `(204,204)` to `(300,300)` yields `x:204,y:204,width:96,height:96` (not grid-snapped).
-- Zoom-dependent radius at 400% (two separate cases fresh pages): create `x:202,y:203,width:160,height:80` with grid off, zoom 4× anchored at rect centre, enable grid; drag left 4 screen px (−1 board) → snaps x to 200; on a fresh page drag right 4 screen px (+1 board) → stays x=203 (offset 3 board > 2 board threshold).
+- Zoom-dependent radius: at 50% zoom a 9-board-unit offset snaps (threshold 16), while at 100% the same offset stays free (threshold 8).
 - Low-zoom density: at 25% zoom around a point near board origin, assert a grid pixel exists near screen x≈21 (80 board units) but not near x≈11 (40 board units); allow a ±1px search window for antialiasing.
 - Exports: with grid on and zoomed, native/draw.io exports contain the same elements as without grid/zoom; a PNG export at a grid intersection shows paper/background, not grid color.
-- Cursor/editor coverage: at 400% zoom a shape-label textarea bounding box matches the zoomed element bounds; with two pages at 200% zoom the remote cursor SVG is mapped to the expected zoomed screen point while its icon box stays 22×22px.
+- Cursor/editor coverage: at 50% zoom a shape-label textarea bounding box matches the zoomed element bounds; with two pages at 50% zoom the remote cursor SVG is mapped to the expected screen point while its icon box stays 22×22px.
 
 - [ ] **Step 2: Run tests and verify they fail**
 

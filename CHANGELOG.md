@@ -12,7 +12,7 @@ features a minor bump, and fixes a patch release.
 
 ### Added
 
-- **Client-local zoom.** A bounded camera (25%–400%) zooms around the pointer via
+- **Client-local zoom.** A bounded camera (25%–100%) zooms around the pointer via
   **Ctrl/Cmd+wheel** (trackpad pinch), Safari `gesture*` events, and two-finger
   touch pinch; a toolbar zoom group (−, percentage, +) and **Fit drawing** (`0`
   or `Cmd/Ctrl+0`) fit the content with padding, capped at 100%. The camera is

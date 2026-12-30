@@ -20,7 +20,7 @@ export interface Viewport {
 }
 
 export const MIN_ZOOM = 0.25;
-export const MAX_ZOOM = 4;
+export const MAX_ZOOM = 1;
 
 /** Clamp a raw zoom factor into the allowed range. */
 export function clampZoom(zoom: number): number {

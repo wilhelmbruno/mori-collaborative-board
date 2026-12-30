@@ -13,7 +13,7 @@ features are generic canvas and MCP capabilities, not a special workshop mode.
 
 ## Goals
 
-- **Client-local zoom** (25%–400%) so participants can zoom into their section
+- **Client-local zoom** (25%–100%) so participants can zoom into their section
   and fit the whole board, with no wire/protocol change.
 - **Magnetic grid snapping**, toggled per user, that gently aligns elements
   without hard-quantising them or elevating any element type.
@@ -57,7 +57,7 @@ features are generic canvas and MCP capabilities, not a special workshop mode.
 ### Zoom (client-local camera)
 
 - Extend the client viewport from a pan offset `{x, y}` to `{x, y, zoom}` with
-  `zoom` in `[0.25, 4]`, default `1`. Screen mapping is
+  `zoom` in `[0.25, 1]`, default `1`. Screen mapping is
   `screen = board * zoom + offset`; the wire/model always use board space.
   Each client keeps its own camera; it is not persisted and is reset on reload.
 - Rendering applies `translate(viewport.x, viewport.y)` then `scale(zoom)`.
