@@ -20,6 +20,7 @@ and note them in `CHANGELOG.md`. Items we are actively building live in
 | **Excalidraw import** | Sharing out is covered by draw.io/native JSON/PNG; import needs a careful, lossy mapping | Users need to migrate existing `.excalidraw` files in |
 | **draw.io import** | Lowest value and highest mapping cost of the import targets | Enterprise migration demand justifies the bridge |
 | **Example Kubernetes manifests** | `openshift.md` and ADR-0014 document the multi-replica topology; checked-in manifests add deployment surface and force platform/secret/provisioning choices | Users want a copyable multi-replica deployment reference instead of prose guidance |
+| **Prometheus metrics** | Structured logs and `/readyz` cover the ~20-session target; metrics add endpoint/auth, label-cardinality and dashboard maintenance work | Operators need dashboards, SLOs, or alerting for multi-replica deployments |
 | **Append-only edit log (CRDT path)** | Current snapshot + `board_edits` audit suffices at the ~20-session target; the substrate choice belongs with the future CRDT ADR | Offline/CRDT convergence or multi-replica ordering becomes a requirement — preferred path to an op-based CRDT (see below) |
 | **CRDT / offline support** | Changes the document model, persistence, protocol and undo semantics; the authoritative single-writer model is simpler and sufficient at this scale | Offline editing or multi-replica convergence becomes a product requirement (see the detailed note below) |
 
@@ -144,6 +145,29 @@ kind/cluster smoke test covering `/readyz` and drain.
 `docs/deployment/environments.md`,
 `docs/decisions/adr-0014-redis-fanout.md`, `docs/deployment/image.md`,
 `docs/deployment/docker-compose.md`.
+
+## Prometheus metrics
+
+**What.** Expose a Prometheus scrape endpoint (for example `/metrics`) with
+baseline HTTP/WebSocket connection counts, active boards and sessions,
+edit/message throughput, and distributed-mode fanout failure/recovery counters.
+Keep `/healthz` and `/readyz` for probes.
+
+**Why deferred.** Structured logs (`MORI_LOG_FORMAT=json`) and readiness
+endpoints cover the ~20-session baseline. Adding metrics introduces a new
+server surface, scrape/auth and network-policy decisions, label-cardinality
+limits, and dashboard/alert maintenance before they are needed.
+
+**Start when.** Operators need dashboards, SLOs, or alerting for multi-replica
+deployments, or the capacity target grows beyond the current baseline.
+
+**Prerequisites.** Choose the exporter crate and output format, decide whether
+the endpoint is internal-only or authenticated, define bounded label sets, and
+settle which HTTP/WS/fanout/reconciliation signals to expose.
+
+**References.** `docs/deployment/openshift.md` (§ Observability),
+`docs/decisions/adr-0014-redis-fanout.md`,
+`docs/superpowers/specs/2026-12-30-redis-fanout-design.md` (§ Non-goals).
 
 ## Append-only edit log (CRDT path)
 
