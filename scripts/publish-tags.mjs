@@ -33,10 +33,11 @@ export function computePublishTarget({ eventName, ref, sha, repository }) {
   if (sha.length < SHA_LENGTH || !validRepository(repository)) return null;
 
   const repo = `${GHCR_REGISTRY}/${repository.toLowerCase()}`;
-  const base = [`sha-${sha.slice(0, SHA_LENGTH)}`];
 
   if (ref === 'refs/heads/main') {
-    return { repo, tags: [...base, 'main', 'latest'] };
+    // `sha-*` identifies main builds; release tags use version tags only so the
+    // two builds of a release commit cannot overwrite each other's tags.
+    return { repo, tags: [`sha-${sha.slice(0, SHA_LENGTH)}`, 'main'] };
   }
   if (ref.startsWith('refs/tags/v')) {
     const tag = ref.slice('refs/tags/'.length);
@@ -53,7 +54,13 @@ export function computePublishTarget({ eventName, ref, sha, repository }) {
     ) {
       return null;
     }
-    return { repo, tags: [...base, tag, stripped, 'latest'] };
+    // `latest` tracks the newest stable release only. Pre-release tags such as
+    // `v1.4.0-rc.1` publish their own version tags and leave `latest` alone.
+    const tags = [tag, stripped];
+    if (!stripped.includes('-')) {
+      tags.push('latest');
+    }
+    return { repo, tags };
   }
   return null;
 }
