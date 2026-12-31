@@ -10,6 +10,8 @@ features a minor bump, and fixes a patch release.
 
 ## [Unreleased]
 
+## [1.3.1] — 2026-12-31
+
 ### Added
 
 - **Configurable JSON logs.** `MORI_LOG_FORMAT=json` emits structured JSON log lines to stdout for log aggregation; the default remains human-readable `text`, and invalid values fail startup with a clear error.
@@ -21,6 +23,7 @@ features a minor bump, and fixes a patch release.
 ### Fixed
 
 - **Concurrent user upsert.** `upsert_user` now tolerates conflicts on both the user `id` and `(issuer, subject)` keys, preventing duplicate-key startup failures when multiple replicas seed or authenticate the same user simultaneously.
+- **WebSocket dependency advisories.** Upgraded the `ws` dependency to `8.23.4` in the client and MCP adapter, resolving GHSA-8862-65x6-997w and GHSA-25qv-j4h4-x525.
 
 ## [1.3.0] — 2026-12-30
 
