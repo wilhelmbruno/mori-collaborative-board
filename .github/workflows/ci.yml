@@ -17,6 +17,18 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  dependency-review:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/dependency-review-action@2031cfc080254a8a887f58cffee85186f0e49e48 # v4.9.0
+        with:
+          fail-on-severity: high
+
   verify:
     runs-on: ubuntu-latest
     services:
@@ -61,15 +73,17 @@ jobs:
       - run: make install
       - run: make browsers
       - run: make verify
+        env:
+          MORI_TEST_POSTGRES_URL: postgres://mori:mori@127.0.0.1:5432/mori
       - name: Multi-replica Redis/Valkey fanout e2e
         env:
           MORI_TEST_POSTGRES_URL: postgres://mori:mori@127.0.0.1:5432/mori
           MORI_TEST_REDIS_URL: redis://127.0.0.1:6379
         run: make fanout-e2e
-      - name: Install cargo-audit
+      - name: Install cargo-audit and cargo-deny
         uses: taiki-e/install-action@72c3ce8c13229c05980c8b8d810f42bc12148908 # v2.91.12
         with:
-          tool: cargo-audit
+          tool: cargo-audit,cargo-deny
       - run: make audit
       - name: Upload Playwright artifacts on failure
         if: failure()

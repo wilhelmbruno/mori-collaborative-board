@@ -24,7 +24,7 @@ IMAGE ?= mori:$(VERSION)
 export IMAGE
 
 .DEFAULT_GOAL := help
-.PHONY: help install browsers fmt fmt-check lint typecheck build test migrate e2e verify a11y audit fanout-e2e image image-smoke publish scan sbom clean
+.PHONY: help install browsers fmt fmt-check lint typecheck build test migrate e2e verify a11y audit deny fanout-e2e image image-smoke publish scan sbom clean
 
 help:
 	@printf '%s\n' \
@@ -41,7 +41,8 @@ help:
 	  'make a11y           Accessibility checks (axe + keyboard/contrast; builds first)' \
 	  'make verify         fmt-check + lint + test + e2e (the PR gate)' \
 	  'make fanout-e2e     Multi-replica Redis/Valkey e2e (needs MORI_TEST_* URLs)' \
-	  'make audit          Dependency advisories and license checks (needs cargo-audit)' \
+	  'make deny           Rust dependency policy (advisories/bans/licenses/sources)' \
+	  'make audit          Dependency advisories, cargo-deny, and license checks (needs cargo-audit, cargo-deny)' \
 	  'make image          Build the image (VERSION=dev by default)' \
 	  'make image-smoke    Smoke-test the built image (needs Docker; IMAGE=…)' \
 	  'make publish        Tag and push IMAGE to IMAGE_REPO for each tag in TAGS' \
@@ -100,7 +101,11 @@ fanout-e2e: build
 
 verify: fmt-check lint test e2e
 
-audit:
+deny:
+	@command -v cargo-deny >/dev/null 2>&1 || { echo 'cargo-deny is not installed; install with: cargo install cargo-deny --locked' >&2; exit 1; }
+	cargo deny --manifest-path $(SERVER_DIR)/Cargo.toml --config deny.toml check
+
+audit: deny
 	sh scripts/audit.sh
 
 image:

@@ -68,12 +68,13 @@ thin adapter around it. CI installs the pinned toolchains (`rust-toolchain.toml`
 | `make migrate` | Apply database migrations (`MORI_DATABASE_URL`) | implemented |
 | `make build` | Server, `client/dist`, `mcp/dist` | implemented |
 | `make e2e` | Build, then `e2e.mjs`, `oidc-e2e.mjs`, `mcp-e2e.mjs`, Playwright | implemented |
-| `make verify` | Validation gates: fmt, clippy, typecheck, unit tests, e2e + UI (incl. a11y) | implemented |
+| `make verify` | Validation gates: fmt, clippy, typecheck, unit tests, e2e + UI (incl. a11y). CI sets `MORI_TEST_POSTGRES_URL` so Postgres-backed tests run too | implemented |
 | `make image VERSION=…` | Build the single image | implemented |
 | `make scan` / `make sbom` | Trivy / CycloneDX SBOM (tool-dependent) | implemented |
 | `make image-smoke` | Start the built image, check health + a REST/WS round trip (`scripts/image-smoke.mjs`) | implemented |
 | `make a11y` | `axe` + keyboard/contrast checks via Playwright (`client/e2e/a11y.spec.ts`) | implemented |
-| `make audit` | `cargo audit` + `npm audit --audit-level=high` + license allowlist (`scripts/audit.sh`) | implemented |
+| `make deny` | `cargo deny` policy checks: advisories, bans, licenses, sources (`deny.toml`) | implemented |
+| `make audit` | `cargo audit` + `npm audit --audit-level=high` + `cargo deny` + license allowlist (`scripts/audit.sh`) | implemented |
 | `make fanout-e2e` | Two-replica PostgreSQL + Redis/Valkey fanout e2e (`scripts/fanout-e2e.mjs`; requires `MORI_TEST_POSTGRES_URL` / `MORI_TEST_REDIS_URL`) | implemented |
 | `make publish` | Tag and push `IMAGE` to `IMAGE_REPO` for each tag in `TAGS` (`scripts/publish-tags.mjs`) | implemented |
 | `make sign` | cosign sign + attest the image | **planned** |
@@ -102,10 +103,14 @@ invokes them.
 Blocking checks; see [`security-and-dependencies.md`](security-and-dependencies.md)
 for the severity policy, SLAs, and exception format.
 
-- Secret scanning (history + tree) — **any verified secret blocks**.
-- SAST (Rust + TypeScript) for high-confidence, high-severity issues.
-- Dependency advisories on `Cargo.lock`, client and MCP lockfiles.
-- License policy (`cargo deny` / license check).
+- Secret scanning (history + tree) — GitHub native secret scanning and push
+  protection are enabled for the repository; **any verified secret blocks**.
+- SAST (Rust + TypeScript) via CodeQL in `.github/workflows/codeql.yml`
+  (PRs, `main`, weekly schedule) for high-confidence issues.
+- Dependency advisories on `Cargo.lock`, client and MCP lockfiles (`make audit`)
+  plus Dependency Review on pull requests.
+- Rust dependency policy via `cargo-deny` (`make deny`, included in
+  `make audit`) and the license allowlist (`scripts/check-licenses.mjs`).
 - Container CVE scan of the **built digest** (`make scan`).
 - Manifest validation (`kubeconform` / `kube-linter` / Trivy config) on the
   deploy tree.
@@ -347,11 +352,16 @@ pinned by commit SHA with a version comment (Renovate updates the pins — see
 `main` and `v*` tags, a daily schedule, and manual dispatch, with top-level
 `contents: read` and concurrent PR runs cancelled.
 
+- **`dependency-review`** (PRs only) — runs
+  `actions/dependency-review-action` to fail on newly introduced high-severity
+  vulnerable dependencies.
 - **`verify`** — checkout (full history), Node from `.nvmrc` with npm cache,
   Rust cache + `rustup show` to install the toolchain from `rust-toolchain.toml`,
-  `make install`, `make browsers`, `make verify` (includes the a11y Playwright
-  spec), install `cargo-audit` via `taiki-e/install-action` and run `make audit`;
-  uploads Playwright artifacts on failure.
+  `make install`, `make browsers`, and `make verify` with `MORI_TEST_POSTGRES_URL`
+  pointing at the Postgres service so the env-gated Postgres tests run (includes
+  the a11y Playwright spec). It installs `cargo-audit` + `cargo-deny` via
+  `taiki-e/install-action` and runs `make audit`; uploads Playwright artifacts on
+  failure.
 - **`image`** (`needs: verify`, job-level `packages: write`) — install `trivy` +
   `syft`, `make image VERSION=ci-<sha>`, `make scan`, `make sbom` (SBOM uploaded
   as an artifact), and `make image-smoke`. Then `scripts/publish-tags.mjs`
@@ -366,13 +376,18 @@ pinned by commit SHA with a version comment (Renovate updates the pins — see
   inline shell interpolation. Other events skip login and publish. Publishing
   is `linux/amd64` only for now.
 
-A separate scheduled workflow (`.github/workflows/cleanup-ghcr.yml`, weekly on
-Mondays plus manual dispatch) deletes untagged GHCR package versions, keeping
-the 10 most recent untagged versions; tagged versions are untouched.
+A separate CodeQL workflow (`.github/workflows/codeql.yml`) analyzes
+JavaScript/TypeScript and Rust on pull requests, `main` pushes, and a weekly
+schedule. Secret scanning and push protection are enabled natively in the
+repository's GitHub settings.
+
+A scheduled workflow (`.github/workflows/cleanup-ghcr.yml`, weekly on Mondays
+plus manual dispatch) deletes untagged GHCR package versions, keeping the 10
+most recent untagged versions; tagged versions are untouched.
 
 The promotion half (`deploy-acc`, `open-prod-pr`, signing) is not implemented
-yet, and secret scanning, SAST and manifest validation are not wired into the
-workflow; see the open decisions below. The same stage contract applies to
+yet, and manifest validation is still pending the checked-in Kubernetes
+manifests; see the open decisions below. The same stage contract applies to
 GitLab CI or OpenShift Pipelines if the adapter moves — call the Makefile
 targets, never re-implement the steps.
 
@@ -395,9 +410,11 @@ These are the parts that still need a decision or implementation. They are liste
 so the pipeline can be built incrementally without losing them.
 
 Resolved: the runner host for the PR gates is **GitHub Actions** (first adapter,
-`.github/workflows/ci.yml`; the `Makefile` stays host-neutral), and database
+`.github/workflows/ci.yml`; the `Makefile` stays host-neutral), database
 migrations use embedded sqlx migrations (`server/migrations/`, see
-`../architecture/data-layer.md`).
+`../architecture/data-layer.md`), secret scanning/push protection are enabled
+natively in GitHub, SAST runs via CodeQL, dependency review runs on PRs, and
+`cargo-deny` is wired into `make audit`.
 
 1. **Deploy repo vs in-repo `deploy/`** — see [`environments.md`](environments.md).
 2. **Signing backend** — cosign keyless vs a managed key; wire signature

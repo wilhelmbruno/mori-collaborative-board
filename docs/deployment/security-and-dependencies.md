@@ -29,11 +29,12 @@ explained to the product owner in plain language.
 
 | Gate | Tool (suggested) | Scope | Blocking? |
 |---|---|---|---|
-| Secret scanning | gitleaks / TruffleHog | full git history + working tree | **Yes** — any verified secret |
-| SAST | Semgrep / CodeQL | Rust + TypeScript | Yes for high-confidence, high-severity |
+| Secret scanning | GitHub native secret scanning + push protection (enabled) | repository pushes + history | **Yes** — any verified secret |
+| SAST | CodeQL (`.github/workflows/codeql.yml`) | Rust + TypeScript | Yes for high-confidence, high-severity |
+| Dependency review | `actions/dependency-review-action` on PRs | new/changed dependencies | Yes for high-severity |
 | Rust advisories | `cargo audit` / RustSec, or OSV | `Cargo.lock` | Yes for reachable high/critical with a fix |
 | JS advisories | `npm audit --audit-level=high` / OSV | client + MCP lockfiles | Yes (see policy) |
-| License policy | `cargo deny` / `license-checker` | all deps | Yes for the disallowed-license list |
+| License / Rust policy | `cargo deny` (`make deny`) + `check-licenses.mjs` | all deps | Yes for the disallowed-license list |
 | Lockfile integrity | `cargo build --locked`, `npm ci` | all | **Yes** — never rewrite a lockfile in CI |
 | Container CVEs | Trivy / Grype | built image, `os` + `lang` | Yes (see policy) |
 | Base image currency | Renovate digest PRs | Dockerfile stages | Warn; rebuild on update |
@@ -237,8 +238,11 @@ summary from the commit log, the changelog, the test titles and the
 - Whether to use a self-hosted LLM (e.g. on GitLab runners) to draft the
   owner-facing summary; see the guardrails above.
 
-Resolved: the license allowlist is recorded in `scripts/check-licenses.mjs`
-(`make audit`).
+Resolved: GitHub native secret scanning + push protection are enabled; CodeQL
+runs for JavaScript/TypeScript and Rust; Dependency Review runs on pull
+requests; and the Rust dependency policy/license allowlist are enforced by
+`cargo deny` (`deny.toml`, `make deny`/`make audit`) plus
+`scripts/check-licenses.mjs`.
 
 See [`ci-cd.md`](ci-cd.md) for where each gate runs, and
 [`environments.md`](environments.md) for how a passing artifact is promoted.

@@ -10,6 +10,10 @@ features a minor bump, and fixes a patch release.
 
 ## [Unreleased]
 
+### Added
+
+- **CI security gates.** Added CodeQL SAST for JavaScript/TypeScript and Rust, GitHub Dependency Review on pull requests, and `cargo-deny` policy checks (`make deny`, wired into `make audit`). CI now runs the PostgreSQL-backed Rust tests during `make verify`; repository secret scanning and push protection are enabled natively in GitHub.
+
 ## [1.3.2] — 2026-12-31
 
 ### Fixed
