@@ -21,10 +21,11 @@ MCP_DIR := mcp
 
 VERSION ?= dev
 IMAGE ?= mori:$(VERSION)
+SBOM ?= mori-$(VERSION)-sbom.cdx.json
 export IMAGE
 
 .DEFAULT_GOAL := help
-.PHONY: help install browsers fmt fmt-check lint typecheck build test migrate e2e verify a11y audit fanout-e2e image image-smoke publish scan sbom clean
+.PHONY: help install browsers fmt fmt-check lint typecheck build test migrate e2e verify a11y audit deny fanout-e2e image image-smoke publish sign scan sbom clean
 
 help:
 	@printf '%s\n' \
@@ -41,10 +42,12 @@ help:
 	  'make a11y           Accessibility checks (axe + keyboard/contrast; builds first)' \
 	  'make verify         fmt-check + lint + test + e2e (the PR gate)' \
 	  'make fanout-e2e     Multi-replica Redis/Valkey e2e (needs MORI_TEST_* URLs)' \
-	  'make audit          Dependency advisories and license checks (needs cargo-audit)' \
+	  'make deny           Rust dependency policy (advisories/bans/licenses/sources)' \
+	  'make audit          Dependency advisories, cargo-deny, and license checks (needs cargo-audit, cargo-deny)' \
 	  'make image          Build the image (VERSION=dev by default)' \
 	  'make image-smoke    Smoke-test the built image (needs Docker; IMAGE=…)' \
 	  'make publish        Tag and push IMAGE to IMAGE_REPO for each tag in TAGS' \
+	  'make sign           Sign and attest the published image (needs cosign; IMAGE_REPO, SBOM)' \
 	  'make scan           Trivy scan the image (requires trivy)' \
 	  'make sbom           Write a CycloneDX SBOM (requires syft)' \
 	  'make clean          Remove build artifacts' \
@@ -79,7 +82,7 @@ build:
 test:
 	cd $(SERVER_DIR) && cargo test
 	cd $(MCP_DIR) && npm test
-	node --test scripts/check-licenses.test.mjs scripts/lib/frames.test.mjs scripts/publish-tags.test.mjs scripts/publish.test.mjs
+	node --test scripts/check-licenses.test.mjs scripts/lib/frames.test.mjs scripts/publish-tags.test.mjs scripts/publish.test.mjs scripts/sign-image.test.mjs
 
 migrate:
 	cd $(SERVER_DIR) && cargo run -- migrate
@@ -100,7 +103,11 @@ fanout-e2e: build
 
 verify: fmt-check lint test e2e
 
-audit:
+deny:
+	@command -v cargo-deny >/dev/null 2>&1 || { echo 'cargo-deny is not installed; install with: cargo install cargo-deny --locked' >&2; exit 1; }
+	cargo deny --manifest-path $(SERVER_DIR)/Cargo.toml --config deny.toml check
+
+audit: deny
 	sh scripts/audit.sh
 
 image:
@@ -122,6 +129,12 @@ publish:
 		docker tag "$$IMAGE" "$$IMAGE_REPO:$$tag"; \
 		docker push "$$IMAGE_REPO:$$tag"; \
 	done
+
+sign:
+	@test -n "$$IMAGE_REPO" || { echo 'IMAGE_REPO is required (e.g. ghcr.io/owner/repo)' >&2; exit 1; }
+	@test -f "$(SBOM)" || { echo "SBOM not found: $(SBOM) (run make sbom)" >&2; exit 1; }
+	@command -v cosign >/dev/null 2>&1 || { echo 'cosign is not installed' >&2; exit 1; }
+	IMAGE="$(IMAGE)" IMAGE_REPO="$$IMAGE_REPO" SBOM="$(SBOM)" node scripts/sign-image.mjs
 
 scan:
 	@command -v trivy >/dev/null 2>&1 || { echo 'trivy is not installed' >&2; exit 1; }

@@ -10,6 +10,11 @@ features a minor bump, and fixes a patch release.
 
 ## [Unreleased]
 
+### Added
+
+- **Image signing and attestations.** Published images are signed by digest with keyless cosign via GitHub Actions OIDC, the CycloneDX SBOM is attached as a cosign attestation, and SLSA build provenance is attested and pushed to the registry (`make sign`, `actions/attest-build-provenance`).
+- **CI security gates.** Added CodeQL SAST for JavaScript/TypeScript and Rust, GitHub Dependency Review on pull requests, and `cargo-deny` policy checks (`make deny`, wired into `make audit`). CI now runs the PostgreSQL-backed Rust tests during `make verify`; repository secret scanning and push protection are enabled natively in GitHub.
+
 ## [1.3.2] — 2026-12-31
 
 ### Fixed
