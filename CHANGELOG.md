@@ -10,6 +10,8 @@ features a minor bump, and fixes a patch release.
 
 ## [Unreleased]
 
+## [1.3.2] — 2026-12-31
+
 ### Fixed
 
 - **Early edits before `WELCOME`.** Edits made before the initial WebSocket snapshot arrives are queued and replayed after the authoritative `WELCOME`, preventing a late snapshot from wiping optimistic changes (such as a just-committed shape label) and breaking subsequent interactions.
