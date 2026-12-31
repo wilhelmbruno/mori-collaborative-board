@@ -106,7 +106,7 @@ pub struct EditAudit {
 
 #[async_trait]
 pub trait Storage: Send + Sync {
-    /// Insert the user if absent (idempotent).
+    /// Insert or refresh a user by provider identity `(issuer, subject)`.
     async fn upsert_user(&self, user: &User) -> Result<(), StorageError>;
 
     /// Create an empty board owned by `owner_id`.
@@ -261,13 +261,23 @@ impl Storage for SqliteStorage {
         sqlx::query(
             "INSERT INTO users (id, issuer, subject, display_name, created_at)
              VALUES (?, ?, ?, ?, ?)
-             ON CONFLICT (id) DO UPDATE SET display_name = excluded.display_name",
+             ON CONFLICT DO NOTHING",
         )
         .bind(user.id.to_string())
         .bind(&user.issuer)
         .bind(&user.subject)
         .bind(&user.display_name)
         .bind(Utc::now().to_rfc3339())
+        .execute(&self.pool)
+        .await?;
+        sqlx::query(
+            "UPDATE users SET display_name = ?
+              WHERE issuer = ? AND subject = ? AND display_name IS NOT ?",
+        )
+        .bind(&user.display_name)
+        .bind(&user.issuer)
+        .bind(&user.subject)
+        .bind(&user.display_name)
         .execute(&self.pool)
         .await?;
         Ok(())
@@ -754,6 +764,29 @@ mod tests {
         };
         storage.upsert_user(&user).await.unwrap();
         user.id
+    }
+
+    #[tokio::test]
+    async fn upsert_user_conflicts_on_issuer_and_subject() {
+        let storage = SqliteStorage::in_memory().await.unwrap();
+        let first = User {
+            id: Uuid::new_v4(),
+            issuer: "oidc".to_string(),
+            subject: "subject-1".to_string(),
+            display_name: "First".to_string(),
+        };
+        storage.upsert_user(&first).await.unwrap();
+
+        let second = User {
+            id: Uuid::new_v4(),
+            issuer: "oidc".to_string(),
+            subject: "subject-1".to_string(),
+            display_name: "Updated".to_string(),
+        };
+        storage.upsert_user(&second).await.unwrap();
+
+        assert!(storage.user_exists(first.id).await.unwrap());
+        assert!(!storage.user_exists(second.id).await.unwrap());
     }
 
     #[tokio::test]
