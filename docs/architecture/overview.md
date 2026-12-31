@@ -88,7 +88,7 @@ Two kinds of state with different requirements:
 
 1. A client applies a local edit immediately (optimistic) and sends a compact edit message over the WebSocket.
 2. The server validates the message, applies authority/ordering rules, persists, and rebroadcasts to other connected collaborators on that board. In distributed mode, PostgreSQL row-locks the board for ordering and Redis/Valkey carries the committed APPLY/presence/cursor fanout across replicas.
-3. Clients reconcile against the server's authoritative echo; distributed pods also reconcile active boards against PostgreSQL revision and fail closed if broker health is lost.
+3. Clients reconcile against the server's authoritative echo; distributed pods also reconcile active boards against PostgreSQL revision and fail closed if broker health is lost. See [`redis-fanout.md`](redis-fanout.md) for the full component map, sequence diagrams, ordering, presence, and failure/recovery flows.
 
 ### Collaboration / invitation
 

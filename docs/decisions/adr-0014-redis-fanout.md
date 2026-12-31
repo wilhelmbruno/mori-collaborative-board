@@ -1,6 +1,6 @@
 # ADR-0014: Optional Redis/Valkey Fanout for Multi-Replica Deployments
 
-- **Status:** Accepted (implemented in 1.2.x cycle, unreleased; see `docs/deployment/openshift.md`)
+- **Status:** Accepted (implemented; released in 1.3.0; see [`../architecture/redis-fanout.md`](../architecture/redis-fanout.md) and `docs/deployment/openshift.md`)
 - **Date:** 2026-12-30
 
 ## Context

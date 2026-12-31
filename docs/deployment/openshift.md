@@ -69,6 +69,8 @@ Engineering estimates for a **single server pod** — not benchmark results; val
 - **Multi-replica (distributed mode):** set `MORI_REDIS_URL` to Redis or Valkey
   (`redis://` or `rediss://`; private network/TLS/auth recommended) and use
   PostgreSQL. Any pod can serve any board; **sticky sessions are not required**.
+  See [`../architecture/redis-fanout.md`](../architecture/redis-fanout.md) for
+  the component map and message flows.
   - PostgreSQL serializes edits per board (`SELECT ... FOR UPDATE`) and writes
     snapshot + revision + audit atomically.
   - Redis/Valkey fans out `APPLY`, `PRESENCE`, `CURSOR`, and `board_deleted`
