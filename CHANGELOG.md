@@ -10,6 +10,8 @@ features a minor bump, and fixes a patch release.
 
 ## [Unreleased]
 
+## [1.3.3] — 2026-12-31
+
 ### Added
 
 - **Image signing and attestations.** Published images are signed by digest with keyless cosign via GitHub Actions OIDC, the CycloneDX SBOM is attached as a cosign attestation, and SLSA build provenance is attested and pushed to the registry (`make sign`, `actions/attest-build-provenance`).
