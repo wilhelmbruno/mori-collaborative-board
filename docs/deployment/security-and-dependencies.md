@@ -31,7 +31,7 @@ explained to the product owner in plain language.
 |---|---|---|---|
 | Secret scanning | GitHub native secret scanning + push protection (enabled) | repository pushes + history | **Yes** — any verified secret |
 | SAST | CodeQL (`.github/workflows/codeql.yml`) | Rust + TypeScript | Yes for high-confidence, high-severity |
-| Dependency review | `actions/dependency-review-action` (once Dependency Graph is enabled) | new/changed dependencies | Yes for high-severity |
+| Dependency review | `actions/dependency-review-action` on PRs | new/changed dependencies | Yes for high-severity |
 | Rust advisories | `cargo audit` / RustSec, or OSV | `Cargo.lock` | Yes for reachable high/critical with a fix |
 | JS advisories | `npm audit --audit-level=high` / OSV | client + MCP lockfiles | Yes (see policy) |
 | License / Rust policy | `cargo deny` (`make deny`) + `check-licenses.mjs` | all deps | Yes for the disallowed-license list |
@@ -239,10 +239,10 @@ summary from the commit log, the changelog, the test titles and the
   owner-facing summary; see the guardrails above.
 
 Resolved: GitHub native secret scanning + push protection are enabled; CodeQL
-runs for JavaScript/TypeScript and Rust; and the Rust dependency
-policy/license allowlist are enforced by `cargo deny` (`deny.toml`,
-`make deny`/`make audit`) plus `scripts/check-licenses.mjs`. Dependency Review
-is ready to add once Dependency Graph is enabled in the repository settings.
+runs for JavaScript/TypeScript and Rust; Dependency Review runs on pull
+requests; and the Rust dependency policy/license allowlist are enforced by
+`cargo deny` (`deny.toml`, `make deny`/`make audit`) plus
+`scripts/check-licenses.mjs`.
 
 See [`ci-cd.md`](ci-cd.md) for where each gate runs, and
 [`environments.md`](environments.md) for how a passing artifact is promoted.
