@@ -18,6 +18,10 @@ features a minor bump, and fixes a patch release.
 
 - **Release image tags.** `latest` now tracks the newest stable release: pushes to `main` publish only `sha-<12>` and `main`, stable `vX.Y.Z` tags publish `vX.Y.Z`, `X.Y.Z`, and `latest`, and pre-release tags such as `v1.4.0-rc.1` publish version tags without moving `latest`. Release builds no longer push `sha-<12>`, avoiding collisions with the main build of the same commit.
 
+### Fixed
+
+- **Concurrent user upsert.** `upsert_user` now tolerates conflicts on both the user `id` and `(issuer, subject)` keys, preventing duplicate-key startup failures when multiple replicas seed or authenticate the same user simultaneously.
+
 ## [1.3.0] — 2026-12-30
 
 ### Added
