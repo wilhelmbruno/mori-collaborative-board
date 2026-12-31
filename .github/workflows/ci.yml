@@ -101,15 +101,17 @@ jobs:
     permissions:
       contents: read
       packages: write
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc
-      - name: Install trivy and syft
+      - name: Install trivy, syft, and cosign
         uses: taiki-e/install-action@72c3ce8c13229c05980c8b8d810f42bc12148908 # v2.91.12
         with:
-          tool: trivy,syft
+          tool: trivy,syft,cosign
       - run: make image VERSION=ci-${{ github.sha }}
       - run: make scan VERSION=ci-${{ github.sha }}
       - run: make sbom VERSION=ci-${{ github.sha }}
@@ -135,3 +137,16 @@ jobs:
           IMAGE_REPO: ${{ steps.publish.outputs.repo }}
           TAGS: ${{ steps.publish.outputs.tags }}
         run: make publish IMAGE=mori:ci-${{ github.sha }}
+      - name: Sign image and attest SBOM
+        id: sign
+        if: steps.publish.outputs.repo != ''
+        env:
+          IMAGE_REPO: ${{ steps.publish.outputs.repo }}
+        run: make sign IMAGE=mori:ci-${{ github.sha }} VERSION=ci-${{ github.sha }} SBOM=mori-ci-${{ github.sha }}-sbom.cdx.json
+      - name: Attest build provenance
+        if: steps.publish.outputs.repo != ''
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ steps.publish.outputs.repo }}
+          subject-digest: ${{ steps.sign.outputs.digest }}
+          push-to-registry: true

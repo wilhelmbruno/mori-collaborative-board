@@ -66,10 +66,11 @@ are implemented, while the promotion half remains in progress.
   rollouts (Argo Rollouts), and in-cluster Tekton pipelines. They can be added
   without changing the decisions above.
 - **Open questions** (tracked in `../deployment/ci-cd.md`): deploy repo vs
-  in-repo `deploy/`, signing backend (cosign keyless vs managed), the migration
-  tool, and whether to use a self-hosted LLM (e.g. on GitLab runners) to draft
-  the owner summary. The summary generator is optional and non-authoritative;
-  see
+  in-repo `deploy/`, deploy-time verification of signatures/attestations, the
+  migration tool, and whether to use a self-hosted LLM (e.g. on GitLab runners)
+  to draft the owner summary. Image signing uses keyless cosign via GitHub OIDC
+  plus GitHub build-provenance attestations. The summary generator is optional
+  and non-authoritative; see
   [`../deployment/security-and-dependencies.md`](../deployment/security-and-dependencies.md).
 
 See `../deployment/ci-cd.md` (pipeline), `../deployment/environments.md`

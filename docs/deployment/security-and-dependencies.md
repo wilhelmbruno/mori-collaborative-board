@@ -5,7 +5,9 @@ Status: **partially implemented** — the PR gates (`make verify`, `make audit`,
 [`.github/workflows/ci.yml`](../../.github/workflows/ci.yml), which also
 publishes the image to GHCR on pushes to `main` and `v*` tags using the
 workflow's `GITHUB_TOKEN` (`packages: write` scoped to the `image` job).
-Signing, promotion and the owner-summary automation remain design
+Published images are signed and attested (keyless cosign via GitHub OIDC plus
+GitHub build provenance). Promotion, deploy-time verification and the
+owner-summary automation remain design
 ([ADR-0013](../decisions/adr-0013-delivery-model.md)).
 
 This document defines what the pipeline treats as **dangerous**, how
@@ -39,7 +41,7 @@ explained to the product owner in plain language.
 | Container CVEs | Trivy / Grype | built image, `os` + `lang` | Yes (see policy) |
 | Base image currency | Renovate digest PRs | Dockerfile stages | Warn; rebuild on update |
 | IaC / manifests | kubeconform, kube-linter, Trivy config | `deploy/**` | Yes for invalid/schematic errors |
-| Image signature / provenance | cosign + SLSA | image | Verify before deploy |
+| Image signature / provenance | keyless cosign + GitHub build provenance | image digest | **Signed/attested**; verify before deploy |
 | SBOM | Syft (CycloneDX) | image | Required artifact |
 | Action/workflow pinning | Renovate / pin-by-SHA | CI definitions | Warn, then required |
 
@@ -232,17 +234,17 @@ summary from the commit log, the changelog, the test titles and the
 
 - Whether forked-PR builds are allowed at all (the PR pipeline currently runs on
   GitHub Actions; the runner host is otherwise host-neutral).
-- Signing backend (cosign keyless via the runner's OIDC identity vs a managed
-  key).
 - Whether to add DAST (a running-instance scan) on acc before prod promotion.
 - Whether to use a self-hosted LLM (e.g. on GitLab runners) to draft the
   owner-facing summary; see the guardrails above.
 
 Resolved: GitHub native secret scanning + push protection are enabled; CodeQL
 runs for JavaScript/TypeScript and Rust; Dependency Review runs on pull
-requests; and the Rust dependency policy/license allowlist are enforced by
+requests; the Rust dependency policy/license allowlist are enforced by
 `cargo deny` (`deny.toml`, `make deny`/`make audit`) plus
-`scripts/check-licenses.mjs`.
+`scripts/check-licenses.mjs`; and published images are signed by digest with
+keyless cosign (GitHub OIDC), SBOM-attested, and build-provenance attested.
+Deploy-time verification remains to wire into ArgoCD/promotion.
 
 See [`ci-cd.md`](ci-cd.md) for where each gate runs, and
 [`environments.md`](environments.md) for how a passing artifact is promoted.

@@ -88,8 +88,29 @@ CI publishes the image to GitHub Container Registry after every gate passes
   (`.github/workflows/cleanup-ghcr.yml`, also manually dispatchable) deletes
   untagged package versions, keeping the 10 most recent untagged versions;
   tagged versions (`latest`, `main`, `v*`, `x.y.z`, `sha-*`) are never touched.
-- Signing and provenance attestation are not implemented yet (see
-  [`ci-cd.md`](ci-cd.md) open decisions).
+- **Signing and attestations:** published images are signed by digest with
+  keyless cosign via GitHub Actions OIDC; the CycloneDX SBOM is attached as a
+  cosign attestation, and SLSA build provenance is attached with
+  `actions/attest-build-provenance` and pushed to the registry. Verify with:
+
+  ```sh
+  cosign verify \
+    --certificate-identity-regexp '^https://github\.com/wilhelmbruno/mori-collaborative-board/\.github/workflows/ci\.yml@refs/(heads/main|tags/v.*)$' \
+    --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+    ghcr.io/wilhelmbruno/mori-collaborative-board@sha256:…
+
+  cosign verify-attestation --type cyclonedx \
+    --certificate-identity-regexp '^https://github\.com/wilhelmbruno/mori-collaborative-board/\.github/workflows/ci\.yml@refs/(heads/main|tags/v.*)$' \
+    --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+    ghcr.io/wilhelmbruno/mori-collaborative-board@sha256:…
+
+  gh attestation verify \
+    oci://ghcr.io/wilhelmbruno/mori-collaborative-board@sha256:… \
+    --repo wilhelmbruno/mori-collaborative-board
+  ```
+
+  Deploy-time verification is still pending the GitOps promotion work
+  ([`ci-cd.md`](ci-cd.md) open decisions).
 
 ## Serving client assets
 

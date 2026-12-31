@@ -57,7 +57,8 @@ promoted; nothing is rebuilt for production.
 The [`Makefile`](../../Makefile) is the executable contract; a CI workflow is a
 thin adapter around it. CI installs the pinned toolchains (`rust-toolchain.toml`,
 `.nvmrc`), runs `make install` and `make browsers` once per cache, then runs
-`make verify`. Release jobs call `make image`, `make scan`, and `make sbom`.
+`make verify`. Release jobs call `make image`, `make scan`, `make sbom`, and
+`make sign`.
 
 | Target | What it does | Status |
 |---|---|---|
@@ -77,14 +78,13 @@ thin adapter around it. CI installs the pinned toolchains (`rust-toolchain.toml`
 | `make audit` | `cargo audit` + `npm audit --audit-level=high` + `cargo deny` + license allowlist (`scripts/audit.sh`) | implemented |
 | `make fanout-e2e` | Two-replica PostgreSQL + Redis/Valkey fanout e2e (`scripts/fanout-e2e.mjs`; requires `MORI_TEST_POSTGRES_URL` / `MORI_TEST_REDIS_URL`) | implemented |
 | `make publish` | Tag and push `IMAGE` to `IMAGE_REPO` for each tag in `TAGS` (`scripts/publish-tags.mjs`) | implemented |
-| `make sign` | cosign sign + attest the image | **planned** |
+| `make sign` | Sign the published digest and attach the CycloneDX SBOM attestation with keyless cosign (`scripts/sign-image.mjs`; needs cosign, `IMAGE_REPO`, `SBOM`) | implemented |
 | `make deploy-acc` | Update the acc overlay digest and commit | **planned** |
 
 The PR gates and GHCR publishing run in `.github/workflows/ci.yml` (GitHub
 Actions is the first runner adapter; the `Makefile` stays the contract, so
-another runner only changes the adapter). `make sign` and `make deploy-acc` are
-still planned; the stages below are the contract regardless of how the runner
-invokes them.
+another runner only changes the adapter). `make deploy-acc` is still planned;
+the stages below are the contract regardless of how the runner invokes them.
 
 ## Stages
 
@@ -114,7 +114,8 @@ for the severity policy, SLAs, and exception format.
 - Container CVE scan of the **built digest** (`make scan`).
 - Manifest validation (`kubeconform` / `kube-linter` / Trivy config) on the
   deploy tree.
-- SBOM (`make sbom`) and image signature/provenance (planned `make sign`).
+- SBOM (`make sbom`), keyless cosign signature + CycloneDX SBOM attestation
+  (`make sign`), and GitHub build-provenance attestation.
 
 ### 3. Dependency updates
 
@@ -194,10 +195,13 @@ accessible path; see [`../architecture/client-technology.md`](../architecture/cl
   exercise that pre-release tag/digest without changing `latest`. Fixes get a
   new candidate tag (`v1.4.0-rc.2`); anoint the final commit with `v1.4.0`,
   which publishes the stable version tags and moves `latest`.
+- Published images are signed by digest with keyless cosign, their CycloneDX
+  SBOM is attached as a cosign attestation, and GitHub build provenance is
+  attested and pushed to the registry. Verification uses the workflow identity
+  and `actions/attest-build-provenance` (see [`image.md`](image.md#registry)).
 - Keep the SBOM and test reports as workflow artifacts; the MCP tarball is
   inside the image.
-- **Planned:** sign/attest the image (cosign/SLSA), attach the SBOM and
-  provenance to the registry digest, verify the signature before any deploy,
+- **Planned:** verify signatures and provenance automatically before deploy,
   and record the digest for promotion.
 
 ### 9. Deploy acceptance
@@ -315,6 +319,7 @@ optional accelerator, and the pipeline works without it.
 | `make a11y` | Accessibility suite (axe + keyboard/contrast) |
 | `make image-smoke VERSION=…` | Smoke-test the built image |
 | `make publish IMAGE_REPO=… TAGS="…"` | Tag and push the built image to the registry |
+| `make sign IMAGE_REPO=… SBOM=…` | Sign the published digest and attach the CycloneDX SBOM attestation |
 
 ## Caching and artifacts
 
@@ -333,15 +338,15 @@ optional accelerator, and the pipeline works without it.
 | Trigger | Must pass |
 |---|---|
 | **PR / commit** | fmt, lint, typecheck, unit/integration, secrets, SAST, dependency advisories, license, build, all e2e suites, Playwright, accessibility, image build + scan + smoke |
-| **Merge to main** | Everything above, then: publish image to GHCR (`sha-<12>`, `main`) |
-| **Stable tag `vX.Y.Z`** | Everything above, then: publish image to GHCR (`vX.Y.Z`, `X.Y.Z`, `latest`) |
-| **Pre-release tag `vX.Y.Z-*`** | Everything above, then: publish image to GHCR (`vX.Y.Z-*`, `X.Y.Z-*`; `latest` unchanged) |
+| **Merge to main** | Everything above, then: publish image to GHCR (`sha-<12>`, `main`), sign the digest, attest SBOM + build provenance |
+| **Stable tag `vX.Y.Z`** | Everything above, then: publish image to GHCR (`vX.Y.Z`, `X.Y.Z`, `latest`), sign the digest, attest SBOM + build provenance |
+| **Pre-release tag `vX.Y.Z-*`** | Everything above, then: publish image to GHCR (`vX.Y.Z-*`, `X.Y.Z-*`; `latest` unchanged), sign the digest, attest SBOM + build provenance |
 | **Owner acceptance** | Owner tests acc; CI opens the prod PR with the summary |
 | **Prod merge** | Signature verified, post-sync check, git-revert rollback available |
 | **Scheduled (daily)** | Re-scan the deployed digest + lockfiles; open/refresh remediation PRs and notify the owner |
 
-Publishing to GHCR is implemented; signing, deploy overlays, acc/prod promotion
-and the owner workflow are still design.
+Publishing and signing to GHCR are implemented; deploy overlays, acc/prod
+promotion and the owner workflow are still design.
 
 ## Workflow (GitHub Actions)
 
@@ -362,19 +367,22 @@ pinned by commit SHA with a version comment (Renovate updates the pins — see
   the a11y Playwright spec). It installs `cargo-audit` + `cargo-deny` via
   `taiki-e/install-action` and runs `make audit`; uploads Playwright artifacts on
   failure.
-- **`image`** (`needs: verify`, job-level `packages: write`) — install `trivy` +
-  `syft`, `make image VERSION=ci-<sha>`, `make scan`, `make sbom` (SBOM uploaded
-  as an artifact), and `make image-smoke`. Then `scripts/publish-tags.mjs`
-  computes the publish target; on pushes to `main` (tags `sha-<12>`, `main`),
-  stable `vX.Y.Z` tags (tags `vX.Y.Z`, `X.Y.Z`, `latest`), or pre-release tags
-  (tags `vX.Y.Z-*`, `X.Y.Z-*`, no `latest`) it logs
-  in to GHCR with the built-in `GITHUB_TOKEN` via SHA-pinned
-  `docker/login-action` and runs `make publish` on that same tested image.
-  `scripts/publish-tags.mjs` validates the repo and tag names against the OCI
-  tag grammar (invalid or reserved `vmain`/`vlatest`/`vsha-*` tags are skipped),
-  and the publish step receives them through environment variables rather than
-  inline shell interpolation. Other events skip login and publish. Publishing
-  is `linux/amd64` only for now.
+- **`image`** (`needs: verify`, job-level `packages: write`, `id-token: write`,
+  `attestations: write`) — install `trivy` + `syft` + `cosign`, `make image
+  VERSION=ci-<sha>`, `make scan`, `make sbom` (SBOM uploaded as an artifact),
+  and `make image-smoke`. Then `scripts/publish-tags.mjs` computes the publish
+  target; on pushes to `main` (tags `sha-<12>`, `main`), stable `vX.Y.Z` tags
+  (tags `vX.Y.Z`, `X.Y.Z`, `latest`), or pre-release tags (tags `vX.Y.Z-*`,
+  `X.Y.Z-*`, no `latest`) it logs in to GHCR with the built-in `GITHUB_TOKEN`
+  via SHA-pinned `docker/login-action`, runs `make publish` on that same tested
+  image, then `make sign` (keyless cosign signature + CycloneDX SBOM
+  attestation) and `actions/attest-build-provenance` (SLSA build provenance
+  pushed to the registry). `scripts/publish-tags.mjs` validates the repo and tag
+  names against the OCI tag grammar (invalid or reserved
+  `vmain`/`vlatest`/`vsha-*` tags are skipped), and the publish step receives
+  them through environment variables rather than inline shell interpolation.
+  Other events skip login, publish, and signing. Publishing is `linux/amd64`
+  only for now.
 
 A separate CodeQL workflow (`.github/workflows/codeql.yml`) analyzes
 JavaScript/TypeScript and Rust on pull requests, `main` pushes, and a weekly
@@ -385,11 +393,11 @@ A scheduled workflow (`.github/workflows/cleanup-ghcr.yml`, weekly on Mondays
 plus manual dispatch) deletes untagged GHCR package versions, keeping the 10
 most recent untagged versions; tagged versions are untouched.
 
-The promotion half (`deploy-acc`, `open-prod-pr`, signing) is not implemented
-yet, and manifest validation is still pending the checked-in Kubernetes
-manifests; see the open decisions below. The same stage contract applies to
-GitLab CI or OpenShift Pipelines if the adapter moves — call the Makefile
-targets, never re-implement the steps.
+The promotion half (`deploy-acc`, `open-prod-pr`, deploy-time signature
+verification) is not implemented yet, and manifest validation is still pending
+the checked-in Kubernetes manifests; see the open decisions below. The same
+stage contract applies to GitLab CI or OpenShift Pipelines if the adapter moves
+— call the Makefile targets, never re-implement the steps.
 
 > **Never** use `pull_request_target` to build or test untrusted PR code, and
 > never expose deploy credentials to fork PRs. Deploy jobs run only after merge.
@@ -414,11 +422,12 @@ Resolved: the runner host for the PR gates is **GitHub Actions** (first adapter,
 migrations use embedded sqlx migrations (`server/migrations/`, see
 `../architecture/data-layer.md`), secret scanning/push protection are enabled
 natively in GitHub, SAST runs via CodeQL, Dependency Review runs on pull
-requests, and `cargo-deny` is wired into `make audit`.
+requests, `cargo-deny` is wired into `make audit`, and image signing uses
+keyless cosign via GitHub OIDC plus GitHub build-provenance attestations.
 
 1. **Deploy repo vs in-repo `deploy/`** — see [`environments.md`](environments.md).
-2. **Signing backend** — cosign keyless vs a managed key; wire signature
-   verification into ArgoCD.
+2. **Deploy-time verification** — verify cosign signatures and attestations
+   before ArgoCD deploys.
 3. **Backup check** — a prod promotion that includes a migration should confirm a
    recent backup exists (see [`backup.md`](backup.md)).
 4. **Load/performance gate** — a single-pod capacity check near the ~20-session
