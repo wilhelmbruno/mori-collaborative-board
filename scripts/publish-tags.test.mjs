@@ -12,7 +12,7 @@ const SHA = '0123456789abcdef0123456789abcdef01234567';
 const REPO = 'WilhelmBruno/Mori-Collaborative-Board';
 const IMAGE_REPO = 'ghcr.io/wilhelmbruno/mori-collaborative-board';
 
-test('main push publishes sha-12, main and latest with a lowercased repo', () => {
+test('main push publishes sha-12 and main with a lowercased repo', () => {
   assert.deepEqual(
     computePublishTarget({
       eventName: 'push',
@@ -20,11 +20,11 @@ test('main push publishes sha-12, main and latest with a lowercased repo', () =>
       sha: SHA,
       repository: REPO,
     }),
-    { repo: IMAGE_REPO, tags: ['sha-0123456789ab', 'main', 'latest'] },
+    { repo: IMAGE_REPO, tags: ['sha-0123456789ab', 'main'] },
   );
 });
 
-test('v* tag push publishes sha-12, the tag, the tag without v, and latest', () => {
+test('stable v* tag push publishes the tag, the tag without v, and latest', () => {
   assert.deepEqual(
     computePublishTarget({
       eventName: 'push',
@@ -32,8 +32,11 @@ test('v* tag push publishes sha-12, the tag, the tag without v, and latest', () 
       sha: SHA,
       repository: REPO,
     }),
-    { repo: IMAGE_REPO, tags: ['sha-0123456789ab', 'v0.6.3', '0.6.3', 'latest'] },
+    { repo: IMAGE_REPO, tags: ['v0.6.3', '0.6.3', 'latest'] },
   );
+});
+
+test('release candidate tags publish version tags without moving latest', () => {
   assert.deepEqual(
     computePublishTarget({
       eventName: 'push',
@@ -43,7 +46,7 @@ test('v* tag push publishes sha-12, the tag, the tag without v, and latest', () 
     }),
     {
       repo: IMAGE_REPO,
-      tags: ['sha-0123456789ab', 'v1.0.0-rc.1', '1.0.0-rc.1', 'latest'],
+      tags: ['v1.0.0-rc.1', '1.0.0-rc.1'],
     },
   );
 });
@@ -112,7 +115,7 @@ test('CLI writes repo and tags to GITHUB_OUTPUT', () => {
   assert.equal(main.result.status, 0, main.result.stderr);
   assert.equal(
     main.content,
-    `repo=${IMAGE_REPO}\ntags=sha-0123456789ab main latest\n`,
+    `repo=${IMAGE_REPO}\ntags=sha-0123456789ab main\n`,
   );
 
   const pr = run({ eventName: 'pull_request', ref: 'refs/heads/main' });

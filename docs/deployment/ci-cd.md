@@ -177,10 +177,18 @@ accessible path; see [`../architecture/client-technology.md`](../architecture/cl
 ### 8. Publish artifact
 
 - **Current (registry only):** after the gates pass, pushes to `main` publish
-  `ghcr.io/wilhelmbruno/mori-collaborative-board` with tags `sha-<12>`, `main`
-  and `latest`; pushes of `v*` tags publish it with tags `sha-<12>`, `vX.Y.Z`,
-  `X.Y.Z` and `latest`. The image is `linux/amd64` only for now and the
-  workflow's `GITHUB_TOKEN` authenticates the push (see `image.md` → Registry).
+  `ghcr.io/wilhelmbruno/mori-collaborative-board` with tags `sha-<12>` and
+  `main`; stable `vX.Y.Z` tags publish it with tags `vX.Y.Z`, `X.Y.Z`, and
+  `latest`; pre-release tags such as `v1.4.0-rc.1` publish `vX.Y.Z-<pre>` and
+  `X.Y.Z-<pre>` only, leaving `latest` untouched. `latest` tracks the newest
+  stable release, never `main` or a pre-release. The image is `linux/amd64`
+  only for now and the workflow's `GITHUB_TOKEN` authenticates the push (see
+  `image.md` → Registry).
+- **Release candidates:** tag the candidate commit (for example
+  `v1.4.0-rc.1`), let the tag workflow run the full gates, then deploy and
+  exercise that pre-release tag/digest without changing `latest`. Fixes get a
+  new candidate tag (`v1.4.0-rc.2`); anoint the final commit with `v1.4.0`,
+  which publishes the stable version tags and moves `latest`.
 - Keep the SBOM and test reports as workflow artifacts; the MCP tarball is
   inside the image.
 - **Planned:** sign/attest the image (cosign/SLSA), attach the SBOM and
@@ -320,8 +328,9 @@ optional accelerator, and the pipeline works without it.
 | Trigger | Must pass |
 |---|---|
 | **PR / commit** | fmt, lint, typecheck, unit/integration, secrets, SAST, dependency advisories, license, build, all e2e suites, Playwright, accessibility, image build + scan + smoke |
-| **Merge to main** | Everything above, then: publish image to GHCR (`sha-<12>`, `main`, `latest`) |
-| **Tag push `v*`** | Everything above, then: publish image to GHCR (`sha-<12>`, `vX.Y.Z`, `X.Y.Z`, `latest`) |
+| **Merge to main** | Everything above, then: publish image to GHCR (`sha-<12>`, `main`) |
+| **Stable tag `vX.Y.Z`** | Everything above, then: publish image to GHCR (`vX.Y.Z`, `X.Y.Z`, `latest`) |
+| **Pre-release tag `vX.Y.Z-*`** | Everything above, then: publish image to GHCR (`vX.Y.Z-*`, `X.Y.Z-*`; `latest` unchanged) |
 | **Owner acceptance** | Owner tests acc; CI opens the prod PR with the summary |
 | **Prod merge** | Signature verified, post-sync check, git-revert rollback available |
 | **Scheduled (daily)** | Re-scan the deployed digest + lockfiles; open/refresh remediation PRs and notify the owner |
@@ -346,8 +355,9 @@ pinned by commit SHA with a version comment (Renovate updates the pins — see
 - **`image`** (`needs: verify`, job-level `packages: write`) — install `trivy` +
   `syft`, `make image VERSION=ci-<sha>`, `make scan`, `make sbom` (SBOM uploaded
   as an artifact), and `make image-smoke`. Then `scripts/publish-tags.mjs`
-  computes the publish target; on pushes to `main` (tags `sha-<12>`, `main`,
-  `latest`) or `v*` tags (tags `sha-<12>`, `vX.Y.Z`, `X.Y.Z`, `latest`) it logs
+  computes the publish target; on pushes to `main` (tags `sha-<12>`, `main`),
+  stable `vX.Y.Z` tags (tags `vX.Y.Z`, `X.Y.Z`, `latest`), or pre-release tags
+  (tags `vX.Y.Z-*`, `X.Y.Z-*`, no `latest`) it logs
   in to GHCR with the built-in `GITHUB_TOKEN` via SHA-pinned
   `docker/login-action` and runs `make publish` on that same tested image.
   `scripts/publish-tags.mjs` validates the repo and tag names against the OCI

@@ -69,9 +69,16 @@ CI publishes the image to GitHub Container Registry after every gate passes
 (`make scan`, `make sbom`, `make image-smoke`):
 
 - **Image:** `ghcr.io/wilhelmbruno/mori-collaborative-board`
-- **Tags:** `sha-<12>` and `latest` on every publish; `main` on pushes to
-  `main`; `vX.Y.Z` and `X.Y.Z` on `v*` tag pushes (the same tested image, no
-  rebuild). `latest` is a moving tag that follows the most recent publish.
+- **Tags:**
+  - pushes to `main`: `sha-<12>` and `main`;
+  - stable `vX.Y.Z` tags: `vX.Y.Z`, `X.Y.Z`, and `latest`;
+  - pre-release tags such as `v1.4.0-rc.1`: `vX.Y.Z-<pre>` and
+    `X.Y.Z-<pre>` only — `latest` is unchanged.
+
+  Each workflow run publishes the image it built and tested; release tags do
+  not push `sha-<12>`, so the main build of the same commit cannot collide with
+  the release build. `latest` tracks the newest **stable** release, never
+  `main` or a pre-release.
 - **Platform:** `linux/amd64` only for now (multi-arch is deferred).
 - **Auth:** the workflow's built-in `GITHUB_TOKEN` with `packages: write` scoped
   to the `image` job, via SHA-pinned `docker/login-action`.
