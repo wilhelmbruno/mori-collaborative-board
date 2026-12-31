@@ -201,6 +201,7 @@ async function main(): Promise<void> {
   document.title = browserTitle(boardTitle);
 
   let socket: WebSocket | null = null;
+  let welcomed = false;
   let reconnectAttempt = 0;
   let reconnectTimer: number | null = null;
   let selfConnectionId: string | null = null;
@@ -227,12 +228,13 @@ async function main(): Promise<void> {
   let onBoardSettled: (() => void) | null = null;
 
   const send = (edit: Edit): void => {
-    if (socket && socket.readyState === WebSocket.OPEN) {
+    if (welcomed && socket && socket.readyState === WebSocket.OPEN) {
       socket.send(encodeFrame(Msg.EDIT, edit));
       pendingOwnEdits.push(edit);
       return;
     }
-    // Keep edits made while disconnected; they are replayed after WELCOME.
+    // Keep edits made before WELCOME (including while the socket is still
+    // opening) or while disconnected; they are replayed after WELCOME.
     outbox.push(edit);
     if (outbox.length > MAX_OUTBOX) outbox.shift();
   };
@@ -553,6 +555,7 @@ async function main(): Promise<void> {
     const scheme = location.protocol === 'https:' ? 'wss' : 'ws';
     const ws = new WebSocket(withIdentity(`${scheme}://${location.host}/ws?board=${board.id}`));
     socket = ws;
+    welcomed = false;
     ws.binaryType = 'arraybuffer';
 
     ws.onopen = () => {
@@ -566,6 +569,7 @@ async function main(): Promise<void> {
         case Msg.WELCOME: {
           const welcome = parsePayload<Welcome>(frame);
           selfConnectionId = welcome.connectionId;
+          welcomed = true;
           // A fresh snapshot invalidates both histories (canvas.setBoard clears
           // its own); queued edits are already reflected in it.
           agentUndo.length = 0;
@@ -615,7 +619,10 @@ async function main(): Promise<void> {
     };
 
     ws.onclose = (event) => {
-      if (socket === ws) socket = null;
+      if (socket === ws) {
+        socket = null;
+        welcomed = false;
+      }
       // The board was deleted server-side: do not reconnect to a missing board.
       // Leave immediately (the DELETE response may still be in flight).
       if (event.reason === 'board deleted') {

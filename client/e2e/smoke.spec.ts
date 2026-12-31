@@ -1235,6 +1235,72 @@ test('an agent edit that lands mid-drag stays out of the drag undo step', async 
   }
 });
 
+test('optimistic edits survive a delayed WELCOME snapshot', async ({ page }) => {
+  let releaseWelcome: (() => void) | null = null;
+  let released = false;
+  let sawEditAfterRelease = false;
+  const pageMsgTypes: number[] = [];
+  await page.routeWebSocket(/\/ws(\?|$)/, (ws) => {
+    const server = ws.connectToServer();
+    ws.onMessage((message) => {
+      const frame = Buffer.isBuffer(message) ? message : Buffer.from(message);
+      const msgType = frame.readUInt8(2);
+      if (released && msgType === 4) sawEditAfterRelease = true;
+      pageMsgTypes.push(msgType);
+      server.send(frame);
+    });
+    server.onMessage((message) => {
+      const frame = Buffer.isBuffer(message) ? message : Buffer.from(message);
+      const msgType = frame.readUInt8(2);
+      if (msgType === 2 && releaseWelcome === null) {
+        releaseWelcome = () => {
+          released = true;
+          ws.send(frame);
+        };
+        return;
+      }
+      // Drop echoes of edits sent before WELCOME; the optimistic edit must
+      // survive because it is replayed after the snapshot, not by luck.
+      if (!sawEditAfterRelease && msgType === 5) return;
+      ws.send(frame);
+    });
+  });
+
+  await page.goto('/?as=welcome-race');
+  const box = await canvasBox(page);
+  await expect.poll(() => releaseWelcome !== null).toBe(true);
+  // HELLO is sent only once the page WebSocket reaches OPEN.
+  await expect.poll(() => pageMsgTypes.includes(1)).toBe(true);
+
+  // Make an optimistic edit while the server's initial WELCOME is still in flight.
+  await page.getByRole('button', { name: 'Text' }).click();
+  await page.mouse.click(box.x + 200, box.y + 160);
+  const editor = page.locator('textarea');
+  await expect(editor).toBeVisible();
+  await editor.fill('Before welcome');
+  await editor.press('Enter');
+  await expect(page.getByTestId('connection-status')).toBeVisible();
+
+  // Now let the stale snapshot reach the page; the optimistic edit must survive.
+  releaseWelcome!();
+  await expect(page.getByTestId('connection-status')).toBeHidden();
+  await expect
+    .poll(async () => {
+      const text = (await boardElements(page)).find((el) => el.type === 'text');
+      return typeof text?.text === 'string' ? text.text : text?.text?.text;
+    })
+    .toBe('Before welcome');
+
+  await page.mouse.click(box.x + 210, box.y + 175);
+  await page.keyboard.press('Control+Shift+Period');
+  await expect
+    .poll(async () => {
+      const text = (await boardElements(page)).find((el) => el.type === 'text');
+      return text?.fontSize;
+    })
+    .toBe(24);
+});
+
 test('font size shortcuts grow and shrink a standalone text', async ({ page }) => {
   await page.goto('/?as=font-size-text');
   const box = await canvasBox(page);
