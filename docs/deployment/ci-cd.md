@@ -107,8 +107,9 @@ for the severity policy, SLAs, and exception format.
   protection are enabled for the repository; **any verified secret blocks**.
 - SAST (Rust + TypeScript) via CodeQL in `.github/workflows/codeql.yml`
   (PRs, `main`, weekly schedule) for high-confidence issues.
-- Dependency advisories on `Cargo.lock`, client and MCP lockfiles (`make audit`)
-  plus Dependency Review on pull requests.
+- Dependency advisories on `Cargo.lock`, client and MCP lockfiles (`make audit`).
+  GitHub Dependency Review is ready to add once Dependency Graph is enabled in
+  the repository settings.
 - Rust dependency policy via `cargo-deny` (`make deny`, included in
   `make audit`) and the license allowlist (`scripts/check-licenses.mjs`).
 - Container CVE scan of the **built digest** (`make scan`).
@@ -352,9 +353,6 @@ pinned by commit SHA with a version comment (Renovate updates the pins — see
 `main` and `v*` tags, a daily schedule, and manual dispatch, with top-level
 `contents: read` and concurrent PR runs cancelled.
 
-- **`dependency-review`** (PRs only) — runs
-  `actions/dependency-review-action` to fail on newly introduced high-severity
-  vulnerable dependencies.
 - **`verify`** — checkout (full history), Node from `.nvmrc` with npm cache,
   Rust cache + `rustup show` to install the toolchain from `rust-toolchain.toml`,
   `make install`, `make browsers`, and `make verify` with `MORI_TEST_POSTGRES_URL`
@@ -413,8 +411,9 @@ Resolved: the runner host for the PR gates is **GitHub Actions** (first adapter,
 `.github/workflows/ci.yml`; the `Makefile` stays host-neutral), database
 migrations use embedded sqlx migrations (`server/migrations/`, see
 `../architecture/data-layer.md`), secret scanning/push protection are enabled
-natively in GitHub, SAST runs via CodeQL, dependency review runs on PRs, and
-`cargo-deny` is wired into `make audit`.
+natively in GitHub, SAST runs via CodeQL, and `cargo-deny` is wired into
+`make audit`. Dependency Review needs GitHub Dependency Graph enabled in the
+repository settings before it can be added to the PR workflow.
 
 1. **Deploy repo vs in-repo `deploy/`** — see [`environments.md`](environments.md).
 2. **Signing backend** — cosign keyless vs a managed key; wire signature
