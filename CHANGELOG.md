@@ -14,6 +14,10 @@ features a minor bump, and fixes a patch release.
 
 - **Configurable JSON logs.** `MORI_LOG_FORMAT=json` emits structured JSON log lines to stdout for log aggregation; the default remains human-readable `text`, and invalid values fail startup with a clear error.
 
+### Changed
+
+- **Release image tags.** `latest` now tracks the newest stable release: pushes to `main` publish only `sha-<12>` and `main`, stable `vX.Y.Z` tags publish `vX.Y.Z`, `X.Y.Z`, and `latest`, and pre-release tags such as `v1.4.0-rc.1` publish version tags without moving `latest`. Release builds no longer push `sha-<12>`, avoiding collisions with the main build of the same commit.
+
 ## [1.3.0] — 2026-12-30
 
 ### Added
