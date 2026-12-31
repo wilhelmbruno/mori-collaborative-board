@@ -34,6 +34,7 @@ mori/
 │   │   ├── data-layer.md         # Storage / drawing persistence design
 │   │   ├── board-format.md       # Native board JSON format (draft schema)
 │   │   ├── agent-integration.md  # AI agent attachment via MCP adapter
+│   │   ├── redis-fanout.md       # Distributed mode message flow (Postgres + Redis/Valkey)
 │   │   └── protocol.md           # Network/wire protocol design
 │   ├── extensions.md             # Customer-branch extension API and workflow
 │   ├── deployment/
@@ -91,6 +92,7 @@ mori/
 - **Client tech recommendation:** `docs/architecture/client-technology.md`
 - **Wire protocol details:** `docs/architecture/protocol.md`
 - **Data layer / persistence:** `docs/architecture/data-layer.md`
+- **Distributed mode / Redis fanout flow:** `docs/architecture/redis-fanout.md`
 - **Board JSON format:** `docs/architecture/board-format.md`
 - **Agent integration (MCP):** `docs/architecture/agent-integration.md` (adapter usage: `mcp/README.md`; distribution: `mcp/PUBLISHING.md`)
 - **Extensions / customer branches:** `docs/extensions.md` (plugins live in `client/src/extensions/plugins/`)

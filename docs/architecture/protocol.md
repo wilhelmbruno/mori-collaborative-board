@@ -131,7 +131,7 @@ Live cursors/presence are **ephemeral and fan-out-only**, deliberately separate 
 - Cursor updates are **never persisted, sequenced, or fed into the edit path**. They are lossy-tolerant; stale cursors fade out after ~8 s without an update and are removed immediately when the connection leaves the roster.
 - Clients render remote cursors in a DOM overlay (colored pointer + display name); the canvas is not re-rendered for cursor traffic.
 - With pan/zoom, board coordinates are transformed client-side for rendering; the wire format always carries board-space coordinates (initially 1:1 with the viewport).
-- Single-instance fanout reuses the per-board broadcast channel. In optional distributed mode (`MORI_REDIS_URL`, ADR-0014), Redis/Valkey pub/sub carries presence and cursor events across replicas; each pod stores per-connection presence entries with TTLs, publishes roster snapshots, and forwards frames to its local sockets. Presence stays ephemeral and never persisted.
+- Single-instance fanout reuses the per-board broadcast channel. In optional distributed mode (`MORI_REDIS_URL`, ADR-0014), Redis/Valkey pub/sub carries presence and cursor events across replicas; each pod stores per-connection presence entries with TTLs, publishes roster snapshots, and forwards frames to its local sockets. Presence stays ephemeral and never persisted. See [`redis-fanout.md`](redis-fanout.md) for the message flow.
 
 > Presence requires identity (who the peer is) and board membership (who may see the board); it reuses the same authorization check as edits.
 

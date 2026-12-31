@@ -202,6 +202,7 @@ Start with [`docs/architecture/overview.md`](docs/architecture/overview.md), the
 
 - [Client technology](docs/architecture/client-technology.md)
 - [Wire protocol](docs/architecture/protocol.md)
+- [Distributed mode: Redis/Valkey fanout](docs/architecture/redis-fanout.md)
 - [Data layer](docs/architecture/data-layer.md)
 - [Board JSON format](docs/architecture/board-format.md)
 - [Agent integration](docs/architecture/agent-integration.md)
