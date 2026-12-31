@@ -44,16 +44,28 @@ impl PostgresStorage {
 #[async_trait]
 impl Storage for PostgresStorage {
     async fn upsert_user(&self, user: &User) -> Result<(), StorageError> {
+        // Both `id` and `(issuer, subject)` are unique. A concurrent insert of
+        // the same user can conflict on either constraint, so let the insert
+        // ignore any conflict and refresh the display name by natural identity.
         sqlx::query(
             "INSERT INTO users (id, issuer, subject, display_name, created_at)
              VALUES ($1, $2, $3, $4, $5)
-             ON CONFLICT (id) DO UPDATE SET display_name = EXCLUDED.display_name",
+             ON CONFLICT DO NOTHING",
         )
         .bind(user.id)
         .bind(&user.issuer)
         .bind(&user.subject)
         .bind(&user.display_name)
         .bind(Utc::now())
+        .execute(&self.pool)
+        .await?;
+        sqlx::query(
+            "UPDATE users SET display_name = $1
+              WHERE issuer = $2 AND subject = $3 AND display_name IS DISTINCT FROM $1",
+        )
+        .bind(&user.display_name)
+        .bind(&user.issuer)
+        .bind(&user.subject)
         .execute(&self.pool)
         .await?;
         Ok(())
@@ -546,6 +558,24 @@ mod tests {
     /// dependency-free by default:
     ///
     ///   MORI_TEST_POSTGRES_URL=postgres://mori:mori@localhost:5432/mori cargo test
+    #[tokio::test]
+    async fn postgres_upsert_user_concurrent_same_identity_when_configured() {
+        let Ok(url) = std::env::var("MORI_TEST_POSTGRES_URL") else {
+            return;
+        };
+        crate::migrations::migrate_database(&url).await.unwrap();
+        let storage = PostgresStorage::connect(&url).await.unwrap();
+        let user = User {
+            id: Uuid::new_v4(),
+            issuer: "test".to_string(),
+            subject: Uuid::new_v4().to_string(),
+            display_name: "Concurrent User".to_string(),
+        };
+        let (first, second) = tokio::join!(storage.upsert_user(&user), storage.upsert_user(&user),);
+        first.unwrap();
+        second.unwrap();
+    }
+
     #[tokio::test]
     async fn postgres_round_trip_when_configured() {
         let Ok(url) = std::env::var("MORI_TEST_POSTGRES_URL") else {
