@@ -10,6 +10,10 @@ features a minor bump, and fixes a patch release.
 
 ## [Unreleased]
 
+### Added
+
+- **Database shape plugin.** New **Database** tool (hotkey `d`) draws a stylized barrel/cylinder with optional text through the extension API (`client/src/extensions/plugins/database.ts`).
+
 ## [1.3.3] — 2026-12-31
 
 ### Added

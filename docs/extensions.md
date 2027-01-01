@@ -249,9 +249,13 @@ export default defineExtension({
 });
 ```
 
-A working example ships in the repository:
-[`postit.ts`](../client/src/extensions/plugins/postit.ts) — a post-it note tool
-with a folded corner that opens its editor on drop.
+Working examples ship in the repository:
+
+- [`postit.ts`](../client/src/extensions/plugins/postit.ts) — a post-it note tool
+  with a folded corner that opens its editor on drop.
+- [`database.ts`](../client/src/extensions/plugins/database.ts) — a **Database**
+  tool (hotkey `d`) that paints a stylized barrel/cylinder and uses Mori’s
+  ordinary shape label for optional text.
 
 - An extension renderer that throws falls back to the default body (and logs to
   the console), so a broken plugin cannot blank the board.
