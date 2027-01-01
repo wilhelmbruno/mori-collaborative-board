@@ -23,7 +23,7 @@ Guidance for AI coding agents (and human contributors) working in this repositor
 ```
 mori/
 ├── AGENTS.md                 # This file
-├── BACKLOG.md                # Work deliberately deferred past 1.0
+├── BACKLOG.md                # Deferred, trigger-gated work
 ├── Dockerfile                # Single image: static musl server + client, distroless/static
 ├── docker-compose.yml        # Local deployment: Mori + PostgreSQL
 ├── .dockerignore
@@ -105,4 +105,4 @@ mori/
 - **CI/CD & testing:** `docs/deployment/ci-cd.md`
 - **Authentication design:** `docs/auth/oidc.md`
 - **Design decisions log:** `docs/decisions/`
-- **Post-1.0 backlog (deferred work):** `BACKLOG.md`
+- **Backlog (deferred, trigger-gated work):** `BACKLOG.md`
