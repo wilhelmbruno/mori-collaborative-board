@@ -3,10 +3,10 @@
 Status: **partially implemented** — the PR gates (`make verify`, `make audit`,
 `make image-smoke`, `make scan`, `make sbom`, `make a11y`) run in
 [`.github/workflows/ci.yml`](../../.github/workflows/ci.yml), which also
-publishes the image to GHCR on pushes to `main` and `v*` tags using the
-workflow's `GITHUB_TOKEN` (`packages: write` scoped to the `image` job).
-Published images are signed and attested (keyless cosign via GitHub OIDC plus
-GitHub build provenance). Promotion, deploy-time verification and the
+publishes and signs the image to GHCR from `v*` tags (not pushes to `main`)
+using the workflow's `GITHUB_TOKEN` (`packages: write` scoped to the `image`
+job). Published images are signed and attested (keyless cosign via GitHub OIDC
+plus GitHub build provenance). Promotion, deploy-time verification and the
 owner-summary automation remain design
 ([ADR-0013](../decisions/adr-0013-delivery-model.md)).
 
@@ -73,8 +73,11 @@ Notes:
   be visible and timeboxed — never silently dropped.
 - Distroless/static keeps the OS layer small; most actionable findings will be
   in language dependencies, so scan the SBOM, not just the filesystem.
-- Scan **daily on a schedule** as well as per commit: new CVEs are published
-  against unchanged images. A scheduled finding can trigger a rebuild (below).
+- The **weekly scheduled `audit` job** checks dependency advisories,
+  `cargo-deny` policy, and license allowlists without rebuilding the image. A
+  daily full verify/image rebuild is not run; image scanning happens on each PR
+  build and release tag, and scheduled scanning of the deployed digest remains
+  planned.
 
 ## Exceptions
 
