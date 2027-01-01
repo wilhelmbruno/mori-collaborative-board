@@ -34,7 +34,7 @@ Related decisions and docs:
 
 ```mermaid
 flowchart LR
-    subgraph PR["Every PR / commit"]
+    subgraph PR["Every PR"]
         A["Validate: fmt · lint · typecheck · tests"] --> B["Security: secrets · SAST · deps · licenses"]
         B --> C["Build: server · client · MCP"]
         C --> D["E2E: wire · OIDC mock · MCP · UI"]
@@ -107,7 +107,7 @@ for the severity policy, SLAs, and exception format.
 - Secret scanning (history + tree) — GitHub native secret scanning and push
   protection are enabled for the repository; **any verified secret blocks**.
 - SAST (Rust + TypeScript) via CodeQL in `.github/workflows/codeql.yml`
-  (PRs, `main`, weekly schedule) for high-confidence issues.
+  (PRs, weekly schedule) for high-confidence issues.
 - Dependency advisories on `Cargo.lock`, client and MCP lockfiles (`make audit`)
   plus Dependency Review on pull requests.
 - Rust dependency policy via `cargo-deny` (`make deny`, included in
@@ -183,19 +183,20 @@ accessible path; see [`../architecture/client-technology.md`](../architecture/cl
 
 ### 8. Publish artifact
 
-- **Current (registry only):** after the gates pass, pushes to `main` publish
-  `ghcr.io/wilhelmbruno/mori-collaborative-board` with tags `sha-<12>` and
-  `main`; stable `vX.Y.Z` tags publish it with tags `vX.Y.Z`, `X.Y.Z`, and
-  `latest`; pre-release tags such as `v1.4.0-rc.1` publish `vX.Y.Z-<pre>` and
-  `X.Y.Z-<pre>` only, leaving `latest` untouched. `latest` tracks the newest
-  stable release, never `main` or a pre-release. The image is `linux/amd64`
-  only for now and the workflow's `GITHUB_TOKEN` authenticates the push (see
-  `image.md` → Registry).
+- **Current (registry only):** after the PR gates pass, release `v*` tags
+  publish `ghcr.io/wilhelmbruno/mori-collaborative-board`. Stable `vX.Y.Z` tags
+  publish `vX.Y.Z`, `X.Y.Z`, and `latest`; pre-release tags such as
+  `v1.4.0-rc.1` publish `vX.Y.Z-<pre>` and `X.Y.Z-<pre>` only, leaving `latest`
+  untouched. `latest` tracks the newest stable release, never `main` or a
+  pre-release. `main` and `sha-*` images are not published. The image is
+  `linux/amd64` only for now and the workflow's `GITHUB_TOKEN` authenticates
+  the push (see `image.md` → Registry).
 - **Release candidates:** tag the candidate commit (for example
-  `v1.4.0-rc.1`), let the tag workflow run the full gates, then deploy and
-  exercise that pre-release tag/digest without changing `latest`. Fixes get a
-  new candidate tag (`v1.4.0-rc.2`); anoint the final commit with `v1.4.0`,
-  which publishes the stable version tags and moves `latest`.
+  `v1.4.0-rc.1`), let the tag workflow build and verify the image (the commit
+  must already be on `main`), then deploy and exercise that pre-release
+  tag/digest without changing `latest`. Fixes get a new candidate tag
+  (`v1.4.0-rc.2`); anoint the final commit with `v1.4.0`, which publishes the
+  stable version tags and moves `latest`.
 - Published images are signed by digest with keyless cosign, their CycloneDX
   SBOM is attached as a cosign attestation, and GitHub build provenance is
   attested and pushed to the registry. Verification uses the workflow identity
@@ -338,13 +339,13 @@ optional accelerator, and the pipeline works without it.
 
 | Trigger | Must pass |
 |---|---|
-| **PR / commit** | fmt, lint, typecheck, unit/integration, secrets, SAST, dependency advisories, license, build, all e2e suites, Playwright, accessibility, image build + scan + smoke |
-| **Merge to main** | Everything above, then: publish image to GHCR (`sha-<12>`, `main`), sign the digest, attest SBOM + build provenance |
-| **Stable tag `vX.Y.Z`** | Everything above, then: publish image to GHCR (`vX.Y.Z`, `X.Y.Z`, `latest`), sign the digest, attest SBOM + build provenance |
-| **Pre-release tag `vX.Y.Z-*`** | Everything above, then: publish image to GHCR (`vX.Y.Z-*`, `X.Y.Z-*`; `latest` unchanged), sign the digest, attest SBOM + build provenance |
+| **PR** | fmt, lint, typecheck, unit/integration, secrets, SAST, dependency advisories, license, build, all e2e suites, Playwright, accessibility, image build + scan + smoke |
+| **Merge to main** | No duplicate CI/CodeQL run: protected `main` requires the PR checks, and no `main`/`sha-*` image is published |
+| **Stable tag `vX.Y.Z`** | Build, scan, SBOM, smoke-test, publish image to GHCR (`vX.Y.Z`, `X.Y.Z`, `latest`), sign the digest, attest SBOM + build provenance (no `verify`/CodeQL rerun) |
+| **Pre-release tag `vX.Y.Z-*`** | Build, scan, SBOM, smoke-test, publish image to GHCR (`vX.Y.Z-*`, `X.Y.Z-*`; `latest` unchanged), sign the digest, attest SBOM + build provenance (no `verify`/CodeQL rerun) |
 | **Owner acceptance** | Owner tests acc; CI opens the prod PR with the summary |
 | **Prod merge** | Signature verified, post-sync check, git-revert rollback available |
-| **Scheduled (daily)** | Re-scan the deployed digest + lockfiles; open/refresh remediation PRs and notify the owner |
+| **Scheduled (weekly)** | `make audit` checks dependency advisories, `cargo-deny` policy, and license allowlists; no full verify/image rebuild |
 
 Publishing and signing to GHCR are implemented; deploy overlays, acc/prod
 promotion and the owner workflow are still design.
@@ -354,40 +355,47 @@ promotion and the owner workflow are still design.
 The PR gates are implemented in [`.github/workflows/ci.yml`](../../.github/workflows/ci.yml).
 It is a thin adapter: every step calls a `make` target, and every action is
 pinned by commit SHA with a version comment (Renovate updates the pins — see
-[`renovate.json`](../../renovate.json)). It runs on `pull_request`, pushes to
-`main` and `v*` tags, a daily schedule, and manual dispatch, with top-level
-`contents: read` and concurrent PR runs cancelled.
+[`renovate.json`](../../renovate.json)). It runs on `pull_request`, `v*` tag
+pushes, a weekly schedule, and manual dispatch — not on pushes to `main` — with
+top-level `contents: read` and concurrent PR runs cancelled.
 
 - **`dependency-review`** (PRs only) — runs
   `actions/dependency-review-action` to fail on newly introduced high-severity
   vulnerable dependencies.
-- **`verify`** — checkout (full history), Node from `.nvmrc` with npm cache,
-  Rust cache + `rustup show` to install the toolchain from `rust-toolchain.toml`,
-  `make install`, `make browsers`, and `make verify` with `MORI_TEST_POSTGRES_URL`
-  pointing at the Postgres service so the env-gated Postgres tests run (includes
-  the a11y Playwright spec). It installs `cargo-audit` + `cargo-deny` via
-  `taiki-e/install-action` and runs `make audit`; uploads Playwright artifacts on
-  failure.
-- **`image`** (`needs: verify`, job-level `packages: write`, `id-token: write`,
-  `attestations: write`) — install `trivy` + `syft` + `cosign`, `make image
-  VERSION=ci-<sha>`, `make scan`, `make sbom` (SBOM uploaded as an artifact),
-  and `make image-smoke`. Then `scripts/publish-tags.mjs` computes the publish
-  target; on pushes to `main` (tags `sha-<12>`, `main`), stable `vX.Y.Z` tags
-  (tags `vX.Y.Z`, `X.Y.Z`, `latest`), or pre-release tags (tags `vX.Y.Z-*`,
-  `X.Y.Z-*`, no `latest`) it logs in to GHCR with the built-in `GITHUB_TOKEN`
-  via SHA-pinned `docker/login-action`, runs `make publish` on that same tested
-  image, then `make sign` (keyless cosign signature + CycloneDX SBOM
-  attestation) and `actions/attest-build-provenance` (SLSA build provenance
-  pushed to the registry). `scripts/publish-tags.mjs` validates the repo and tag
-  names against the OCI tag grammar (invalid or reserved
+- **`verify`** (PRs and manual dispatch) — checkout (full history), Node from
+  `.nvmrc` with npm cache, Rust cache + `rustup show` to install the toolchain
+  from `rust-toolchain.toml`, `make install`, `make browsers`, and `make verify`
+  with `MORI_TEST_POSTGRES_URL` pointing at the Postgres service so the
+  env-gated Postgres tests run (includes the a11y Playwright spec). It installs
+  `cargo-audit` + `cargo-deny` via `taiki-e/install-action` and runs `make
+  audit`; uploads Playwright artifacts on failure. It is skipped on tag pushes
+  and scheduled runs.
+- **`image`** (`needs: verify` on PRs/manual dispatch; runs alone on tag pushes;
+  job-level `packages: write`, `id-token: write`, `attestations: write`) —
+  checkout fetches full history; on tag pushes a step first fetches `main` and
+  requires the tagged commit to be an ancestor of `main` before building. Then
+  it installs `trivy` + `syft` + `cosign`, runs `make image VERSION=ci-<sha>`,
+  `make scan`, `make sbom` (SBOM uploaded as an artifact), and `make
+  image-smoke`. `scripts/publish-tags.mjs` computes the publish target from tag
+  pushes only: stable `vX.Y.Z` tags publish `vX.Y.Z`, `X.Y.Z`, and `latest`;
+  pre-release tags publish `vX.Y.Z-*` and `X.Y.Z-*` without moving `latest`;
+  `main` and `sha-*` tags are not published. It logs in to GHCR with the
+  built-in `GITHUB_TOKEN` via SHA-pinned `docker/login-action`, runs `make
+  publish` on that same tested image, then `make sign` (keyless cosign signature
+  + CycloneDX SBOM attestation) and `actions/attest-build-provenance` (SLSA
+  build provenance pushed to the registry). `scripts/publish-tags.mjs` validates
+  the repo and tag names against the OCI tag grammar (invalid or reserved
   `vmain`/`vlatest`/`vsha-*` tags are skipped), and the publish step receives
   them through environment variables rather than inline shell interpolation.
   Other events skip login, publish, and signing. Publishing is `linux/amd64`
   only for now.
+- **`audit`** (weekly schedule only) — lightweight job that installs Node and
+  the pinned Rust toolchain, runs `make install`, installs `cargo-audit` +
+  `cargo-deny` via `taiki-e/install-action`, and runs `make audit` without
+  services, Playwright, or an image build.
 
 A separate CodeQL workflow (`.github/workflows/codeql.yml`) analyzes
-JavaScript/TypeScript and Rust on pull requests, `main` pushes, and a weekly
-schedule. Secret scanning and push protection are enabled natively in the
+JavaScript/TypeScript and Rust on pull requests and a weekly schedule. Secret scanning and push protection are enabled natively in the
 repository's GitHub settings. A weekly scheduled fuzz workflow
 (`.github/workflows/fuzz.yml`, also manually dispatchable) installs nightly +
 `cargo-fuzz` and runs `make fuzz-smoke FUZZ_SECONDS=30` over the protocol,

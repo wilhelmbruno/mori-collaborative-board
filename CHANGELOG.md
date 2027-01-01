@@ -10,6 +10,10 @@ features a minor bump, and fixes a patch release.
 
 ## [Unreleased]
 
+### Changed
+
+- **CI runs once per change.** PRs run the full required gates; merges to `main` no longer re-run CI/CodeQL, release tags only build/scan/publish/sign the image after an ancestry check, and the daily full rebuild became a weekly `audit` job. `main`/`sha-*` images are no longer published.
+
 ## [1.3.5] — 2027-01-01
 
 ### Added

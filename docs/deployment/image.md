@@ -65,20 +65,20 @@ Key details:
 
 ## Registry
 
-CI publishes the image to GitHub Container Registry after every gate passes
-(`make scan`, `make sbom`, `make image-smoke`):
+CI publishes the image to GitHub Container Registry from release tags after
+the image is built and verified (`make scan`, `make sbom`, `make image-smoke`):
 
 - **Image:** `ghcr.io/wilhelmbruno/mori-collaborative-board`
 - **Tags:**
-  - pushes to `main`: `sha-<12>` and `main`;
   - stable `vX.Y.Z` tags: `vX.Y.Z`, `X.Y.Z`, and `latest`;
   - pre-release tags such as `v1.4.0-rc.1`: `vX.Y.Z-<pre>` and
     `X.Y.Z-<pre>` only — `latest` is unchanged.
 
-  Each workflow run publishes the image it built and tested; release tags do
-  not push `sha-<12>`, so the main build of the same commit cannot collide with
-  the release build. `latest` tracks the newest **stable** release, never
-  `main` or a pre-release.
+  Images are built and published only from release tags; no `main` or `sha-*`
+  tags are published. The tag workflow builds, scans, smoke-tests, and signs
+  the image it publishes, and rejects tags whose commit is not an ancestor of
+  `main`. `latest` tracks the newest **stable** release, never `main` or a
+  pre-release.
 - **Platform:** `linux/amd64` only for now (multi-arch is deferred).
 - **Auth:** the workflow's built-in `GITHUB_TOKEN` with `packages: write` scoped
   to the `image` job, via SHA-pinned `docker/login-action`.
@@ -87,7 +87,8 @@ CI publishes the image to GitHub Container Registry after every gate passes
 - **Cleanup:** the weekly scheduled `cleanup-ghcr` workflow
   (`.github/workflows/cleanup-ghcr.yml`, also manually dispatchable) deletes
   untagged package versions, keeping the 10 most recent untagged versions;
-  tagged versions (`latest`, `main`, `v*`, `x.y.z`, `sha-*`) are never touched.
+  tagged versions (`latest`, `v*`, `x.y.z`, plus any legacy `main`/`sha-*`
+  tags) are never touched.
 - **Signing and attestations:** published images are signed by digest with
   keyless cosign via GitHub Actions OIDC; the CycloneDX SBOM is attached as a
   cosign attestation, and SLSA build provenance is attached with
@@ -95,12 +96,12 @@ CI publishes the image to GitHub Container Registry after every gate passes
 
   ```sh
   cosign verify \
-    --certificate-identity-regexp '^https://github\.com/wilhelmbruno/mori-collaborative-board/\.github/workflows/ci\.yml@refs/(heads/main|tags/v.*)$' \
+    --certificate-identity-regexp '^https://github\.com/wilhelmbruno/mori-collaborative-board/\.github/workflows/ci\.yml@refs/tags/v.*$' \
     --certificate-oidc-issuer https://token.actions.githubusercontent.com \
     ghcr.io/wilhelmbruno/mori-collaborative-board@sha256:…
 
   cosign verify-attestation --type cyclonedx \
-    --certificate-identity-regexp '^https://github\.com/wilhelmbruno/mori-collaborative-board/\.github/workflows/ci\.yml@refs/(heads/main|tags/v.*)$' \
+    --certificate-identity-regexp '^https://github\.com/wilhelmbruno/mori-collaborative-board/\.github/workflows/ci\.yml@refs/tags/v.*$' \
     --certificate-oidc-issuer https://token.actions.githubusercontent.com \
     ghcr.io/wilhelmbruno/mori-collaborative-board@sha256:…
 
