@@ -10,6 +10,10 @@ features a minor bump, and fixes a patch release.
 
 ## [Unreleased]
 
+### Fixed
+
+- **Delayed own echoes rolling back newer edits.** Normalize default/null server fields when matching pending local edits against their APPLY echoes, so a delayed echo of an earlier creation cannot wipe a newer local label or edit.
+
 ### Added
 
 - **Database shape plugin.** New **Database** tool (hotkey `d`) draws a stylized barrel/cylinder with optional text through the extension API (`client/src/extensions/plugins/database.ts`).

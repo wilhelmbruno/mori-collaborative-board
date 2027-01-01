@@ -1301,6 +1301,51 @@ test('optimistic edits survive a delayed WELCOME snapshot', async ({ page }) => 
     .toBe(24);
 });
 
+test('delayed own echoes do not roll back newer local edits', async ({ page }) => {
+  let heldApply: Buffer | null = null;
+  let releaseApply: (() => void) | null = null;
+  await page.routeWebSocket(/\/ws(\?|$)/, (ws) => {
+    const server = ws.connectToServer();
+    server.onMessage((message) => {
+      const frame = Buffer.isBuffer(message) ? message : Buffer.from(message);
+      const msgType = frame.readUInt8(2);
+      if (msgType === 5 && releaseApply === null) {
+        heldApply = frame;
+        releaseApply = () => ws.send(frame);
+        return;
+      }
+      ws.send(frame);
+    });
+  });
+
+  await page.goto('/?as=delayed-own-echo');
+  const box = await canvasBox(page);
+  await drawRect(page, box, { x: 200, y: 200 }, { width: 180, height: 90 });
+  await expect.poll(() => heldApply !== null).toBe(true);
+
+  // Add a label while the shape's creation echo is still in flight.
+  await page.mouse.dblclick(box.x + 290, box.y + 245);
+  const editor = page.locator('textarea');
+  await expect(editor).toBeVisible();
+  await editor.fill('Label');
+  await editor.press('Enter');
+  await expect(editor).toHaveCount(0);
+
+  const labelSize = async () => {
+    const rect = (await boardElements(page)).find((el) => el.type === 'rectangle');
+    return typeof rect?.text === 'object' ? rect.text.fontSize : undefined;
+  };
+  await expect.poll(labelSize).toBe(20);
+
+  // Select the shape, then deliver the stale creation echo before the shortcut.
+  await page.mouse.click(box.x + 215, box.y + 215);
+  releaseApply!();
+  await page.waitForTimeout(100);
+
+  await page.keyboard.press('Control+Shift+Period');
+  await expect.poll(labelSize).toBe(24);
+});
+
 test('font size shortcuts grow and shrink a standalone text', async ({ page }) => {
   await page.goto('/?as=font-size-text');
   const box = await canvasBox(page);
