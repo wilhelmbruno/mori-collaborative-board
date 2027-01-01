@@ -34,11 +34,6 @@ export function computePublishTarget({ eventName, ref, sha, repository }) {
 
   const repo = `${GHCR_REGISTRY}/${repository.toLowerCase()}`;
 
-  if (ref === 'refs/heads/main') {
-    // `sha-*` identifies main builds; release tags use version tags only so the
-    // two builds of a release commit cannot overwrite each other's tags.
-    return { repo, tags: [`sha-${sha.slice(0, SHA_LENGTH)}`, 'main'] };
-  }
   if (ref.startsWith('refs/tags/v')) {
     const tag = ref.slice('refs/tags/'.length);
     const stripped = tag.slice(1);

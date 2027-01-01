@@ -12,15 +12,15 @@ const SHA = '0123456789abcdef0123456789abcdef01234567';
 const REPO = 'WilhelmBruno/Mori-Collaborative-Board';
 const IMAGE_REPO = 'ghcr.io/wilhelmbruno/mori-collaborative-board';
 
-test('main push publishes sha-12 and main with a lowercased repo', () => {
-  assert.deepEqual(
+test('main pushes are not published', () => {
+  assert.equal(
     computePublishTarget({
       eventName: 'push',
       ref: 'refs/heads/main',
       sha: SHA,
       repository: REPO,
     }),
-    { repo: IMAGE_REPO, tags: ['sha-0123456789ab', 'main'] },
+    null,
   );
 });
 
@@ -111,11 +111,11 @@ test('CLI writes repo and tags to GITHUB_OUTPUT', () => {
     return { result, content: readFileSync(output, 'utf8') };
   };
 
-  const main = run({ eventName: 'push', ref: 'refs/heads/main' });
-  assert.equal(main.result.status, 0, main.result.stderr);
+  const tag = run({ eventName: 'push', ref: 'refs/tags/v0.6.3' });
+  assert.equal(tag.result.status, 0, tag.result.stderr);
   assert.equal(
-    main.content,
-    `repo=${IMAGE_REPO}\ntags=sha-0123456789ab main\n`,
+    tag.content,
+    `repo=${IMAGE_REPO}\ntags=v0.6.3 0.6.3 latest\n`,
   );
 
   const pr = run({ eventName: 'pull_request', ref: 'refs/heads/main' });
