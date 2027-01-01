@@ -22,10 +22,13 @@ MCP_DIR := mcp
 VERSION ?= dev
 IMAGE ?= mori:$(VERSION)
 SBOM ?= mori-$(VERSION)-sbom.cdx.json
+FUZZ_SECONDS ?= 10
+FUZZ_TOOLCHAIN ?= nightly
+FUZZ_TARGETS ?= protocol_decode json_documents invite_token
 export IMAGE
 
 .DEFAULT_GOAL := help
-.PHONY: help install browsers fmt fmt-check lint typecheck build test migrate e2e verify a11y audit deny fanout-e2e image image-smoke publish sign scan sbom clean
+.PHONY: help install browsers fmt fmt-check lint typecheck build test migrate e2e verify a11y audit deny fanout-e2e fuzz-smoke image image-smoke publish sign scan sbom clean
 
 help:
 	@printf '%s\n' \
@@ -42,6 +45,7 @@ help:
 	  'make a11y           Accessibility checks (axe + keyboard/contrast; builds first)' \
 	  'make verify         fmt-check + lint + test + e2e (the PR gate)' \
 	  'make fanout-e2e     Multi-replica Redis/Valkey e2e (needs MORI_TEST_* URLs)' \
+	  'make fuzz-smoke     Short cargo-fuzz runs for protocol/JSON/token parsers (needs cargo-fuzz + nightly)' \
 	  'make deny           Rust dependency policy (advisories/bans/licenses/sources)' \
 	  'make audit          Dependency advisories, cargo-deny, and license checks (needs cargo-audit, cargo-deny)' \
 	  'make image          Build the image (VERSION=dev by default)' \
@@ -100,6 +104,14 @@ fanout-e2e: build
 	@test -n "$$MORI_TEST_POSTGRES_URL" || { echo 'MORI_TEST_POSTGRES_URL is required' >&2; exit 1; }
 	@test -n "$$MORI_TEST_REDIS_URL" || { echo 'MORI_TEST_REDIS_URL is required' >&2; exit 1; }
 	node scripts/fanout-e2e.mjs
+
+fuzz-smoke:
+	@command -v cargo-fuzz >/dev/null 2>&1 || { echo 'cargo-fuzz is not installed; install with: cargo install cargo-fuzz --locked' >&2; exit 1; }
+	@set -eu; cd $(SERVER_DIR); \
+	for target in $(FUZZ_TARGETS); do \
+		echo "Fuzzing $$target for $(FUZZ_SECONDS)s"; \
+		cargo +$(FUZZ_TOOLCHAIN) fuzz run $$target -- -max_total_time=$(FUZZ_SECONDS); \
+	done
 
 verify: fmt-check lint test e2e
 
