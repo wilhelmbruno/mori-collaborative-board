@@ -1,16 +1,16 @@
-# Backlog — deferred past 1.0
+# Backlog — deferred and trigger-gated work
 
-This file records work we have deliberately decided **not** to build before the
-1.0 release. It exists so the 1.0 surface stays tight without losing the
-decisions: each entry says *what* it is, *why* it is deferred, *what would
+This file records work we have deliberately decided **not** to build yet. Each
+entry keeps the same gate: *what* it is, *why* it is deferred, *what would
 trigger* us to start it, and *what has to exist first*.
 
-It is not a wish list. Items move out of this file only when we consciously pull
-them forward: write an ADR (if they change architecture or security), implement,
-and note them in `CHANGELOG.md`. Items we are actively building live in
-`CHANGELOG.md` and the architecture docs, not here.
+It is not a wish list. New features are added here only when a concrete need or
+trigger arises, not speculatively. Items move out of this file only when we
+consciously pull them forward: write an ADR (if they change architecture or
+security), implement, and note them in `CHANGELOG.md`. Items we are actively
+building live in `CHANGELOG.md` and the architecture docs, not here.
 
-## Deferred to after 1.0
+## Deferred and trigger-gated items
 
 | Item | Why deferred | Start when |
 |---|---|---|
@@ -55,9 +55,9 @@ multi-tenant isolation. The stdio adapter already gives users agent access
 through the same authoritative edit path; exposing an endpoint multiplies the
 attack surface before we need it.
 
-**Prerequisites.** Agent token rate limiting and per-edit attribution (in scope
-for 1.0), an audit story, TLS/ingress hardening, and an ADR that defines the
-trust boundary between Mori and the agent host.
+**Prerequisites.** Agent token rate limiting and per-edit attribution
+(implemented), an audit story, TLS/ingress hardening, and an ADR that defines
+the trust boundary between Mori and the agent host.
 
 **References.** `docs/architecture/agent-integration.md` (§ Remote MCP).
 
@@ -73,7 +73,7 @@ Mori's container labels to Excalidraw's `containerId`/`boundElements` model,
 groups to `groupIds`, rotation to `angle`, and emit Excalidraw's required
 defaults (`roughness`, `seed`, `fillStyle`, `strokeStyle`, `version`,
 `versionNonce`, `isDeleted`, `updated`, `link`, `locked`). That is a bounded
-adapter, but it is not needed for 1.0.
+adapter, but it is not needed yet.
 
 **Start when.** Users or integrations need `.excalidraw` output specifically
 (not just an editable diagram).
@@ -89,7 +89,7 @@ tests against representative drawings.
 ## Excalidraw import
 
 **What.** Read an `.excalidraw` file into Mori's native format. Import is the
-reverse mapping of Excalidraw export (itself post-1.0; see above).
+reverse mapping of Excalidraw export (itself deferred; see above).
 
 **Why deferred.** Sharing out of Mori is covered by draw.io/native JSON/PNG.
 Import has to deal with Excalidraw's container-text model
@@ -288,11 +288,11 @@ shapes and connectors — **not** text labels, which are the hardest part.
 
 ## Not in this file
 
-The 1.0 items that used to be listed here have shipped: batched agent edits,
-per-edit attribution and the audit log, agent token rate limiting,
-backup/restore, and the published board JSON Schema. Optional Redis/Valkey
-multi-replica fanout shipped after 1.0 (ADR-0014); see `docs/decisions/`. New
-deferred work belongs in the sections above.
+Items that previously appeared here and have shipped include batched agent
+edits, per-edit attribution and the audit log, agent token rate limiting,
+backup/restore, the published board JSON Schema, and optional Redis/Valkey
+multi-replica fanout (ADR-0014). New deferred work belongs in the sections
+above, gated by a concrete need or trigger.
 
 CI/CD is intentionally **not** tracked here. GitHub Actions is the first runner
 adapter; the delivery model is documented in
