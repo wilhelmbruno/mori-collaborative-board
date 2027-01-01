@@ -55,6 +55,28 @@ const CURSOR_INTERVAL_MS = 50;
 const DEFAULT_STROKE = { color: '#1e1e1e', width: 2, opacity: 1 };
 const DEFAULT_FILL = { color: 'transparent', opacity: 1 };
 
+/**
+ * Drop fields the server serializes with default values or `null` so a local
+ * optimistic edit compares equal to its canonical APPLY echo.
+ */
+function normalizeEcho(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(normalizeEcho);
+  if (value === null || typeof value !== 'object') return value;
+  const normalized: Record<string, unknown> = {};
+  for (const [key, raw] of Object.entries(value)) {
+    if (raw === null || raw === undefined) continue;
+    if (key === 'rotation' && raw === 0) continue;
+    if ((key === 'startArrowhead' || key === 'endArrowhead') && raw === 'none') continue;
+    if (key === 'fontSize' && raw === 20) continue;
+    if (key === 'fontWeight' && raw === 'normal') continue;
+    if (key === 'horizontalAlign' && raw === 'left') continue;
+    if (key === 'verticalAlign' && raw === 'top') continue;
+    if (key === 'smooth' && raw === true) continue;
+    normalized[key] = normalizeEcho(raw);
+  }
+  return normalized;
+}
+
 const APP_NAME = 'Mori';
 
 /** Normalize a drawing title, defaulting to "Untitled" when empty. */
@@ -252,7 +274,10 @@ async function main(): Promise<void> {
 
   /** Drop the matching pending local edit when its own APPLY echo arrives. */
   const consumeOwnEcho = (edit: Edit): boolean => {
-    const index = pendingOwnEdits.findIndex((pending) => deepEqual(pending, edit));
+    const incoming = normalizeEcho(edit);
+    const index = pendingOwnEdits.findIndex((pending) =>
+      deepEqual(normalizeEcho(pending), incoming),
+    );
     if (index < 0) return false;
     pendingOwnEdits.splice(index, 1);
     return true;
