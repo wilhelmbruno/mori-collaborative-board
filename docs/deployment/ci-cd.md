@@ -77,6 +77,7 @@ thin adapter around it. CI installs the pinned toolchains (`rust-toolchain.toml`
 | `make deny` | `cargo deny` policy checks: advisories, bans, licenses, sources (`deny.toml`) | implemented |
 | `make audit` | `cargo audit` + `npm audit --audit-level=high` + `cargo deny` + license allowlist (`scripts/audit.sh`) | implemented |
 | `make fanout-e2e` | Two-replica PostgreSQL + Redis/Valkey fanout e2e (`scripts/fanout-e2e.mjs`; requires `MORI_TEST_POSTGRES_URL` / `MORI_TEST_REDIS_URL`) | implemented |
+| `make fuzz-smoke` | Short `cargo-fuzz` runs for protocol/JSON/token parsers (needs `cargo-fuzz` + nightly) | implemented (weekly workflow) |
 | `make publish` | Tag and push `IMAGE` to `IMAGE_REPO` for each tag in `TAGS` (`scripts/publish-tags.mjs`) | implemented |
 | `make sign` | Sign the published digest and attach the CycloneDX SBOM attestation with keyless cosign (`scripts/sign-image.mjs`; needs cosign, `IMAGE_REPO`, `SBOM`) | implemented |
 | `make deploy-acc` | Update the acc overlay digest and commit | **planned** |
@@ -387,7 +388,11 @@ pinned by commit SHA with a version comment (Renovate updates the pins — see
 A separate CodeQL workflow (`.github/workflows/codeql.yml`) analyzes
 JavaScript/TypeScript and Rust on pull requests, `main` pushes, and a weekly
 schedule. Secret scanning and push protection are enabled natively in the
-repository's GitHub settings.
+repository's GitHub settings. A weekly scheduled fuzz workflow
+(`.github/workflows/fuzz.yml`, also manually dispatchable) installs nightly +
+`cargo-fuzz` and runs `make fuzz-smoke FUZZ_SECONDS=30` over the protocol,
+JSON-document, and token parsers; proptest equivalents run in `make test` on
+every PR.
 
 A scheduled workflow (`.github/workflows/cleanup-ghcr.yml`, weekly on Mondays
 plus manual dispatch) deletes untagged GHCR package versions, keeping the 10
