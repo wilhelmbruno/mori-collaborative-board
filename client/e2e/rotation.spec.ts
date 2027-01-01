@@ -79,8 +79,8 @@ function rects(page: Page): Promise<BoardElement[]> {
   );
 }
 
-function rotationOf(element: BoardElement): number {
-  return Math.round(element.rotation ?? 0);
+function rotationOf(element: BoardElement | undefined): number {
+  return element ? Math.round(element.rotation ?? 0) : Number.NaN;
 }
 
 /** Rotate a point 90° clockwise around `pivot` (screen coordinates). */
@@ -131,11 +131,11 @@ test('Q+drag rotates a rectangle about its centre', async ({ page }) => {
   // Grab 30px above the centre and swing 90° clockwise, snapping with Shift.
   await dragWith(page, box, { x: 360, y: 310 }, { x: 390, y: 340 }, ['q', 'Shift']);
 
-  await expect.poll(async () => rotationOf((await rects(page))[0]!)).toBe(90);
+  await expect.poll(async () => rotationOf((await rects(page))[0])).toBe(90);
   // The geometry is unchanged: rotation is about the centre, not a move.
   await expect.poll(async () => {
     const [rect] = await rects(page);
-    return { x: Math.round(rect!.x ?? 0), y: Math.round(rect!.y ?? 0) };
+    return rect ? { x: Math.round(rect.x ?? 0), y: Math.round(rect.y ?? 0) } : null;
   }).toEqual({ x: 300, y: 300 });
 });
 
@@ -148,7 +148,7 @@ test('shift snaps a free rotation to 15° steps', async ({ page }) => {
   // Swing roughly 47° (from -90° to -43° about the centre); Shift snaps to 45°.
   await dragWith(page, box, { x: 360, y: 310 }, { x: 404, y: 299 }, ['q', 'Shift']);
 
-  await expect.poll(async () => rotationOf((await rects(page))[0]!)).toBe(45);
+  await expect.poll(async () => rotationOf((await rects(page))[0])).toBe(45);
 });
 
 test('alt+Q duplicates the selection and rotates the copy', async ({ page }) => {
@@ -172,7 +172,7 @@ test('a rotated box is picked where it is drawn, not at its old bounds', async (
   await expect.poll(async () => (await rects(page)).length).toBe(1);
 
   await dragWith(page, box, { x: 360, y: 310 }, { x: 390, y: 340 }, ['q', 'Shift']);
-  await expect.poll(async () => rotationOf((await rects(page))[0]!)).toBe(90);
+  await expect.poll(async () => rotationOf((await rects(page))[0])).toBe(90);
 
   // (310,310) was inside the unrotated box but is outside the rotated one: a
   // click there selects nothing, so Delete leaves the shape alone.
@@ -221,7 +221,7 @@ test('an attached connector follows a rotated target', async ({ page }) => {
   await dragWith(page, box, { x: 500, y: 310 }, { x: 530, y: 340 }, ['q', 'Shift']);
   await expect.poll(async () => {
     const rect = (await boardElements(page)).find((element) => element.id === target!.id);
-    return rotationOf(rect!);
+    return rotationOf(rect);
   }).toBe(90);
 
   await expect.poll(async () => {
@@ -241,7 +241,12 @@ test('a rotated shape label opens an editor rotated with the shape', async ({ pa
   await drawRect(page, box, { x: 300, y: 300 });
   await expect.poll(async () => (await rects(page)).length).toBe(1);
   await dragWith(page, box, { x: 360, y: 310 }, { x: 390, y: 340 }, ['q', 'Shift']);
-  await expect.poll(async () => Math.round((await rects(page))[0]!.rotation ?? 0)).toBe(90);
+  await expect
+    .poll(async () => {
+      const r = (await rects(page))[0];
+      return r ? Math.round(r.rotation ?? 0) : null;
+    })
+    .toBe(90);
 
   // Centre stays (360,340) after rotation.
   await page.mouse.dblclick(box.x + 360, box.y + 340);
@@ -338,7 +343,7 @@ test('escape cancels a rotated label edit', async ({ page }) => {
   await drawRect(page, box, { x: 300, y: 300 });
   await expect.poll(async () => (await rects(page)).length).toBe(1);
   await dragWith(page, box, { x: 360, y: 310 }, { x: 390, y: 340 }, ['q', 'Shift']);
-  await expect.poll(async () => rotationOf((await rects(page))[0]!)).toBe(90);
+  await expect.poll(async () => rotationOf((await rects(page))[0])).toBe(90);
   await page.mouse.dblclick(box.x + 360, box.y + 340);
   const editor = page.locator('textarea');
   await expect(editor).toBeVisible();
@@ -354,7 +359,12 @@ test('draw.io export includes element rotation', async ({ page }) => {
   await drawRect(page, box, { x: 300, y: 300 });
   await expect.poll(async () => (await rects(page)).length).toBe(1);
   await dragWith(page, box, { x: 360, y: 310 }, { x: 390, y: 340 }, ['q', 'Shift']);
-  await expect.poll(async () => Math.round((await rects(page))[0]!.rotation ?? 0)).toBe(90);
+  await expect
+    .poll(async () => {
+      const r = (await rects(page))[0];
+      return r ? Math.round(r.rotation ?? 0) : null;
+    })
+    .toBe(90);
 
   expect(await exportDrawio(page)).toMatch(/rotation=90/);
 });
@@ -401,10 +411,10 @@ test('undo restores the rotation', async ({ page }) => {
   await expect.poll(async () => (await rects(page)).length).toBe(1);
 
   await dragWith(page, box, { x: 360, y: 310 }, { x: 390, y: 340 }, ['q', 'Shift']);
-  await expect.poll(async () => rotationOf((await rects(page))[0]!)).toBe(90);
+  await expect.poll(async () => rotationOf((await rects(page))[0])).toBe(90);
 
   await page.keyboard.press('Control+z');
-  await expect.poll(async () => rotationOf((await rects(page))[0]!)).toBe(0);
+  await expect.poll(async () => rotationOf((await rects(page))[0])).toBe(0);
 });
 
 test('shift snapping pins an off-grid element to the 15° grid including 0', async ({ page }) => {
@@ -417,7 +427,9 @@ test('shift snapping pins an off-grid element to the 15° grid including 0', asy
   await dragWith(page, box, { x: 360, y: 300 }, { x: 384, y: 308 }, ['q']);
   await expect
     .poll(async () => {
-      const rotated = Math.round((await rects(page))[0]!.rotation ?? 0);
+      const r = (await rects(page))[0];
+      if (!r) return null;
+      const rotated = Math.round(r.rotation ?? 0);
       return rotated > 0 && rotated % 15 !== 0;
     })
     .toBe(true);
@@ -425,7 +437,10 @@ test('shift snapping pins an off-grid element to the 15° grid including 0', asy
   // absolute snap must yield exactly 0° (relative snap would leave an offset).
   await dragWith(page, box, { x: 360, y: 300 }, { x: 336, y: 308 }, ['q', 'Shift']);
   await expect
-    .poll(async () => Math.round((await rects(page))[0]!.rotation ?? 0) % 360)
+    .poll(async () => {
+      const r = (await rects(page))[0];
+      return r ? Math.round(r.rotation ?? 0) % 360 : null;
+    })
     .toBe(0);
 });
 

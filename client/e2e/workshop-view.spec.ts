@@ -112,7 +112,10 @@ test('zooming at the pointer keeps the board point and drags in board units', as
   await page.mouse.up();
   const expectedX = Math.round(200 + 100 / Math.exp(-0.15));
   await expect
-    .poll(async () => Math.round((await rects(page))[0]!.x ?? 0))
+    .poll(async () => {
+      const r = (await rects(page))[0];
+      return r ? Math.round(r.x ?? 0) : null;
+    })
     .toBe(expectedX);
 });
 
@@ -133,7 +136,8 @@ test('selection handles stay screen-sized and usable when zoomed', async ({ page
   await page.mouse.up();
   await expect
     .poll(async () => {
-      const r = (await rects(page))[0]!;
+      const r = (await rects(page))[0];
+      if (!r) return null;
       return { x: Math.round(r.x ?? 0), y: Math.round(r.y ?? 0), width: Math.round(r.width ?? 0) };
     })
     .toEqual({ x: 120, y: 120, width: 240 });
@@ -158,7 +162,8 @@ test('two-finger touch pinch zooms around the centroid and cancels a half-starte
   // Drawing now from the pinch centroid + 100 screen px gives 200 board units.
   await drawRect(page, box, { x: 350, y: 300 }, { width: 100, height: 100 });
   await expect.poll(async () => {
-    const r = (await rects(page))[0]!;
+    const r = (await rects(page))[0];
+    if (!r) return null;
     return { x: Math.round(r.x ?? 0), y: Math.round(r.y ?? 0), width: Math.round(r.width ?? 0) };
   }).toEqual({ x: 350, y: 300, width: 200 });
 });
@@ -178,7 +183,8 @@ test('a single-finger touch still starts a draw through the mouse path', async (
 
   await expect.poll(async () => (await rects(page)).length).toBe(1);
   await expect.poll(async () => {
-    const r = (await rects(page))[0]!;
+    const r = (await rects(page))[0];
+    if (!r) return null;
     return { x: Math.round(r.x ?? 0), y: Math.round(r.y ?? 0), width: Math.round(r.width ?? 0) };
   }).toEqual({ x: 200, y: 200, width: 160 });
 });
@@ -253,7 +259,12 @@ test('Safari trackpad gesture events zoom around the gesture point', async ({ pa
     }
   }, { x: box.x + 350, y: box.y + 300 });
   await drawRect(page, box, { x: 350, y: 300 }, { width: 150, height: 150 });
-  await expect.poll(async () => Math.round((await rects(page))[0]!.width ?? 0)).toBe(300);
+  await expect
+    .poll(async () => {
+      const r = (await rects(page))[0];
+      return r ? Math.round(r.width ?? 0) : null;
+    })
+    .toBe(300);
 });
 
 test('toolbar zoom controls clamp to 25% and 100% and can reset', async ({ page }) => {
@@ -422,7 +433,8 @@ test('moving snaps to the grid inside the magnetic radius', async ({ page }) => 
   await page.mouse.up();
   await expect
     .poll(async () => {
-      const r = (await rects(page))[0]!;
+      const r = (await rects(page))[0];
+      if (!r) return null;
       return { x: Math.round(r.x ?? 0), y: Math.round(r.y ?? 0) };
     })
     .toEqual({ x: 280, y: 280 });
@@ -441,7 +453,8 @@ test('moving stays free outside the magnetic radius', async ({ page }) => {
   await page.mouse.up();
   await expect
     .poll(async () => {
-      const r = (await rects(page))[0]!;
+      const r = (await rects(page))[0];
+      if (!r) return null;
       return { x: Math.round(r.x ?? 0), y: Math.round(r.y ?? 0) };
     })
     .toEqual({ x: 290, y: 290 });
@@ -461,7 +474,12 @@ test('move snapping aligns the nearest moved edge, not just the top-left corner'
   await page.mouse.down();
   await page.mouse.move(box.x + 282, box.y + 240, { steps: 3 });
   await page.mouse.up();
-  await expect.poll(async () => Math.round((await rects(page))[0]!.x ?? 0)).toBe(210);
+  await expect
+    .poll(async () => {
+      const r = (await rects(page))[0];
+      return r ? Math.round(r.x ?? 0) : null;
+    })
+    .toBe(210);
 });
 
 test('move snapping tie-breaks to the first (left/top) edge', async ({ page }) => {
@@ -477,7 +495,12 @@ test('move snapping tie-breaks to the first (left/top) edge', async ({ page }) =
   await page.mouse.down();
   await page.mouse.move(box.x + 280, box.y + 240, { steps: 3 });
   await page.mouse.up();
-  await expect.poll(async () => Math.round((await rects(page))[0]!.x ?? 0)).toBe(200);
+  await expect
+    .poll(async () => {
+      const r = (await rects(page))[0];
+      return r ? Math.round(r.x ?? 0) : null;
+    })
+    .toBe(200);
 });
 
 test('drawing snaps the start and end points to the grid', async ({ page }) => {
@@ -492,7 +515,8 @@ test('drawing snaps the start and end points to the grid', async ({ page }) => {
   await page.mouse.up();
   await expect
     .poll(async () => {
-      const r = (await rects(page))[0]!;
+      const r = (await rects(page))[0];
+      if (!r) return null;
       return {
         x: Math.round(r.x ?? 0),
         y: Math.round(r.y ?? 0),
@@ -518,7 +542,8 @@ test('resizing snaps the moved handle to the grid', async ({ page }) => {
   await page.mouse.up();
   await expect
     .poll(async () => {
-      const r = (await rects(page))[0]!;
+      const r = (await rects(page))[0];
+      if (!r) return null;
       return { width: Math.round(r.width ?? 0), height: Math.round(r.height ?? 0) };
     })
     .toEqual({ width: 180, height: 100 });
@@ -538,7 +563,8 @@ test('Shift bypasses magnetic snapping while drawing', async ({ page }) => {
   await page.keyboard.up('Shift');
   await expect
     .poll(async () => {
-      const e = (await boardElements(page)).find((el) => el.type === 'ellipse')!;
+      const e = (await boardElements(page)).find((el) => el.type === 'ellipse');
+      if (!e) return null;
       return {
         x: Math.round(e.x ?? 0),
         y: Math.round(e.y ?? 0),
@@ -607,7 +633,12 @@ test('magnetic radius scales with zoom: a 9-unit offset snaps at 50%', async ({ 
   await page.mouse.down();
   await page.mouse.move(box.x + 290, box.y + 245, { steps: 3 });
   await page.mouse.up();
-  await expect.poll(async () => Math.round((await rects(page))[0]!.x ?? 0)).toBe(220);
+  await expect
+    .poll(async () => {
+      const r = (await rects(page))[0];
+      return r ? Math.round(r.x ?? 0) : null;
+    })
+    .toBe(220);
 });
 
 test('magnetic radius scales with zoom: the same offset stays free at 100%', async ({ page }) => {
@@ -625,7 +656,8 @@ test('magnetic radius scales with zoom: the same offset stays free at 100%', asy
   await page.mouse.up();
   await expect
     .poll(async () => {
-      const r = (await rects(page))[0]!;
+      const r = (await rects(page))[0];
+      if (!r) return null;
       return { x: Math.round(r.x ?? 0), y: Math.round(r.y ?? 0) };
     })
     .toEqual({ x: 210, y: 200 });
