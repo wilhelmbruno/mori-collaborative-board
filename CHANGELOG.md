@@ -10,18 +10,23 @@ features a minor bump, and fixes a patch release.
 
 ## [Unreleased]
 
-### Fixed
-
-- **Delayed own echoes rolling back newer edits.** Normalize default/null server fields when matching pending local edits against their APPLY echoes, so a delayed echo of an earlier creation cannot wipe a newer local label or edit.
+## [1.3.5] — 2027-01-01
 
 ### Added
 
+- **Parser fuzzing and property tests.** Added `proptest` property tests for frame decoding, JSON payloads, boards, and invite/session tokens, plus `cargo-fuzz` targets (`server/fuzz`) and a weekly scheduled `fuzz` workflow (`make fuzz-smoke`).
 - **Apache-2.0 license.** Added the `LICENSE`/`NOTICE` files, package metadata (server, client, MCP), and image license label.
-- **Database shape plugin.** New **Database** tool (hotkey `d`) draws a stylized barrel/cylinder with optional text through the extension API (`client/src/extensions/plugins/database.ts`).
 
 ### Fixed
 
+- **Delayed own echoes rolling back newer edits.** Normalize default/null server fields when matching pending local edits against their APPLY echoes, so a delayed echo of an earlier creation cannot wipe a newer local label or edit.
 - **CI Node 24 compatibility.** Updated Dependency Review Action to v5.0.1 (Node 24 runtime) and removed stale Node 20 engine metadata from the MCP package manifest.
+
+## [1.3.4] — 2027-01-01
+
+### Added
+
+- **Database shape plugin.** New **Database** tool (hotkey `d`) draws a stylized barrel/cylinder with optional text through the extension API (`client/src/extensions/plugins/database.ts`).
 
 ## [1.3.3] — 2026-12-31
 
