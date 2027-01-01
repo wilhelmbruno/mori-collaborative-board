@@ -4,7 +4,7 @@
   "engines": { "node": ">=22" },
   "type": "module",
   "description": "MCP (stdio) adapter for Mori boards",
-  "license": "UNLICENSED",
+  "license": "Apache-2.0",
   "keywords": [
     "mcp",
     "model-context-protocol",
@@ -21,9 +21,6 @@
     "dist",
     "PUBLISHING.md"
   ],
-  "engines": {
-    "node": ">=20"
-  },
   "scripts": {
     "build": "tsc",
     "typecheck": "tsc --noEmit",

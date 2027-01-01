@@ -23,7 +23,7 @@ Guidance for AI coding agents (and human contributors) working in this repositor
 ```
 mori/
 ├── AGENTS.md                 # This file
-├── BACKLOG.md                # Work deliberately deferred past 1.0
+├── BACKLOG.md                # Deferred, trigger-gated work
 ├── Dockerfile                # Single image: static musl server + client, distroless/static
 ├── docker-compose.yml        # Local deployment: Mori + PostgreSQL
 ├── .dockerignore
@@ -66,7 +66,7 @@ mori/
 
 ## Development commands
 
-- **One-shot verification (host-neutral):** `make verify` — formatting, clippy, typecheck, Rust/MCP tests, and every end-to-end/UI suite (including accessibility). Run `make help` for the full target list; `.github/workflows/ci.yml` is a thin adapter that calls these targets (plus `make audit`, `make image-smoke`, and scan/sbom) rather than re-implementing them. Other targets: `make deny` (cargo-deny policy), `make audit` (advisories + cargo-deny + license allowlist), `make a11y` (focused accessibility spec), `make image-smoke` (built-image smoke test).
+- **One-shot verification (host-neutral):** `make verify` — formatting, clippy, typecheck, Rust/MCP tests, and every end-to-end/UI suite (including accessibility). Run `make help` for the full target list; `.github/workflows/ci.yml` is a thin adapter that calls these targets (plus `make audit`, `make image-smoke`, and scan/sbom) rather than re-implementing them. Other targets: `make deny` (cargo-deny policy), `make audit` (advisories + cargo-deny + license allowlist), `make a11y` (focused accessibility spec), `make image-smoke` (built-image smoke test), `make fuzz-smoke` (short `cargo-fuzz` runs; needs `cargo-fuzz` + nightly).
 - **Install dependencies:** `make install` (client + MCP, lockfile-exact), then `make browsers` once for Playwright.
 - **Local deployment (recommended for trying the image):** `docker compose up --build` (single image + PostgreSQL, serves on `:3000`). Use `docker compose down -v` to wipe the database. See `docs/deployment/docker-compose.md`.
 - **Run the server:** `cd server && cargo run -- migrate` first, then `cargo run` (listens on `:3000`, SQLite at `server/mori.db`). The server refuses to start with pending migrations; `make migrate` wraps the migrate step. Env: `MORI_AUTH_MODE` (`dev`/`oidc`), `MORI_ENV` (`production` guards dev auth), `MORI_DATABASE_URL` (`sqlite://…` or `postgres://…`), `MORI_BIND`, `MORI_STATIC_DIR`, `MORI_DEV_USER_ID`, `MORI_DEV_USER_NAME`.
@@ -105,4 +105,4 @@ mori/
 - **CI/CD & testing:** `docs/deployment/ci-cd.md`
 - **Authentication design:** `docs/auth/oidc.md`
 - **Design decisions log:** `docs/decisions/`
-- **Post-1.0 backlog (deferred work):** `BACKLOG.md`
+- **Backlog (deferred, trigger-gated work):** `BACKLOG.md`
