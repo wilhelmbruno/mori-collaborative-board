@@ -12,6 +12,7 @@ features a minor bump, and fixes a patch release.
 
 ### Added
 
+- **Parser fuzzing and property tests.** Added `proptest` property tests for frame decoding, JSON payloads, boards, and invite/session tokens, plus `cargo-fuzz` targets (`server/fuzz`) and a weekly scheduled `fuzz` workflow (`make fuzz-smoke`).
 - **Database shape plugin.** New **Database** tool (hotkey `d`) draws a stylized barrel/cylinder with optional text through the extension API (`client/src/extensions/plugins/database.ts`).
 
 ### Fixed

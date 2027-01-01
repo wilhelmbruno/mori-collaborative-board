@@ -38,6 +38,7 @@ explained to the product owner in plain language.
 | JS advisories | `npm audit --audit-level=high` / OSV | client + MCP lockfiles | Yes (see policy) |
 | License / Rust policy | `cargo deny` (`make deny`) + `check-licenses.mjs` | all deps | Yes for the disallowed-license list |
 | Lockfile integrity | `cargo build --locked`, `npm ci` | all | **Yes** — never rewrite a lockfile in CI |
+| Fuzzing | proptest in `make test`; `cargo-fuzz` smoke (`.github/workflows/fuzz.yml`, weekly) | protocol frames, board/JSON payloads, invite/session tokens | Non-blocking PR property tests; fuzz findings triaged as bugs |
 | Container CVEs | Trivy / Grype | built image, `os` + `lang` | Yes (see policy) |
 | Base image currency | Renovate digest PRs | Dockerfile stages | Warn; rebuild on update |
 | IaC / manifests | kubeconform, kube-linter, Trivy config | `deploy/**` | Yes for invalid/schematic errors |
