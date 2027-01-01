@@ -21,9 +21,6 @@
     "dist",
     "PUBLISHING.md"
   ],
-  "engines": {
-    "node": ">=20"
-  },
   "scripts": {
     "build": "tsc",
     "typecheck": "tsc --noEmit",
