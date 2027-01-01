@@ -14,6 +14,10 @@ features a minor bump, and fixes a patch release.
 
 - **Database shape plugin.** New **Database** tool (hotkey `d`) draws a stylized barrel/cylinder with optional text through the extension API (`client/src/extensions/plugins/database.ts`).
 
+### Fixed
+
+- **CI Node 24 compatibility.** Updated Dependency Review Action to v5.0.1 (Node 24 runtime) and removed stale Node 20 engine metadata from the MCP package manifest.
+
 ## [1.3.3] — 2026-12-31
 
 ### Added
