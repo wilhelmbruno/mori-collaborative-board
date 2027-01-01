@@ -250,6 +250,10 @@ See [`docs/deployment/openshift.md`](docs/deployment/openshift.md) and [`docs/de
 - API tokens act as the user. Prefer **board-scoped, expiring** tokens for agents and revoke them when done.
 - Dev auth is for local testing only and is rejected when `MORI_ENV=production`.
 
+## License
+
+Mori is licensed under the [Apache License 2.0](LICENSE).
+
 ## Contributing
 
 The project is documentation-first: design decisions live in `docs/` (including ADRs) and should be updated alongside changes. See [`AGENTS.md`](AGENTS.md) for repository conventions and the development command reference. Issues and pull requests are welcome.

@@ -12,6 +12,7 @@ features a minor bump, and fixes a patch release.
 
 ### Added
 
+- **Apache-2.0 license.** Added the `LICENSE`/`NOTICE` files, package metadata (server, client, MCP), and image license label.
 - **Database shape plugin.** New **Database** tool (hotkey `d`) draws a stylized barrel/cylinder with optional text through the extension API (`client/src/extensions/plugins/database.ts`).
 
 ## [1.3.3] — 2026-12-31
