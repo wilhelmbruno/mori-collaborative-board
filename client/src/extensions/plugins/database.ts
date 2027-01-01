@@ -38,7 +38,7 @@ function normalize(start: Point, end: Point): Box {
 
 /** Vertical radius of the top/bottom ellipse for a barrel inside `box`. */
 function ellipseRadius(box: Box): number {
-  return Math.max(1, Math.min(box.height * 0.16, box.width * 0.22, box.height / 2));
+  return Math.max(1, Math.min(box.height * 0.08, box.width * 0.11));
 }
 
 /** Paint a stylized database barrel: rounded ends, two hoops and a top rim. */
